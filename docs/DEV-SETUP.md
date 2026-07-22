@@ -269,6 +269,38 @@ NestJS API that queries Parquet files via DuckDB CLI.
 
 The Parquet path resolves relative to the project root. If you moved `output/` elsewhere, set `PARQUET_BASE_PATH`.
 
+### Authentication
+
+The API now requires authentication for protected routes (`/api/scan/*`, `/api/users/*`, `/api/auth/logout`, `/api/auth/me`). Public routes (`/api/results`, `/api/regions`, `/api/contests`, `/api/analytics/*`, `/api/precincts`) remain open for the public dashboard.
+
+| Env var | Required | Default | Description |
+|---|---|---|---|
+| `JWT_SECRET` | yes (production) | auto-generated in dev | HMAC secret for signing JWT auth cookies |
+| `JWT_EXPIRES_IN` | no | `7d` | JWT lifetime |
+| `DEFAULT_ADMIN_USERNAME` | no | `admin` | Seeded admin username (created once on first run) |
+| `DEFAULT_ADMIN_PASSWORD` | no | `ChangeMeNow!2026` | Seeded admin initial password (change immediately) |
+
+On first boot with the `users` table absent, `UsersService.onModuleInit` creates the `users` + `user_audit_log` tables and seeds a single default admin from the env vars above. The seed runs **only once**; on subsequent restarts (table already exists) no seeding occurs. The seed event is logged loudly to the console.
+
+In dev, if `JWT_SECRET` is missing, the `AuthModule` auto-generates a 48-byte random secret and persists it to `apps/api/.env` so sessions survive restarts. In production (`NODE_ENV=production`) the app refuses to boot without a `JWT_SECRET` of at least 32 characters — store it in AWS SSM / Secrets Manager.
+
+#### First login
+
+1. Start API + Web (`pnpm dev`).
+2. Visit `https://localhost:3000/login` (web dev server uses HTTPS via `--experimental-https`).
+3. Sign in with `admin` / `ChangeMeNow!2026` (or whatever `DEFAULT_ADMIN_*` you set in `apps/api/.env`).
+4. As admin you land on `/user-management`. **Change the default admin password immediately** by adding a new admin or resetting your own password.
+5. From `/user-management` add Volunteers — give them their username + initial password out-of-band (no email reset is configured).
+
+#### Auth model summary
+
+- Passwords are hashed with **argon2id** (never stored or logged in plaintext; never "decrypted").
+- Login issues two cookies: `pprcv_token` (httpOnly JWT, 7d) and `pprcv_session` (non-httpOnly, read by Next.js `middleware.ts` only for client-side redirects — not trusted by the API).
+- Stateless session revocation via `token_version`: a password reset or deactivation bumps it, invalidating all previously-issued JWTs for that user.
+- Login rate limiting: 5 failed attempts within 15 minutes → 30-minute account lockout.
+- Two roles: `ADMIN` and `VOLUNTEER`. Volunteers can access `/validate` + `/compare`; Admins additionally access `/user-management`.
+- Admin write actions (create user, reset password, activate/deactivate) are recorded in `user_audit_log` with actor + target + timestamp.
+
 ### Verify
 
 ```bash
@@ -293,7 +325,7 @@ curl http://localhost:3001/api/regions/NCR/provinces/MANILA/municipalities
 
 ```bash
 cd apps/api && pnpm test
-# → 19 passed
+# → 74 passed (auth, users, guard, plus existing analytics/results/scan/precinct)
 ```
 
 ---

@@ -10,6 +10,7 @@ dist/
 output/
 __pycache__/
 apps/etl/.env
+apps/api/.env
 sample-csv/results.csv
 output.txt
 
