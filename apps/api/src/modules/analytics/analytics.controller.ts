@@ -2,7 +2,9 @@ import { Controller, Get, Param, Query, UsePipes, ValidationPipe } from '@nestjs
 import { AnalyticsService, RegionStatus, ProvinceStatus, CityStatus, VoteShareResponse, UndervoteResponse } from './analytics.service';
 import { VoteShareQueryDto } from './dto/vote-share-query.dto';
 import { UndervotesQueryDto } from './dto/undervotes-query.dto';
+import { Public } from '../auth/public.decorator';
 
+@Public()
 @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
 @Controller('api/analytics')
 export class AnalyticsController {

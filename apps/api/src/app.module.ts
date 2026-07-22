@@ -5,10 +5,14 @@ import { ScanModule } from './modules/scan/scan.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { RedisModule } from './modules/redis/redis.module';
 import { PrecinctModule } from './modules/precinct/precinct.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { UsersModule } from './modules/users/users.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    AuthModule,
+    UsersModule,
     ResultsModule,
     ScanModule,
     AnalyticsModule,

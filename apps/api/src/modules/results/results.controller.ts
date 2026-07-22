@@ -3,7 +3,9 @@ import { ResultsService } from './results.service';
 import { ResultQueryDto } from './dto/result-query.dto';
 import { ResultsResponse } from './dto/results-response.dto';
 import { ContestInfo } from './dto/contest-info.dto';
+import { Public } from '../auth/public.decorator';
 
+@Public()
 @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
 @Controller('api')
 export class ResultsController {
