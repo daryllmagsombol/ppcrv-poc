@@ -1,0 +1,14 @@
+import { Controller, Get, Query, UsePipes, ValidationPipe } from '@nestjs/common';
+import { PrecinctService } from './precinct.service';
+import { PrecinctQueryDto } from './dto/precinct-query.dto';
+
+@UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+@Controller('api/precincts')
+export class PrecinctController {
+  constructor(private readonly precinctService: PrecinctService) {}
+
+  @Get()
+  async getPrecincts(@Query() query: PrecinctQueryDto) {
+    return this.precinctService.queryPrecincts(query);
+  }
+}
