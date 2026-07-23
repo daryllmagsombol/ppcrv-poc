@@ -65,6 +65,23 @@ export function getApiBase(): string {
   return '/api';
 }
 
+function shouldRedirectToLogin(path: string): boolean {
+  if (typeof window === 'undefined') return false;
+  if (path === '/auth/me' || path === '/auth/login') return false;
+  if (window.location.pathname === '/login') return false;
+  return true;
+}
+
+export function clearSessionCookie(): void {
+  if (typeof window === 'undefined') return;
+  document.cookie = 'pprcv_session=; max-age=0; path=/';
+}
+
+export function hasSessionCookie(): boolean {
+  if (typeof window === 'undefined') return false;
+  return document.cookie.split(';').some((c) => c.trim().startsWith('pprcv_session='));
+}
+
 export async function apiJson<T>(
   path: string,
   opts: RequestInit = {},
@@ -89,6 +106,14 @@ export async function apiJson<T>(
   }
 
   if (!res.ok) {
+    if (res.status === 401 && shouldRedirectToLogin(path)) {
+      clearSessionCookie();
+      const loginUrl = new URL('/login', window.location.origin);
+      loginUrl.searchParams.set('next', window.location.pathname + window.location.search);
+      window.location.assign(loginUrl.toString());
+      throw new ApiError('Session expired', 401);
+    }
+
     const message =
       (body && typeof body === 'object' && (body.message || body.error)) ||
       `HTTP ${res.status}`;

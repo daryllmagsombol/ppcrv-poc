@@ -31,7 +31,7 @@ const COOKIE_OPTS = {
   sameSite: 'lax' as const,
   secure: SECURE,
   path: '/',
-  maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days — Express's res.cookie maxAge is in MILLISECONDS
+  maxAge: 24 * 60 * 60 * 1000, // 24 hours — Express's res.cookie maxAge is in MILLISECONDS
 };
 
 @Injectable()
