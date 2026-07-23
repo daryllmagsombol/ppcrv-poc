@@ -6,6 +6,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   getCurrentUser,
   logout,
+  clearSessionCookie,
+  hasSessionCookie,
   type SafeUser,
 } from '@/lib/api';
 
@@ -15,13 +17,24 @@ export default function NavAuth() {
   const pathname = usePathname();
 
   useEffect(() => {
+    if (!hasSessionCookie()) {
+      setUser(null);
+      return;
+    }
+
     let cancelled = false;
     getCurrentUser()
       .then((u) => {
-        if (!cancelled) setUser(u);
+        if (cancelled) return;
+        if (u === null) {
+          clearSessionCookie();
+        }
+        setUser(u);
       })
       .catch(() => {
-        if (!cancelled) setUser(null);
+        if (cancelled) return;
+        clearSessionCookie();
+        setUser(null);
       });
     return () => {
       cancelled = true;
