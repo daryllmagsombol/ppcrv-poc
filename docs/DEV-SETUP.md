@@ -10,6 +10,7 @@
 | pip | — | `pip --version` |
 | DuckDB CLI | ≥1.0 | `duckdb --version` |
 | PostgreSQL | ≥16 | `psql --version` |
+| Redis | ≥7 | `redis-cli ping` |
 
 > **Platform note:** On Windows, use `python` instead of `python3` in all commands below. On macOS/Linux, use `python3`.
 
@@ -98,19 +99,29 @@ cp apps/etl/.env.example apps/etl/.env          # macOS/Linux
 # 3. Scaffold reference database
 python3 apps/etl/scripts/load_ref_data.py
 
-# 4. Run ETL to generate Parquet output (full CSV, ~1m 40s)
-python3 apps/etl/scripts/run_aggregation.py \
+# 4. (Optional) Install & start Redis for fast analytics
+brew install redis && brew services start redis
+echo "REDIS_URL=redis://localhost:6379" >> apps/api/.env
+
+# 5. Run ETL aggregation + seed Redis (full CSV, ~1m 40s)
+bash scripts/run-aggregation-and-seed.sh \
   sample-csv/results.csv \
   sample-csv/precincts.csv \
   apps/etl/output
 
 # For dev iteration (100k rows, ~5s), add --sample 100000:
-# python3 apps/etl/scripts/run_aggregation.py \
+# bash scripts/run-aggregation-and-seed.sh \
 #   sample-csv/results.csv \
 #   sample-csv/precincts.csv \
 #   apps/etl/output --sample 100000
 
-# 5. Start API + Frontend
+# If you don't use Redis, run aggregation directly:
+# python3 apps/etl/scripts/run_aggregation.py \
+#   sample-csv/results.csv \
+#   sample-csv/precincts.csv \
+#   apps/etl/output
+
+# 6. Start API + Frontend
 pnpm dev
 ```
 
@@ -223,6 +234,17 @@ python3 apps/etl/scripts/run_aggregation.py \
   apps/etl/output --refresh
 ```
 
+**With Redis seeding:** Use the wrapper script to run aggregation and seed Redis in one step:
+
+```bash
+bash scripts/run-aggregation-and-seed.sh \
+  sample-csv/results.csv \
+  sample-csv/precincts.csv \
+  apps/etl/output
+```
+
+Passes all flags through (`--sample`, `--refresh`, etc.). Skips seeding if `REDIS_URL` is not set.
+
 ### Verify
 
 ```bash
@@ -265,9 +287,62 @@ NestJS API that queries Parquet files via DuckDB CLI.
 |---|---|---|
 | `PORT` | `3001` | API listen port |
 | `PARQUET_BASE_PATH` | `apps/etl/output` | Path to Parquet output |
+| `REDIS_URL` | *(not set)* | Redis connection string for analytics serving layer. When set, analytics are served from Redis instead of DuckDB. |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:3001/api` | Frontend → API URL (set in web env) |
 
 The Parquet path resolves relative to the project root. If you moved `output/` elsewhere, set `PARQUET_BASE_PATH`.
+
+### Redis Analytics Serving Layer (Optional)
+
+When `REDIS_URL` is configured, the API serves analytics from Redis instead of querying Parquet via DuckDB — providing sub-millisecond responses for the public dashboard. Without Redis, the API falls back to DuckDB (slower but works without any extra setup).
+
+#### Install & start Redis
+
+```bash
+# macOS
+brew install redis
+brew services start redis
+
+# Verify
+redis-cli ping   # → PONG
+```
+
+#### Configure
+
+Add to `apps/api/.env`:
+
+```
+REDIS_URL=redis://localhost:6379
+```
+
+#### Seed the cache
+
+The recommended way is the wrapper script, which auto-detects `REDIS_URL` from `apps/api/.env` and chains aggregation + seeding:
+
+```bash
+bash scripts/run-aggregation-and-seed.sh \
+  sample-csv/results.csv \
+  sample-csv/precincts.csv \
+  apps/etl/output
+```
+
+To seed Redis manually (e.g. after changing only the `.env` or re-running ETL without the wrapper):
+
+```bash
+bash scripts/seed-redis.sh
+```
+
+Expected output: `Loaded X total Redis keys (including contest hash).`
+
+Re-run the seed script whenever the ETL generates fresh Parquet files.
+
+#### Behavior
+
+On startup the API logs either:
+- `Redis available — serving analytics from Redis`
+- `Redis unavailable — using DuckDB fallback`
+
+When Redis is running but unseeded, analytics endpoints return empty data — make sure to run the seed script after ETL.
 
 ### Authentication
 
@@ -371,6 +446,7 @@ This uses Turborepo to run `dev` in both `apps/api` and `apps/web` concurrently.
 | Backend | `apps/api/` | 3001 | `pnpm dev` (from root) |
 | ETL | `apps/etl/` | — | `python3 apps/etl/scripts/run_aggregation.py ...` |
 | DB | Postgres local | 5432 | `brew services start postgresql@16` |
+| Redis | local | 6379 | `brew services start redis` |
 
 ---
 
@@ -389,4 +465,6 @@ This uses Turborepo to run `dev` in both `apps/api` and `apps/web` concurrently.
 | `python: command not found` | macOS has no `python` alias by default | Use `python3` instead of `python` |
 | `'cp' is not recognized` | Windows uses `copy` instead of `cp` | Use `copy apps\etl\.env.example apps\etl\.env` |
 | `'createdb' is not recognized` | PostgreSQL `bin/` not in PATH | Add `C:\Program Files\PostgreSQL\16\bin` to your system PATH |
+| `Could not connect to Redis` | Redis not running or wrong REDIS_URL | `brew services start redis`; verify with `redis-cli ping` |
+| Analytics return empty data with Redis configured | Redis running but cache not seeded | Run `npx ts-node apps/api/scripts/seed-redis.ts` |
 | `psycopg2` import error | Python deps missing | `pip install psycopg2-binary python-dotenv` |
