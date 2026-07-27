@@ -191,6 +191,23 @@ describe('ResultsCacheService', () => {
     });
   });
 
+  describe('cache write failure', () => {
+    it('returns DuckDB result even when setCachedResult rejects', async () => {
+      const fresh = { level: 'national', filters: {}, contests: [] };
+      resultsService.queryResults.mockReturnValue(fresh);
+      redis.getCachedResult.mockResolvedValue(null);
+      redis.setCachedResult.mockRejectedValue(new Error('Redis write failed'));
+
+      const { service } = await buildService(redis, resultsService);
+      const dto = { level: 'national' } as any;
+      const result = await service.getResults(dto);
+
+      expect(result).toEqual(fresh);
+      expect(resultsService.queryResults).toHaveBeenCalled();
+      expect(redis.setCachedResult).toHaveBeenCalled();
+    });
+  });
+
   describe('DuckDB error propagation', () => {
     it('DuckDB failure rejects, no cache write, in-flight cleared', async () => {
       resultsService.queryResults.mockImplementation(() => {

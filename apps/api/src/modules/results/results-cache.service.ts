@@ -49,7 +49,11 @@ export class ResultsCacheService {
 
       this.logger.log(`Cache MISS: ${key} — querying DuckDB`);
       const result = await compute();
-      await this.redis.setCachedResult(key, result, 86400);
+      try {
+        await this.redis.setCachedResult(key, result, 86400);
+      } catch (err) {
+        this.logger.warn(`Cache write failed for ${key}: ${(err as Error).message}`);
+      }
       return result;
     })();
 
