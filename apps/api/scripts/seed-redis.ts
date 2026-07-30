@@ -354,6 +354,10 @@ async function main() {
     const dbsize = await redis.dbsize();
     const elapsed = ((Date.now() - start) / 1000).toFixed(1);
     console.log(`\nDone in ${elapsed}s! Redis DB has ${dbsize} keys.`);
+
+    // Bump results cache version — invalidates all results cache keys atomically
+    const newVersion = await redis.incr('results:version');
+    console.log(`Results cache version bumped to ${newVersion}`);
   } finally {
     await redis.quit();
     if (db) {
