@@ -15,7 +15,7 @@ export class ScanService implements OnModuleInit {
     this.pool = new Pool({
       host: process.env.PGHOST || 'localhost',
       database: process.env.PGDATABASE || 'pprcv_local',
-      user: process.env.PGUSER || 'daryllmagsombol',
+      user: process.env.PGUSER || process.env.USER || 'postgres',
     });
     this.parquetBase =
       process.env.PARQUET_BASE_PATH ||
@@ -412,7 +412,7 @@ export class ScanService implements OnModuleInit {
         const result = await this.pool.query(
           `SELECT candidate_name FROM ref_candidates
            WHERE contest_code = $1
-           ORDER BY candidate_code`,
+           ORDER BY position`,
           [contest.contest_code],
         );
 

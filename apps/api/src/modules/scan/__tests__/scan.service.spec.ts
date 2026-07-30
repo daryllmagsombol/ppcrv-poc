@@ -10,7 +10,7 @@ async function isDbReachable(): Promise<boolean> {
     const pool = new Pool({
       host: process.env.PGHOST || 'localhost',
       database: process.env.PGDATABASE || 'pprcv_local',
-      user: process.env.PGUSER || 'daryllmagsombol',
+      user: process.env.PGUSER || process.env.USER || 'postgres',
       connectionTimeoutMillis: 3000,
     });
     await pool.query('SELECT 1');

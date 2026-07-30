@@ -111,6 +111,35 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return await c.hgetall('analytics:contests');
   }
 
+  // --- Results Cache ---
+
+  async getCachedResult(key: string): Promise<any | null> {
+    const c = await this.ensureClient();
+    if (!c) return null;
+    const raw = await c.get(key);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      this.logger.warn(`Failed to parse cached result for key "${key}"`);
+      return null;
+    }
+  }
+
+  async setCachedResult(key: string, value: any, ttlSeconds: number): Promise<void> {
+    const c = await this.ensureClient();
+    if (!c) return;
+    await c.set(key, JSON.stringify(value), 'EX', ttlSeconds);
+  }
+
+  async getResultsVersion(): Promise<number> {
+    const c = await this.ensureClient();
+    if (!c) return 1;
+    const raw = await c.get('results:version');
+    if (!raw) return 1;
+    return parseInt(raw, 10);
+  }
+
   async onModuleDestroy() {
     if (this.client) {
       await this.client.quit();

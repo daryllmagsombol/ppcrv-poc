@@ -43,10 +43,12 @@ CREATE TABLE IF NOT EXISTS ref_precincts (
     brgy_name TEXT,
     pollplace TEXT,
     clustered_prec TEXT,
-    registered_voters INTEGER
+    registered_voters INTEGER,
+    is_validated BOOLEAN DEFAULT FALSE
 );
 
 CREATE TABLE IF NOT EXISTS ref_candidates (
+    position INTEGER NOT NULL,
     contest_code TEXT REFERENCES ref_contests(contest_code),
     candidate_code TEXT NOT NULL,
     candidate_name TEXT NOT NULL,
@@ -66,18 +68,41 @@ DROP TABLE IF EXISTS ref_parties CASCADE;
 def load_csv_to_table(conn, table: str, csv_path: Path):
     with open(csv_path, newline="") as f:
         reader = csv.DictReader(f)
-        cols = reader.fieldnames
-        if not cols:
+        csv_cols = list(reader.fieldnames)
+        if not csv_cols:
             return 0
+
+        cols = ["position"] + csv_cols if table == "ref_candidates" else csv_cols
         placeholders = ", ".join(["%s"] * len(cols))
         columns = ", ".join(cols)
         sql = f"INSERT INTO {table} ({columns}) VALUES ({placeholders})"
         null_cols = {"PARTIES_CODE"} if table == "ref_candidates" else set()
+
         rows = []
+        position = 0
+        prev_contest = None
+
         for row in reader:
-            rows.append(
-                tuple(None if c in null_cols and not row.get(c, "").strip() else row.get(c, "") for c in cols)
-            )
+            values = []
+
+            if table == "ref_candidates":
+                contest = row.get("CONTEST_CODE", "")
+                if contest != prev_contest:
+                    position = 1
+                    prev_contest = contest
+                else:
+                    position += 1
+                values.append(position)
+
+            for c in csv_cols:
+                val = row.get(c, "")
+                if table == "ref_candidates" and c in null_cols and not val.strip():
+                    values.append(None)
+                else:
+                    values.append(val)
+
+            rows.append(tuple(values))
+
         if rows:
             with conn.cursor() as cur:
                 cur.executemany(sql, rows)
