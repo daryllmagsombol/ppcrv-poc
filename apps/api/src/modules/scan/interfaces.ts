@@ -2,6 +2,8 @@ export interface CandidateVote {
   candidate: string;
   party: string;
   votes: number;
+  /** Ballot position (1-based) from the VCM receipt, if available */
+  position?: number;
 }
 
 export interface ContestResult {
@@ -48,4 +50,6 @@ export interface ComparisonResult {
   discrepancy_details: Discrepancy[];
   /** Parsed metadata from QR3, if available */
   qr_metadata?: VcmMetadata;
+  /** Warning message if auto-detect failed or DB query errored */
+  warning?: string;
 }

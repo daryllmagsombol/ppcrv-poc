@@ -1,17 +1,23 @@
 import { Controller, Get, Param, Query, UsePipes, ValidationPipe, BadRequestException } from '@nestjs/common';
 import { ResultsService } from './results.service';
+import { ResultsCacheService } from './results-cache.service';
 import { ResultQueryDto } from './dto/result-query.dto';
 import { ResultsResponse } from './dto/results-response.dto';
 import { ContestInfo } from './dto/contest-info.dto';
+import { Public } from '../auth/public.decorator';
 
+@Public()
 @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
 @Controller('api')
 export class ResultsController {
-  constructor(private readonly resultsService: ResultsService) {}
+  constructor(
+    private readonly resultsService: ResultsService,
+    private readonly resultsCache: ResultsCacheService,
+  ) {}
 
   @Get('results')
-  getResults(@Query() query: ResultQueryDto): ResultsResponse {
-    return this.resultsService.queryResults(query);
+  async getResults(@Query() query: ResultQueryDto): Promise<ResultsResponse> {
+    return this.resultsCache.getResults(query);
   }
 
   @Get('regions')
@@ -60,12 +66,17 @@ export class ResultsController {
   }
 
   @Get('contests')
-  getContests(
+  async getContests(
     @Query('reg') reg?: string,
     @Query('prv') prv?: string,
     @Query('mun') mun?: string,
     @Query('brgy') brgy?: string,
-  ): ContestInfo[] {
-    return this.resultsService.getContestsByGeography({ reg, prv, mun, brgy });
+  ): Promise<ContestInfo[]> {
+    const params: { reg?: string; prv?: string; mun?: string; brgy?: string } = {};
+    if (reg) params.reg = reg;
+    if (prv) params.prv = prv;
+    if (mun) params.mun = mun;
+    if (brgy) params.brgy = brgy;
+    return this.resultsCache.getContests(params);
   }
 }
