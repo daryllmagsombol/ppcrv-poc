@@ -1,1 +1,21 @@
+# Node / Turborepo
+node_modules/
+.next/
+dist/
+.turbo/
+*.tsbuildinfo
+
+# ETL
+.pytest_cache/
+output/
+__pycache__/
+apps/etl/.env
+apps/api/.env
+sample-csv/results.csv
+output.txt
+
+# IDE
 .commandcode/
+.DS_Store
+*.swp
+*.s

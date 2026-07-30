@@ -1,0 +1,118 @@
+name: PR Checks
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+
+  api-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: pprcv_local
+          POSTGRES_USER: runner
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - name: Run tests
+        env:
+          PGHOST: postgres
+          PGDATABASE: pprcv_local
+          PGUSER: runner
+        run: pnpm test
+
+  etl-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      - run: pip install duckdb pytest pyarrow
+      - run: cd apps/etl && pytest tests/ -v
+
+  review:
+    if: github.event.pull_request.head.repo.fork == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Load review context
+        id: review-context
+        run: |
+          if [ -f .github/REVIEW_HISTORY.md ]; then
+            echo "context<<EOF" >> $GITHUB_OUTPUT
+            cat .github/REVIEW_HISTORY.md >> $GITHUB_OUTPUT
+            echo "EOF" >> $GITHUB_OUTPUT
+          else
+            echo "context=No previous review history." >> $GITHUB_OUTPUT
+          fi
+
+      - name: AI Code Review
+        uses: anomalyco/opencode/github@v1.17.8
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          model: opencode/deepseek-v4-flash-free
+          use_github_token: true
+          diff_context: 5
+          max_files: 80
+          prompt: |
+            Review this pull request.
+
+            Read the diff and changed files. Check for:
+            - Bugs and logic errors
+            - Security vulnerabilities
+            - Missing error handling
+
+            PREVIOUSLY RESOLVED ISSUES (do NOT re-flag these):
+            ${{ steps.review-context.outputs.context }}
+
+            Only flag NEW issues not listed above.
+            Be conservative — only flag things you're 90%+ sure about.
+            Skip style, formatting, and naming nits.
+            If the code looks good, say LGTM.
+            Write findings as a PR review with file:line references.
