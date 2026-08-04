@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS ref_precincts (
     pollplace TEXT,
     clustered_prec TEXT,
     registered_voters INTEGER,
-    is_validated BOOLEAN DEFAULT FALSE
+    validation_status VARCHAR(20) DEFAULT 'No'
 );
 
 CREATE TABLE IF NOT EXISTS ref_candidates (
