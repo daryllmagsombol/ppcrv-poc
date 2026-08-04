@@ -69,8 +69,9 @@ describe('ScanController', () => {
 
   describe('POST /api/scan/upload', () => {
     itDb('should upload and return id', async () => {
+      const uniqueId = `TEST_${Date.now() % 100000}`;
       const result = await controller.upload({
-        precinct_id: '01010001',
+        precinct_id: uniqueId,
         qr_raw_1: 'test-data',
         has_discrepancy: false,
         scanned_by: 'Test Controller',
@@ -84,6 +85,14 @@ describe('ScanController', () => {
     itDb('should return array of records', async () => {
       const result = await controller.history('10');
       expect(Array.isArray(result)).toBe(true);
+    });
+  });
+
+  describe('GET /api/scan/precinct-status/:id', () => {
+    itDb('should return precinct status', async () => {
+      const result = await controller.precinctStatus('01010001');
+      expect(result).toHaveProperty('scan_count');
+      expect(result).toHaveProperty('validation_status');
     });
   });
 });

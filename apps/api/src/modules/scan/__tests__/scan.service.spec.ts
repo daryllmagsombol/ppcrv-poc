@@ -66,7 +66,6 @@ describe('ScanService', () => {
     });
 
     itDb('should handle unparsable QR data gracefully', async () => {
-      // Use unknown precinct so DB returns nothing, avoiding discrepancy
       const result = await service.compare({
         precinct_id: 'ZZZZZZZZ',
         qr_raw_1: 'not-valid-data',
@@ -85,6 +84,16 @@ describe('ScanService', () => {
       });
 
       expect(result.precinct_id).toBe('10120012');
+    });
+
+    itDb('should warn when auto-detect fails (no metadata QR)', async () => {
+      const result = await service.compare({
+        precinct_id: 'auto-detect',
+        qr_raw_1: 'NATIONAL\n00399000:1=0|2=0',
+      });
+
+      expect(result.precinct_id).toBe('unknown');
+      expect(result.warning).toContain('Could not auto-detect precinct');
     });
 
     itDb('should return empty db_results for unknown precinct', async () => {
@@ -107,7 +116,6 @@ describe('ScanService', () => {
 
       expect(result.qr_parsed.length).toBeGreaterThan(0);
       expect(result.qr_parsed[0].contest_code).toBe('00399000');
-      // Position 1 is resolved to the actual candidate name via ref_candidates
       expect(result.qr_parsed[0].candidates[0].candidate).not.toBe('Position 1');
       expect(result.qr_parsed[0].candidates[0].votes).toBe(999);
     });
@@ -115,8 +123,9 @@ describe('ScanService', () => {
 
   describe('upload', () => {
     itDb('should insert a scan record and return id', async () => {
+      const uniqueId = `TEST_${Date.now() % 100000}`;
       const result = await service.upload({
-        precinct_id: '01010001',
+        precinct_id: uniqueId,
         qr_raw_1: 'test-data',
         has_discrepancy: false,
         scanned_by: 'Test',
@@ -131,6 +140,19 @@ describe('ScanService', () => {
     itDb('should return array of records', async () => {
       const result = await service.getHistory(5);
       expect(Array.isArray(result)).toBe(true);
+    });
+  });
+
+  describe('getPrecinctStatus', () => {
+    itDb('should return scan count and validation status', async () => {
+      const result = await service.getPrecinctStatus('01010001');
+      expect(result).toHaveProperty('scan_count');
+      expect(result).toHaveProperty('validation_status');
+    });
+
+    itDb('should return No status for unknown precinct', async () => {
+      const result = await service.getPrecinctStatus(`UNKNOWN_${Date.now()}`);
+      expect(result).toEqual({ scan_count: 0, validation_status: 'No' });
     });
   });
 });
