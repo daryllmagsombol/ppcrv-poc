@@ -35,10 +35,16 @@ export class PrecinctService {
       conditions.push(`brgy_name = $${paramIdx++}`);
       params.push(query.brgy);
     }
-    if (query.is_validated === 'true') {
-      conditions.push(`is_validated = TRUE`);
-    } else if (query.is_validated === 'false') {
-      conditions.push(`is_validated = FALSE`);
+    if (query.search) {
+      conditions.push(`acm_id ILIKE '%' || $${paramIdx++} || '%'`);
+      params.push(query.search);
+    }
+    if (query.validation_status === 'No') {
+      conditions.push(`validation_status = 'No'`);
+    } else if (query.validation_status === 'Partial') {
+      conditions.push(`validation_status = 'Partial'`);
+    } else if (query.validation_status === 'Yes') {
+      conditions.push(`validation_status = 'Yes'`);
     }
 
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
