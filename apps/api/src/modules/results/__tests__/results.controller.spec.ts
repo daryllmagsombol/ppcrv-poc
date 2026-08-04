@@ -70,4 +70,43 @@ describe('ResultsController', () => {
     const result = await controller.getContests();
     expect(mockCacheService.getContests).toHaveBeenCalledWith({});
   });
+
+  it('GET /api/regions/:reg/provinces/:prv/municipalities delegates to getDistinctValues', () => {
+    mockResultsService.getDistinctValues.mockReturnValue(['MANILA', 'QUEZON CITY']);
+    const result = controller.getMunicipalities('NCR', 'METRO MANILA');
+    expect(result).toEqual(['MANILA', 'QUEZON CITY']);
+    expect(mockResultsService.getDistinctValues).toHaveBeenCalledWith('municipality', 'mun_name', {
+      reg_name: 'NCR',
+      prv_name: 'METRO MANILA',
+    });
+  });
+
+  it('GET /api/regions/:reg/provinces/:prv/municipalities/:mun/barangays delegates to getDistinctValues', () => {
+    mockResultsService.getDistinctValues.mockReturnValue(['BRGY 1', 'BRGY 2']);
+    const result = controller.getBarangays('NCR', 'METRO MANILA', 'MANILA');
+    expect(result).toEqual(['BRGY 1', 'BRGY 2']);
+    expect(mockResultsService.getDistinctValues).toHaveBeenCalledWith('barangay', 'brgy_name', {
+      reg_name: 'NCR',
+      prv_name: 'METRO MANILA',
+      mun_name: 'MANILA',
+    });
+  });
+
+  it('GET /api/barangays/:brgy/voting-centers delegates to getDistinctValues', () => {
+    mockResultsService.getDistinctValues.mockReturnValue(['VC 1']);
+    const result = controller.getVotingCenters('BRGY 1', 'NCR', 'METRO MANILA', 'MANILA');
+    expect(result).toEqual(['VC 1']);
+    expect(mockResultsService.getDistinctValues).toHaveBeenCalledWith('precinct', 'pollplace', {
+      brgy_name: 'BRGY 1',
+      reg_name: 'NCR',
+      prv_name: 'METRO MANILA',
+      mun_name: 'MANILA',
+    });
+  });
+
+  it('GET /api/barangays/:brgy/voting-centers throws when missing query params', () => {
+    expect(() => controller.getVotingCenters('BRGY 1')).toThrow('voting-centers requires reg, prv, and mun query params');
+    expect(() => controller.getVotingCenters('BRGY 1', 'NCR')).toThrow('voting-centers requires reg, prv, and mun query params');
+    expect(() => controller.getVotingCenters('BRGY 1', 'NCR', 'METRO MANILA')).toThrow('voting-centers requires reg, prv, and mun query params');
+  });
 });

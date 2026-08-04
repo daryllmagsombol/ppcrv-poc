@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { BadRequestException } from '@nestjs/common';
 import { ResultsService } from '../results.service';
 
 describe('ResultsService', () => {
@@ -47,6 +48,26 @@ describe('ResultsService', () => {
       const result = (service as any).categoryFromCode('');
       expect(result).toBe('Unknown');
     });
+
+    it('should handle numeric input', () => {
+      const result = (service as any).categoryFromCode(399000);
+      expect(result).toBe('Unknown');
+    });
+
+    it('should return Vice Governor for code 005', () => {
+      const result = (service as any).categoryFromCode('00501000');
+      expect(result).toBe('Vice Governor');
+    });
+
+    it('should return Councilor for code 010', () => {
+      const result = (service as any).categoryFromCode('01001001');
+      expect(result).toBe('Councilor');
+    });
+
+    it('should return Party List for code 011', () => {
+      const result = (service as any).categoryFromCode('01101000');
+      expect(result).toBe('Party List');
+    });
   });
 
   describe('buildContestQuery', () => {
@@ -68,6 +89,31 @@ describe('ResultsService', () => {
       expect(level).toBe('province');
     });
 
+    it('should reject barangay without mun/prv/reg', () => {
+      expect(() => (service as any).buildContestQuery({ brgy: 'SAN ISIDRO' }))
+        .toThrow(BadRequestException);
+    });
+
+    it('should reject municipality without prv/reg', () => {
+      expect(() => (service as any).buildContestQuery({ mun: 'MANILA' }))
+        .toThrow(BadRequestException);
+    });
+
+    it('should reject province without reg', () => {
+      expect(() => (service as any).buildContestQuery({ prv: 'BENGUET' }))
+        .toThrow(BadRequestException);
+    });
+
+    it('should accept full chain: reg + prv + mun + brgy', () => {
+      const { sql, level } = (service as any).buildContestQuery({
+        reg: 'NCR', prv: 'METRO MANILA', mun: 'MANILA', brgy: 'SAN ISIDRO',
+      });
+      expect(level).toBe('barangay');
+      expect(sql).toContain("brgy_name = 'SAN ISIDRO'");
+      expect(sql).toContain("mun_name = 'MANILA'");
+      expect(sql).toContain("prv_name = 'METRO MANILA'");
+      expect(sql).toContain("reg_name = 'NCR'");
+    });
   });
 
   describe('buildQuery', () => {
@@ -111,6 +157,31 @@ describe('ResultsService', () => {
       const { sql } = (service as any).buildQuery({ level: 'national' });
       expect(sql).not.toContain("LIKE '003%'");
       expect(sql).not.toContain("LIKE '011%'");
+    });
+
+    it('should include all geo filters in WHERE clause', () => {
+      const { sql } = (service as any).buildQuery({
+        level: 'barangay',
+        reg: 'NCR',
+        prv: 'METRO MANILA',
+        mun: 'MANILA',
+        brgy: 'SAN ISIDRO',
+        vc: 'VC001',
+      });
+      expect(sql).toContain("reg_name = 'NCR'");
+      expect(sql).toContain("prv_name = 'METRO MANILA'");
+      expect(sql).toContain("mun_name = 'MANILA'");
+      expect(sql).toContain("brgy_name = 'SAN ISIDRO'");
+      expect(sql).toContain("pollplace = 'VC001'");
+    });
+  });
+
+  describe('getDistinctValues', () => {
+    it('should throw for invalid level', () => {
+      expect(() => service.getDistinctValues('invalid', 'col'))
+        .toThrow(BadRequestException);
+      expect(() => service.getDistinctValues('invalid', 'col'))
+        .toThrow('Invalid level');
     });
   });
 });
