@@ -1,0 +1,26 @@
+# AGENTS.md
+
+## Sonar Quality Gate
+
+When the user asks you to fix SonarQube quality gate issues:
+1. Fix the reported issues in source code
+2. Update `docs/sonar/sonar-guidelines.md` with the detection rule and fix pattern so the same issue is avoided in the future
+
+## Testing
+
+- All mock-based tests go in `__tests__/` directories adjacent to source
+- Modules using external services (pg, ioredis, duckdb) must have mock-based unit tests that run without the service
+- Integration tests (real DB) should silently skip when the service is unavailable: `itDb()` pattern
+- Test file naming: `*.spec.ts` for module tests, `*.unit.spec.ts` for mock-only tests
+
+## Code Style
+
+- Use `Number.parseInt()` instead of global `parseInt()`
+- Form `<label>` elements must have `htmlFor` matching an `<input>` `id`
+- No nested ternary operations in JSX — extract to named helper functions
+
+## Coverage
+
+- Target: >80% line coverage
+- Frontend (`apps/web/**`) excluded from Sonar coverage (no test framework)
+- Bootstrap files (`main.ts`, `app.module.ts`) excluded from coverage
