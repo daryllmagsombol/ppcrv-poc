@@ -145,6 +145,16 @@ export default function ValidatePage() {
 
   const totalPages = data?.totalPages || 0;
 
+  function getStatusBadge(status: string) {
+    if (status === 'Yes') {
+      return <span className="inline-block rounded bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-800">Validated</span>;
+    }
+    if (status === 'Partial') {
+      return <span className="inline-block rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">Partial</span>;
+    }
+    return <span className="inline-block rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">Not Scanned</span>;
+  }
+
   return (
     <main className="mx-auto max-w-5xl px-4 py-8">
       <h1 className="mb-6 font-serif text-2xl font-bold text-[#1B3A5C]">
@@ -153,10 +163,11 @@ export default function ValidatePage() {
 
       <div className="mb-6 rounded border border-gray-200 bg-[#F8F6F0] p-4">
         <div className="mb-3">
-          <label className="block text-xs font-semibold uppercase tracking-wide text-[#1B3A5C] mb-1">
+          <label htmlFor="search-precinct" className="block text-xs font-semibold uppercase tracking-wide text-[#1B3A5C] mb-1">
             Search Precinct ID
           </label>
           <input
+            id="search-precinct"
             type="text"
             className="w-full rounded border border-gray-300 bg-[#F8F6F0] px-3 py-2 font-mono text-sm text-[#1B3A5C] placeholder-gray-400"
             placeholder="Type a precinct ID..."
@@ -322,19 +333,7 @@ export default function ValidatePage() {
                       {row.registered_voters?.toLocaleString()}
                     </td>
                     <td className="px-3 py-2 text-center">
-                      {row.validation_status === 'Yes' ? (
-                        <span className="inline-block rounded bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-800">
-                          Validated
-                        </span>
-                      ) : row.validation_status === 'Partial' ? (
-                        <span className="inline-block rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
-                          Partial
-                        </span>
-                      ) : (
-                        <span className="inline-block rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">
-                          Not Scanned
-                        </span>
-                      )}
+                      {getStatusBadge(row.validation_status)}
                     </td>
                   </tr>
                 ))}

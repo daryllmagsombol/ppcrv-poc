@@ -140,7 +140,7 @@ export class ScanService implements OnModuleInit {
       'SELECT COUNT(*) FROM scan_records WHERE precinct_id = $1',
       [dto.precinct_id],
     );
-    const existingCount = parseInt(countResult.rows[0].count, 10);
+    const existingCount = Number.parseInt(countResult.rows[0].count, 10);
     if (existingCount >= 2) {
       throw new ConflictException('Precinct already fully validated (2 scans recorded)');
     }
@@ -188,7 +188,7 @@ export class ScanService implements OnModuleInit {
       'SELECT COUNT(*) FROM scan_records WHERE precinct_id = $1',
       [precinctId],
     );
-    const scanCount = parseInt(countResult.rows[0].count, 10);
+    const scanCount = Number.parseInt(countResult.rows[0].count, 10);
 
     const statusResult = await this.pool.query(
       'SELECT validation_status FROM ref_precincts WHERE acm_id = $1',
