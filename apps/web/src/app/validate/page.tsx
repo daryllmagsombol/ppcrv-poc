@@ -22,7 +22,7 @@ interface PrecinctRow {
   pollplace: string;
   clustered_prec: string;
   registered_voters: number;
-  is_validated: boolean;
+  validation_status: string;
 }
 
 interface PrecinctData {
@@ -44,6 +44,8 @@ export default function ValidatePage() {
   const [selectedMunicipality, setSelectedMunicipality] = useState('');
   const [selectedBarangay, setSelectedBarangay] = useState('');
   const [validatedFilter, setValidatedFilter] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
 
   const [loading, setLoading] = useState({
     regions: false,
@@ -65,6 +67,13 @@ export default function ValidatePage() {
       .catch(() => setRegions([]))
       .finally(() => setLoading(prev => ({ ...prev, regions: false })));
   }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchInput);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
 
   useEffect(() => {
     if (!selectedRegion) { setProvinces([]); setSelectedProvince(''); return; }
@@ -98,7 +107,7 @@ export default function ValidatePage() {
 
   useEffect(() => {
     setPage(1);
-  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, validatedFilter]);
+  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, validatedFilter, debouncedSearch]);
 
   const fetchPrecincts = useCallback(async (currentPage: number) => {
     abortRef.current?.abort();
@@ -112,7 +121,8 @@ export default function ValidatePage() {
       if (selectedProvince) params.set('prv', selectedProvince);
       if (selectedMunicipality) params.set('mun', selectedMunicipality);
       if (selectedBarangay) params.set('brgy', selectedBarangay);
-      if (validatedFilter) params.set('is_validated', validatedFilter);
+      if (validatedFilter) params.set('validation_status', validatedFilter);
+      if (debouncedSearch) params.set('search', debouncedSearch);
       params.set('page', String(currentPage));
       params.set('limit', '50');
 
@@ -127,13 +137,23 @@ export default function ValidatePage() {
     } finally {
       if (!controller.signal.aborted) setLoadingData(false);
     }
-  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, validatedFilter]);
+  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, validatedFilter, debouncedSearch]);
 
   useEffect(() => {
     void fetchPrecincts(page);
   }, [page, fetchPrecincts]);
 
   const totalPages = data?.totalPages || 0;
+
+  function getStatusBadge(status: string) {
+    if (status === 'Yes') {
+      return <span className="inline-block rounded bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-800">Validated</span>;
+    }
+    if (status === 'Partial') {
+      return <span className="inline-block rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">Partial</span>;
+    }
+    return <span className="inline-block rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">Not Scanned</span>;
+  }
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-8">
@@ -142,6 +162,19 @@ export default function ValidatePage() {
       </h1>
 
       <div className="mb-6 rounded border border-gray-200 bg-[#F8F6F0] p-4">
+        <div className="mb-3">
+          <label htmlFor="search-precinct" className="block text-xs font-semibold uppercase tracking-wide text-[#1B3A5C] mb-1">
+            Search Precinct ID
+          </label>
+          <input
+            id="search-precinct"
+            type="text"
+            className="w-full rounded border border-gray-300 bg-[#F8F6F0] px-3 py-2 font-mono text-sm text-[#1B3A5C] placeholder-gray-400"
+            placeholder="Type a precinct ID..."
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+          />
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-[#1B3A5C] mb-1">
@@ -220,8 +253,9 @@ export default function ValidatePage() {
           <div className="flex gap-2">
             {[
               { value: '', label: 'All' },
-              { value: 'false', label: 'Not Validated' },
-              { value: 'true', label: 'Validated' },
+              { value: 'No', label: 'Not Scanned' },
+              { value: 'Partial', label: 'Partial' },
+              { value: 'Yes', label: 'Validated' },
             ].map(opt => (
               <button
                 key={opt.value}
@@ -282,7 +316,7 @@ export default function ValidatePage() {
                   <th className="px-3 py-3">Polling Place</th>
                   <th className="px-3 py-3">Clustered Precinct</th>
                   <th className="px-3 py-3 text-right">Registered Voters</th>
-                  <th className="px-3 py-3 text-center">Validated</th>
+                  <th className="px-3 py-3 text-center">Status</th>
                 </tr>
               </thead>
               <tbody>
@@ -299,15 +333,7 @@ export default function ValidatePage() {
                       {row.registered_voters?.toLocaleString()}
                     </td>
                     <td className="px-3 py-2 text-center">
-                      {row.is_validated ? (
-                        <span className="inline-block rounded bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-800">
-                          Yes
-                        </span>
-                      ) : (
-                        <span className="inline-block rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">
-                          No
-                        </span>
-                      )}
+                      {getStatusBadge(row.validation_status)}
                     </td>
                   </tr>
                 ))}

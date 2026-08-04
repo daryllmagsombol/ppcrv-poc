@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, Suspense } from 'react';
+import { useSearchParams, useRouter } from 'next/navigation';
 import { QRScanner } from './components/qr-scanner';
 import { CategoryProgress } from './components/category-progress';
 import { ComparisonView } from './components/comparison-view';
@@ -61,6 +62,17 @@ function classifyQr(raw: string): string | null {
 }
 
 export default function ComparePage() {
+  return (
+    <Suspense>
+      <ComparePageInner />
+    </Suspense>
+  );
+}
+
+function ComparePageInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const precinctFromQuery = searchParams.get('precinct') || '';
   const [stage, setStage] = useState<Stage>('idle');
   const [qrData, setQrData] = useState<Map<string, string>>(new Map());
   const [allScanned, setAllScanned] = useState(false);
@@ -68,6 +80,7 @@ export default function ComparePage() {
   const [error, setError] = useState<string>('');
   const [pendingText, setPendingText] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<{ validation_status: string; scan_count: number } | null>(null);
 
   const triggerComparison = useCallback(async (captured: Map<string, string>) => {
     setStage('comparing');
@@ -152,7 +165,12 @@ export default function ComparePage() {
           scanned_by: 'Volunteer',
         }),
       });
-      if (!res.ok) throw new Error('Upload failed');
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.message || 'Upload failed');
+      }
+      const data = await res.json();
+      setUploadStatus({ validation_status: data.validation_status, scan_count: data.scan_count });
       setIsUploading(false);
       setStage('uploaded');
     } catch (err: any) {
@@ -170,6 +188,7 @@ export default function ComparePage() {
     setError('');
     setPendingText(null);
     setIsUploading(false);
+    setUploadStatus(null);
   }, []);
 
   const handleScannerError = useCallback((err: string) => {
@@ -190,6 +209,12 @@ export default function ComparePage() {
       <h1 className="mb-8 font-display text-3xl font-bold text-ink">
         Scan to Compare
       </h1>
+
+      {precinctFromQuery && (
+        <p className="-mt-6 mb-6 font-mono text-sm text-gray-500">
+          Precinct: <span className="font-semibold text-ink">{precinctFromQuery}</span>
+        </p>
+      )}
 
       {stage === 'idle' && (
         <div className="flex flex-col items-center gap-6 py-12">
@@ -325,7 +350,13 @@ export default function ComparePage() {
             onUpload={handleUpload}
             uploading={isUploading}
           />
-          <div className="mt-8 text-center">
+          <div className="mt-8 flex flex-col items-center gap-3">
+            <button
+              onClick={() => router.push('/validate')}
+              className="text-sm font-semibold text-ink underline hover:opacity-70"
+            >
+              ← Back to Precinct Validation
+            </button>
             <button
               onClick={handleReset}
               className="text-sm text-gray-500 underline hover:text-gray-700"
@@ -337,7 +368,7 @@ export default function ComparePage() {
       )}
 
       {/* Uploaded confirmation */}
-      {stage === 'uploaded' && comparison && (
+      {stage === 'uploaded' && comparison && uploadStatus && (
         <>
           <div
             role="status"
@@ -352,8 +383,24 @@ export default function ComparePage() {
                 ? `${comparison.discrepancy_details.length} discrepancy(ies) found`
                 : 'No discrepancies found'}
             </p>
+            {uploadStatus.validation_status === 'Partial' && (
+              <p className="text-sm font-medium text-amber-700">
+                1 of 2 scans recorded. A second volunteer must scan this precinct.
+              </p>
+            )}
+            {uploadStatus.validation_status === 'Yes' && (
+              <p className="text-sm font-medium text-green-700">
+                Both scans recorded — validation complete.
+              </p>
+            )}
           </div>
-          <div className="mt-8 text-center">
+          <div className="mt-8 flex flex-col items-center gap-3">
+            <button
+              onClick={() => router.push('/validate')}
+              className="text-sm font-semibold text-ink underline hover:opacity-70"
+            >
+              ← Back to Precinct Validation
+            </button>
             <button
               onClick={handleReset}
               className="text-sm text-gray-500 underline hover:text-gray-700"

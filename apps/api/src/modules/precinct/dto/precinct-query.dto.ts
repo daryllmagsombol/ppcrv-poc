@@ -18,8 +18,12 @@ export class PrecinctQueryDto {
   brgy?: string;
 
   @IsOptional()
-  @IsIn(['true', 'false'])
-  is_validated?: string;
+  @IsString()
+  search?: string;
+
+  @IsOptional()
+  @IsIn(['No', 'Partial', 'Yes'])
+  validation_status?: string;
 
   @IsOptional()
   @IsString()

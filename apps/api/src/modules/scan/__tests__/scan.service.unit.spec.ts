@@ -1,0 +1,824 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { ConflictException } from '@nestjs/common';
+import { ScanService } from '../scan.service';
+import { Pool } from 'pg';
+
+jest.setTimeout(30_000);
+
+const mockQuery = jest.fn();
+const mockExecFileSync = jest.fn();
+
+jest.mock('pg', () => ({
+  Pool: jest.fn(() => ({ query: mockQuery })),
+}));
+
+jest.mock('child_process', () => ({
+  execFileSync: (...args: any[]) => mockExecFileSync(...args),
+}));
+
+function makeScanService(): ScanService {
+  return new ScanService();
+}
+
+describe('ScanService (unit — mocks)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockQuery.mockReset();
+    mockExecFileSync.mockReset();
+  });
+
+  describe('categoryFromCode', () => {
+    it('returns Senator for 003', () => {
+      const svc = makeScanService();
+      expect((svc as any).categoryFromCode('00399000')).toBe('Senator');
+    });
+
+    it('returns Governor for 004', () => {
+      const svc = makeScanService();
+      expect((svc as any).categoryFromCode('00401000')).toBe('Governor');
+    });
+
+    it('returns Mayor for 008', () => {
+      const svc = makeScanService();
+      expect((svc as any).categoryFromCode('00801010')).toBe('Mayor');
+    });
+
+    it('returns Unknown for unrecognized prefix', () => {
+      const svc = makeScanService();
+      expect((svc as any).categoryFromCode('99900000')).toBe('Unknown');
+    });
+
+    it('returns Vice Governor for 005', () => {
+      const svc = makeScanService();
+      expect((svc as any).categoryFromCode('00501000')).toBe('Vice Governor');
+    });
+
+    it('returns Councilor for 010', () => {
+      const svc = makeScanService();
+      expect((svc as any).categoryFromCode('01001001')).toBe('Councilor');
+    });
+
+    it('returns Party List for 011', () => {
+      const svc = makeScanService();
+      expect((svc as any).categoryFromCode('01101000')).toBe('Party List');
+    });
+  });
+
+  describe('parseMetadataQr', () => {
+    it('parses valid VCM metadata QR', () => {
+      const svc = makeScanService();
+      const raw = '12,10120012,HASH1,HASH2,RV=922|CB=3|RB=0|VT=0.33';
+      const result = (svc as any).parseMetadataQr(raw);
+
+      expect(result).toEqual({
+        type: '12',
+        precinct_id: '10120012',
+        report_hash: 'HASH1',
+        result_hash: 'HASH2',
+        registered_voters: 922,
+        cast_ballots: 3,
+        remaining_ballots: 0,
+        voter_turnout_pct: 0.33,
+      });
+    });
+
+    it('returns null for non-metadata text', () => {
+      const svc = makeScanService();
+      expect((svc as any).parseMetadataQr('NATIONAL\n00399000:1=0|2=0')).toBeNull();
+    });
+
+    it('returns null when precinct ID is not 8+ digits', () => {
+      const svc = makeScanService();
+      expect((svc as any).parseMetadataQr('12,ABC,HASH1,HASH2,RV=922')).toBeNull();
+    });
+
+    it('returns null for less than 5 comma parts', () => {
+      const svc = makeScanService();
+      expect((svc as any).parseMetadataQr('12,10120012,HASH1')).toBeNull();
+    });
+
+    it('handles missing stats gracefully', () => {
+      const svc = makeScanService();
+      const result = (svc as any).parseMetadataQr('12,10120012,HASH1,HASH2,');
+      expect(result).not.toBeNull();
+      expect(result.registered_voters).toBe(0);
+    });
+  });
+
+  describe('parseVcmFormat', () => {
+    it('parses Format A (multi-line VCM receipt)', () => {
+      const svc = makeScanService();
+      const raw = 'NATIONAL\n00399000:1=100|2=200|3=0';
+
+      const result = (svc as any).parseVcmFormat(raw);
+
+      expect(result).not.toBeNull();
+      expect(result.contest_code).toBe('00399000');
+      expect(result.contest_name).toBe('NATIONAL');
+      expect(result.candidates).toHaveLength(2);
+      expect(result.candidates[0]).toEqual({
+        candidate: 'Position 1',
+        party: '',
+        votes: 100,
+        position: 1,
+      });
+      expect(result.candidates[1].votes).toBe(200);
+    });
+
+    it('parses Format B (single-line VCM receipt)', () => {
+      const svc = makeScanService();
+      const raw = 'NATIONAL 00399000:1=100|2=200';
+
+      const result = (svc as any).parseVcmFormat(raw);
+
+      expect(result).not.toBeNull();
+      expect(result.contest_code).toBe('00399000');
+      expect(result.contest_name).toBe('NATIONAL');
+      expect(result.candidates).toHaveLength(2);
+    });
+
+    it('returns null for non-VCM data', () => {
+      const svc = makeScanService();
+      expect((svc as any).parseVcmFormat('not-a-vcm-format')).toBeNull();
+    });
+
+    it('returns null when no valid contest_code:votes pattern', () => {
+      const svc = makeScanService();
+      expect((svc as any).parseVcmFormat('NATIONAL')).toBeNull();
+    });
+
+    it('filters out zero-vote candidates', () => {
+      const svc = makeScanService();
+      const raw = 'NATIONAL\n00399000:1=0|2=0|3=100';
+
+      const result = (svc as any).parseVcmFormat(raw);
+
+      expect(result.candidates).toHaveLength(1);
+      expect(result.candidates[0].votes).toBe(100);
+    });
+
+    it('handles empty string', () => {
+      const svc = makeScanService();
+      expect((svc as any).parseVcmFormat('')).toBeNull();
+    });
+
+    it('handles Format B without explicit space separator', () => {
+      const svc = makeScanService();
+      const raw = 'NATIONAL\n00399000:1=100';
+
+      const result = (svc as any).parseVcmFormat(raw);
+
+      expect(result).not.toBeNull();
+      expect(result.candidates).toHaveLength(1);
+    });
+  });
+
+  describe('parseQrData', () => {
+    it('parses VCM format QR data', () => {
+      const svc = makeScanService();
+      const dto = { qr_raw_1: 'NATIONAL\n00399000:1=100|2=200' } as any;
+
+      const results = (svc as any).parseQrData(dto);
+
+      expect(results).toHaveLength(1);
+      expect(results[0].contest_code).toBe('00399000');
+    });
+
+    it('parses JSON format QR data', () => {
+      const svc = makeScanService();
+      const dto = {
+        qr_raw_1: JSON.stringify({
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          candidates: [
+            { candidate: 'CANDIDATE A', party: 'IND', votes: 500 },
+          ],
+        }),
+      } as any;
+
+      const results = (svc as any).parseQrData(dto);
+
+      expect(results).toHaveLength(1);
+      expect(results[0].contest_code).toBe('00399000');
+      expect(results[0].candidates[0].candidate).toBe('CANDIDATE A');
+    });
+
+    it('falls back to RAW for unparsable data', () => {
+      const svc = makeScanService();
+      const dto = { qr_raw_1: 'garbage-data-here' } as any;
+
+      const results = (svc as any).parseQrData(dto);
+
+      expect(results).toHaveLength(1);
+      expect(results[0].contest_code).toBe('RAW');
+      expect(results[0].candidates[0].candidate).toBe('garbage-data-here');
+    });
+
+    it('skips null/empty QR fields', () => {
+      const svc = makeScanService();
+      const dto = {
+        qr_raw_1: null,
+        qr_raw_2: 'NATIONAL\n00399000:1=100',
+        qr_raw_3: undefined,
+      } as any;
+
+      const results = (svc as any).parseQrData(dto);
+
+      expect(results).toHaveLength(1);
+    });
+
+    it('skips metadata QR data', () => {
+      const svc = makeScanService();
+      const dto = {
+        qr_raw_1: '12,10120012,HASH1,HASH2,RV=922|CB=3',
+        qr_raw_2: 'NATIONAL\n00399000:1=100',
+      } as any;
+
+      const results = (svc as any).parseQrData(dto);
+
+      expect(results).toHaveLength(1);
+      expect(results[0].contest_code).toBe('00399000');
+    });
+  });
+
+  describe('extractPrecinctFromQr', () => {
+    it('extracts precinct ID from metadata QR', () => {
+      const svc = makeScanService();
+      const dto = {
+        qr_raw_1: 'NATIONAL\n00399000:1=0',
+        qr_raw_3: '12,10120012,HASH1,HASH2,RV=922|CB=3',
+      } as any;
+
+      const result = svc.extractPrecinctFromQr(dto);
+
+      expect(result).toBe('10120012');
+    });
+
+    it('returns null when no metadata QR present', () => {
+      const svc = makeScanService();
+      const dto = {
+        qr_raw_1: 'NATIONAL\n00399000:1=0',
+      } as any;
+
+      const result = svc.extractPrecinctFromQr(dto);
+
+      expect(result).toBeNull();
+    });
+
+    it('extracts from multi-line metadata', () => {
+      const svc = makeScanService();
+      const dto = {
+        qr_raw_1: '12,10120012,HASH1\n12,10120013,HASH2',
+      } as any;
+
+      const result = svc.extractPrecinctFromQr(dto);
+
+      expect(result).toBe('10120012');
+    });
+  });
+
+  describe('resolveQrPositions', () => {
+    it('resolves Position X to candidate names from ref_candidates', async () => {
+      const svc = makeScanService();
+      mockQuery.mockResolvedValue({
+        rows: [{ candidate_name: 'ALPHA' }, { candidate_name: 'BRAVO' }, { candidate_name: 'CHARLIE' }],
+        rowCount: 3,
+      });
+
+      const qr = [
+        {
+          contest_code: '00399000',
+          contest_name: 'NATIONAL',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'Position 1', party: '', votes: 100, position: 1 },
+            { candidate: 'Position 2', party: '', votes: 200, position: 2 },
+            { candidate: 'Position 3', party: '', votes: 0, position: 3 },
+          ],
+        },
+      ];
+
+      await (svc as any).resolveQrPositions(qr);
+
+      expect(qr[0].candidates[0].candidate).toBe('ALPHA');
+      expect(qr[0].candidates[1].candidate).toBe('BRAVO');
+      // Position 3 has 0 votes but still resolves (filtered later by VCM format)
+      expect(qr[0].candidates[2].candidate).toBe('CHARLIE');
+    });
+
+    it('skips contests without Position-based candidates', async () => {
+      const svc = makeScanService();
+      const qr = [
+        {
+          contest_code: '00399000',
+          contest_name: 'NATIONAL',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'NAMED CANDIDATE', party: 'IND', votes: 100 },
+          ],
+        },
+      ];
+
+      await (svc as any).resolveQrPositions(qr);
+
+      expect(mockQuery).not.toHaveBeenCalled();
+      expect(qr[0].candidates[0].candidate).toBe('NAMED CANDIDATE');
+    });
+
+    it('handles DB error gracefully', async () => {
+      const svc = makeScanService();
+      mockQuery.mockRejectedValue(new Error('DB error'));
+
+      const qr = [
+        {
+          contest_code: '00399000',
+          contest_name: 'NATIONAL',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'Position 1', party: '', votes: 100, position: 1 },
+          ],
+        },
+      ];
+
+      await expect((svc as any).resolveQrPositions(qr)).resolves.toBeUndefined();
+
+      expect(qr[0].candidates[0].candidate).toBe('Position 1');
+    });
+  });
+
+  describe('queryPrecinctResults', () => {
+    it('returns mapped results for known precinct', async () => {
+      const svc = makeScanService();
+      mockQuery.mockResolvedValue({
+        rows: [{ reg_name: 'NCR', prv_name: 'METRO MANILA', mun_name: 'MANILA', brgy_name: 'BRGY1', pollplace: 'VC1' }],
+        rowCount: 1,
+      });
+      mockExecFileSync.mockReturnValue(JSON.stringify([
+        { contest_code: 399000, candidate_name: 'CANDIDATE A', party_code: 'IND', votes: '500' },
+      ]));
+
+      const results = await (svc as any).queryPrecinctResults('01010001');
+
+      expect(results).toHaveLength(1);
+      expect(results[0].contest_code).toBe('00399000');
+      expect(results[0].candidates[0].candidate).toBe('CANDIDATE A');
+      expect(results[0].candidates[0].votes).toBe(500);
+    });
+
+    it('returns empty array for unknown precinct', async () => {
+      const svc = makeScanService();
+      mockQuery.mockResolvedValue({ rows: [], rowCount: 0 });
+
+      const results = await (svc as any).queryPrecinctResults('ZZZZZZZZ');
+
+      expect(results).toEqual([]);
+    });
+
+    it('handles DuckDB output correctly', async () => {
+      const svc = makeScanService();
+      mockQuery.mockResolvedValue({
+        rows: [{ reg_name: 'NCR', prv_name: 'NCR', mun_name: 'NCR', brgy_name: 'NCR', pollplace: 'NCR' }],
+        rowCount: 1,
+      });
+      mockExecFileSync.mockReturnValue(JSON.stringify([
+        { contest_code: 399000, candidate_name: 'CANDIDATE A', party_code: '', votes: '300' },
+        { contest_code: 399000, candidate_name: 'CANDIDATE B', party_code: 'DEM', votes: '200' },
+        { contest_code: 401000, candidate_name: 'CANDIDATE C', party_code: 'IND', votes: '100' },
+      ]));
+
+      const results = await (svc as any).queryPrecinctResults('01010001');
+
+      expect(results).toHaveLength(2);
+      expect(results[0].candidates).toHaveLength(2);
+      expect(results[1].candidates).toHaveLength(1);
+    });
+  });
+
+  describe('findDiscrepancies', () => {
+    it('returns empty when QR matches DB exactly', () => {
+      const svc = makeScanService();
+      const qr = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'ALPHA', party: 'IND', votes: 500 },
+            { candidate: 'BRAVO', party: 'DEM', votes: 300 },
+          ],
+        },
+      ];
+      const db = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'ALPHA', party: 'IND', votes: 500 },
+            { candidate: 'BRAVO', party: 'DEM', votes: 300 },
+          ],
+        },
+      ];
+
+      const result = (svc as any).findDiscrepancies(qr, db);
+
+      expect(result).toEqual([]);
+    });
+
+    it('detects vote count mismatches', () => {
+      const svc = makeScanService();
+      const qr = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'ALPHA', party: 'IND', votes: 500 },
+          ],
+        },
+      ];
+      const db = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'ALPHA', party: 'IND', votes: 400 },
+          ],
+        },
+      ];
+
+      const result = (svc as any).findDiscrepancies(qr, db);
+
+      expect(result).toHaveLength(1);
+      expect(result[0]).toEqual({
+        contest_code: '00399000',
+        contest_name: 'Senator',
+        candidate: 'ALPHA',
+        qr_votes: 500,
+        db_votes: 400,
+      });
+    });
+
+    it('flags QR contest missing from DB', () => {
+      const svc = makeScanService();
+      const qr = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'ALPHA', party: 'IND', votes: 500 },
+          ],
+        },
+      ];
+      const db: any[] = [];
+
+      const result = (svc as any).findDiscrepancies(qr, db);
+
+      expect(result).toHaveLength(1);
+      expect(result[0].qr_votes).toBe(500);
+      expect(result[0].db_votes).toBe(0);
+    });
+
+    it('flags DB contest missing from QR', () => {
+      const svc = makeScanService();
+      const qr: any[] = [];
+      const db = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'ALPHA', party: 'IND', votes: 500 },
+          ],
+        },
+      ];
+
+      const result = (svc as any).findDiscrepancies(qr, db);
+
+      expect(result).toHaveLength(1);
+      expect(result[0].qr_votes).toBe(0);
+      expect(result[0].db_votes).toBe(500);
+    });
+
+    it('uses position-based fallback for position-numbered candidates', () => {
+      const svc = makeScanService();
+      const qr = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'Position 1', party: '', votes: 500, position: 1 },
+          ],
+        },
+      ];
+      const db = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'ALPHA', party: 'IND', votes: 500 },
+          ],
+        },
+      ];
+
+      const result = (svc as any).findDiscrepancies(qr, db);
+
+      expect(result).toEqual([]);
+    });
+
+    it('skips RAW contest entries', () => {
+      const svc = makeScanService();
+      const qr = [
+        {
+          contest_code: 'RAW',
+          contest_name: 'Unparsed QR Data',
+          category: 'Raw',
+          candidates: [{ candidate: 'raw data', party: '', votes: 0 }],
+        },
+      ];
+      const db: any[] = [];
+
+      const result = (svc as any).findDiscrepancies(qr, db);
+
+      expect(result).toEqual([]);
+    });
+
+    it('skips DB candidates with zero votes', () => {
+      const svc = makeScanService();
+      const qr: any[] = [];
+      const db = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'ALPHA', party: 'IND', votes: 0 },
+          ],
+        },
+      ];
+
+      const result = (svc as any).findDiscrepancies(qr, db);
+
+      expect(result).toEqual([]);
+    });
+
+    it('flags QR candidate not found in DB', () => {
+      const svc = makeScanService();
+      const qr = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'UNKNOWN', party: 'IND', votes: 100 },
+          ],
+        },
+      ];
+      const db: any[] = [];
+
+      const result = (svc as any).findDiscrepancies(qr, db);
+
+      expect(result).toHaveLength(1);
+      expect(result[0].candidate).toBe('UNKNOWN');
+      expect(result[0].qr_votes).toBe(100);
+      expect(result[0].db_votes).toBe(0);
+    });
+
+    it('flags DB candidate not found in QR', () => {
+      const svc = makeScanService();
+      const qr = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'ALPHA', party: 'IND', votes: 500 },
+          ],
+        },
+      ];
+      const db = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'ALPHA', party: 'IND', votes: 500 },
+            { candidate: 'BONUS', party: 'DEM', votes: 100 },
+          ],
+        },
+      ];
+
+      const result = (svc as any).findDiscrepancies(qr, db);
+
+      expect(result).toHaveLength(1);
+      expect(result[0].candidate).toBe('BONUS');
+      expect(result[0].qr_votes).toBe(0);
+      expect(result[0].db_votes).toBe(100);
+    });
+  });
+
+  describe('compare', () => {
+    it('returns comparison result with parsed QR and DB results', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({
+          rows: [{ reg_name: 'NCR', prv_name: 'METRO MANILA', mun_name: 'MANILA', brgy_name: 'BRGY1', pollplace: 'VC1' }],
+          rowCount: 1,
+        })
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }); // resolveQrPositions
+      mockExecFileSync.mockReturnValue(JSON.stringify([
+        { contest_code: 399000, candidate_name: 'CANDIDATE A', party_code: 'IND', votes: '100' },
+      ]));
+
+      const result = await svc.compare({
+        precinct_id: '01010001',
+        qr_raw_1: 'NATIONAL\n00399000:1=100',
+      });
+
+      expect(result.precinct_id).toBe('01010001');
+      expect(result.has_discrepancy).toBeDefined();
+      expect(result.qr_parsed.length).toBeGreaterThan(0);
+    });
+
+    it('auto-detects precinct from metadata QR', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({
+          rows: [{ reg_name: 'NCR', prv_name: 'METRO MANILA', mun_name: 'MANILA', brgy_name: 'BRGY1', pollplace: 'VC1' }],
+          rowCount: 1,
+        })
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 });
+      mockExecFileSync.mockReturnValue(JSON.stringify([]));
+
+      const result = await svc.compare({
+        precinct_id: 'auto-detect',
+        qr_raw_1: 'NATIONAL\n00399000:1=100',
+        qr_raw_3: '12,10120012,HASH1,HASH2,RV=922|CB=3',
+      });
+
+      expect(result.precinct_id).toBe('10120012');
+    });
+
+    it('warns when auto-detect fails', async () => {
+      const svc = makeScanService();
+      mockQuery.mockResolvedValue({ rows: [], rowCount: 0 });
+      mockExecFileSync.mockReturnValue(JSON.stringify([]));
+
+      const result = await svc.compare({
+        precinct_id: 'auto-detect',
+        qr_raw_1: 'NATIONAL\n00399000:1=100',
+      });
+
+      expect(result.precinct_id).toBe('unknown');
+      expect(result.warning).toContain('Could not auto-detect precinct');
+    });
+
+    it('warns when DuckDB query fails', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({
+          rows: [{ reg_name: 'NCR', prv_name: 'METRO MANILA', mun_name: 'MANILA', brgy_name: 'BRGY1', pollplace: 'VC1' }],
+          rowCount: 1,
+        })
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 });
+      mockExecFileSync.mockImplementation(() => {
+        throw new Error('DuckDB unavailable');
+      });
+
+      const result = await svc.compare({
+        precinct_id: '01010001',
+        qr_raw_1: 'NATIONAL\n00399000:1=100',
+      });
+
+      expect(result.warning).toContain('Election database query failed');
+    });
+
+    it('handles unparsable QR data', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 });
+      mockExecFileSync.mockReturnValue(JSON.stringify([]));
+
+      const result = await svc.compare({
+        precinct_id: 'ZZZZZZZZ',
+        qr_raw_1: 'not-valid-data',
+      });
+
+      expect(result.qr_parsed).toHaveLength(1);
+      expect(result.qr_parsed[0].contest_code).toBe('RAW');
+    });
+  });
+
+  describe('upload', () => {
+    it('uploads first scan for a precinct', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({ rows: [{ count: '0' }] }) // COUNT
+        .mockResolvedValueOnce({ rows: [{ id: 1 }] }); // INSERT
+
+      const result = await svc.upload({
+        precinct_id: '01010001',
+        qr_raw_1: 'test-data',
+        has_discrepancy: false,
+        scanned_by: 'Test',
+      });
+
+      expect(result).toEqual({ id: 1, uploaded: true, validation_status: 'Partial', scan_count: 1 });
+    });
+
+    it('uploads second scan for a precinct', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({ rows: [{ count: '1' }] })
+        .mockResolvedValueOnce({ rows: [{ id: 2 }] });
+
+      const result = await svc.upload({
+        precinct_id: '01010001',
+        qr_raw_1: 'test-data-2',
+        has_discrepancy: false,
+        scanned_by: 'Test2',
+      });
+
+      expect(result).toEqual({ id: 2, uploaded: true, validation_status: 'Yes', scan_count: 2 });
+    });
+
+    it('throws ConflictException when already fully validated', async () => {
+      const svc = makeScanService();
+      mockQuery.mockResolvedValueOnce({ rows: [{ count: '2' }] });
+
+      await expect(svc.upload({
+        precinct_id: '01010001',
+        qr_raw_1: 'test-data',
+        has_discrepancy: false,
+        scanned_by: 'Test',
+      })).rejects.toThrow(ConflictException);
+    });
+
+    it('handles null optional fields in upload payload', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({ rows: [{ count: '0' }] })
+        .mockResolvedValueOnce({ rows: [{ id: 3 }] });
+
+      const result = await svc.upload({
+        precinct_id: '01010001',
+      } as any);
+
+      expect(result.uploaded).toBe(true);
+    });
+  });
+
+  describe('getHistory', () => {
+    it('returns array of scan records', async () => {
+      const svc = makeScanService();
+      const rows = [{ id: 1, precinct_id: '01010001', scanned_at: new Date().toISOString() }];
+      mockQuery.mockResolvedValueOnce({ rows });
+
+      const result = await svc.getHistory(10);
+
+      expect(result).toEqual(rows);
+      expect(mockQuery).toHaveBeenCalledWith(
+        'SELECT * FROM scan_records ORDER BY scanned_at DESC LIMIT $1',
+        [10],
+      );
+    });
+
+    it('returns empty array when no records', async () => {
+      const svc = makeScanService();
+      mockQuery.mockResolvedValueOnce({ rows: [] });
+
+      const result = await svc.getHistory(5);
+
+      expect(result).toEqual([]);
+    });
+  });
+
+  describe('getPrecinctStatus', () => {
+    it('returns scan count and validation status for known precinct', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({ rows: [{ count: '1' }] })
+        .mockResolvedValueOnce({ rows: [{ validation_status: 'Partial' }] });
+
+      const result = await svc.getPrecinctStatus('01010001');
+
+      expect(result).toEqual({ scan_count: 1, validation_status: 'Partial' });
+    });
+
+    it('returns No status for unknown precinct', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({ rows: [{ count: '0' }] })
+        .mockResolvedValueOnce({ rows: [] });
+
+      const result = await svc.getPrecinctStatus('ZZZZZZZZ');
+
+      expect(result).toEqual({ scan_count: 0, validation_status: 'No' });
+    });
+  });
+});

@@ -1,4 +1,4 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleInit, ConflictException } from '@nestjs/common';
 import { Pool } from 'pg';
 import { execFileSync } from 'child_process';
 import * as path from 'path';
@@ -41,6 +41,21 @@ export class ScanService implements OnModuleInit {
         scanned_by            VARCHAR(100),
         scanned_at            TIMESTAMP DEFAULT NOW()
       )
+    `);
+
+    await this.pool.query(`
+      DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'ref_precincts' AND column_name = 'is_validated'
+        ) AND NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'ref_precincts' AND column_name = 'validation_status'
+        ) THEN
+          ALTER TABLE ref_precincts RENAME COLUMN is_validated TO validation_status;
+        END IF;
+      END $$;
     `);
   }
 
@@ -120,7 +135,16 @@ export class ScanService implements OnModuleInit {
     };
   }
 
-  async upload(dto: ScanUploadDto): Promise<{ id: number; uploaded: boolean }> {
+  async upload(dto: ScanUploadDto): Promise<{ id: number; uploaded: boolean; validation_status: string; scan_count: number }> {
+    const countResult = await this.pool.query(
+      'SELECT COUNT(*) FROM scan_records WHERE precinct_id = $1',
+      [dto.precinct_id],
+    );
+    const existingCount = Number.parseInt(countResult.rows[0].count, 10);
+    if (existingCount >= 2) {
+      throw new ConflictException('Precinct already fully validated (2 scans recorded)');
+    }
+
     const result = await this.pool.query(
       `INSERT INTO scan_records 
        (precinct_id, region, province, municipality, barangay,
@@ -139,7 +163,16 @@ export class ScanService implements OnModuleInit {
         dto.scanned_by || null,
       ],
     );
-    return { id: result.rows[0].id, uploaded: true };
+
+    const newCount = existingCount + 1;
+    const newStatus = newCount === 1 ? 'Partial' : 'Yes';
+
+    await this.pool.query(
+      'UPDATE ref_precincts SET validation_status = $1 WHERE acm_id = $2',
+      [newStatus, dto.precinct_id],
+    );
+
+    return { id: result.rows[0].id, uploaded: true, validation_status: newStatus, scan_count: newCount };
   }
 
   async getHistory(limit: number = 50): Promise<any[]> {
@@ -148,6 +181,24 @@ export class ScanService implements OnModuleInit {
       [limit],
     );
     return result.rows;
+  }
+
+  async getPrecinctStatus(precinctId: string): Promise<{ scan_count: number; validation_status: string }> {
+    const countResult = await this.pool.query(
+      'SELECT COUNT(*) FROM scan_records WHERE precinct_id = $1',
+      [precinctId],
+    );
+    const scanCount = Number.parseInt(countResult.rows[0].count, 10);
+
+    const statusResult = await this.pool.query(
+      'SELECT validation_status FROM ref_precincts WHERE acm_id = $1',
+      [precinctId],
+    );
+    const validationStatus = statusResult.rows.length > 0
+      ? statusResult.rows[0].validation_status
+      : 'No';
+
+    return { scan_count: scanCount, validation_status: validationStatus };
   }
 
   private parseQrData(dto: ScanCompareDto): ContestResult[] {

@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Body, Query } from '@nestjs/common';
+import { Controller, Post, Get, Body, Query, Param } from '@nestjs/common';
 import { ScanService } from './scan.service';
 import { ScanCompareDto } from './dto/scan-compare.dto';
 import { ScanUploadDto } from './dto/scan-upload.dto';
@@ -22,5 +22,10 @@ export class ScanController {
     const parsed = limit ? parseInt(limit, 10) : 50;
     const safeLimit = isNaN(parsed) || parsed < 1 ? 50 : parsed;
     return this.scanService.getHistory(safeLimit);
+  }
+
+  @Get('precinct-status/:id')
+  async precinctStatus(@Param('id') id: string) {
+    return this.scanService.getPrecinctStatus(id);
   }
 }
