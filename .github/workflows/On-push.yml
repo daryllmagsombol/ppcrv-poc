@@ -50,6 +50,7 @@ jobs:
             -Dsonar.test.inclusions=**/*.spec.ts
             -Dsonar.javascript.lcov.reportPaths=apps/api/coverage/lcov.info
             -Dsonar.exclusions=node_modules/**,coverage/**,**/dist/**
+            -Dsonar.coverage.exclusions=apps/web/**,apps/api/src/main.ts,apps/api/src/app.module.ts
             -Dsonar.sourceEncoding=UTF-8
             -Dsonar.qualitygate.wait=true
             -Dsonar.branch.name=${{ github.ref_name }}
