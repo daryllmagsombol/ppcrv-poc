@@ -3,7 +3,7 @@ jest.setTimeout(120_000);
 import { Test, TestingModule } from '@nestjs/testing';
 import { ScanController } from '../scan.controller';
 import { ScanService } from '../scan.service';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 
 async function isDbReachable(): Promise<boolean> {
   try {
@@ -25,6 +25,8 @@ describe('ScanController', () => {
   let controller: ScanController;
   let service: ScanService;
   let dbAvailable = false;
+  let originalPool: Pool;
+  let txClient: PoolClient;
 
   beforeAll(async () => {
     dbAvailable = await isDbReachable();
@@ -36,11 +38,26 @@ describe('ScanController', () => {
     controller = module.get<ScanController>(ScanController);
     service = module.get<ScanService>(ScanService);
     await service.onModuleInit(); // Ensure table exists
+    originalPool = service.getPool();
+  });
+
+  beforeEach(async () => {
+    if (!dbAvailable) return;
+    txClient = await originalPool.connect();
+    await txClient.query('BEGIN');
+    (service as any).pool = txClient;
+  });
+
+  afterEach(async () => {
+    if (!dbAvailable) return;
+    await txClient.query('ROLLBACK');
+    txClient.release();
+    (service as any).pool = originalPool;
   });
 
   afterAll(async () => {
     if (!dbAvailable || !service) return;
-    await service.getPool().end();
+    await originalPool.end();
   });
 
   const itDb = (name: string, fn: () => Promise<void>) => {

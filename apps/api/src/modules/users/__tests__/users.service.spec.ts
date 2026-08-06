@@ -1,7 +1,7 @@
 jest.setTimeout(120_000);
 
 import { Test, TestingModule } from '@nestjs/testing';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { UsersService } from '../users.service';
 import { PasswordHasher } from '../../auth/password-hasher';
 import { UserRole } from '../../auth/auth.types';
@@ -28,7 +28,8 @@ const unique = (s: string) => `${s}_${Date.now()}_${Math.floor(Math.random() * 1
 describe('UsersService (integration, skipped if no DB)', () => {
   let service: UsersService;
   let dbAvailable = false;
-  const cleanupUsers: string[] = [];
+  let originalPool: Pool;
+  let txClient: PoolClient;
 
   beforeAll(async () => {
     dbAvailable = await isDbReachable();
@@ -38,19 +39,26 @@ describe('UsersService (integration, skipped if no DB)', () => {
     }).compile();
     service = module.get<UsersService>(UsersService);
     await service.onModuleInit();
+    originalPool = service.getPool();
+  });
+
+  beforeEach(async () => {
+    if (!dbAvailable) return;
+    txClient = await originalPool.connect();
+    await txClient.query('BEGIN');
+    (service as any).pool = txClient;
+  });
+
+  afterEach(async () => {
+    if (!dbAvailable) return;
+    await txClient.query('ROLLBACK');
+    txClient.release();
+    (service as any).pool = originalPool;
   });
 
   afterAll(async () => {
     if (!dbAvailable || !service) return;
-    for (const u of cleanupUsers) {
-      try {
-        await service.getPool().query('DELETE FROM user_audit_log WHERE target_user_id IN (SELECT id FROM users WHERE username = $1)', [u]);
-        await service.getPool().query('DELETE FROM users WHERE username = $1', [u]);
-      } catch {
-        /* ignore */
-      }
-    }
-    await service.getPool().end();
+    await originalPool.end();
   });
 
   const itDb = (name: string, fn: () => Promise<void>) => {
@@ -70,7 +78,6 @@ describe('UsersService (integration, skipped if no DB)', () => {
       middle_initial: 'X',
       password: 'supersecret-123',
     });
-    cleanupUsers.push(username);
     expect(created.username).toBe(username);
     expect(created.role).toBe(UserRole.VOLUNTEER);
     expect(created.is_active).toBe(true);
@@ -89,7 +96,6 @@ describe('UsersService (integration, skipped if no DB)', () => {
       last_name: 'User',
       password: 'supersecret-123',
     });
-    cleanupUsers.push(username);
     await expect(
       service.createUser({
         username,
@@ -110,8 +116,6 @@ describe('UsersService (integration, skipped if no DB)', () => {
       last_name: 'User',
       password: 'supersecret-123',
     });
-    cleanupUsers.push(username);
-
     const before = await service.getPool().query('SELECT token_version FROM users WHERE id=$1', [created.id]);
     const tvBefore = before.rows[0].token_version;
 
@@ -135,8 +139,6 @@ describe('UsersService (integration, skipped if no DB)', () => {
       last_name: 'User',
       password: 'supersecret-123',
     });
-    cleanupUsers.push(username);
-
     const off = await service.toggleStatus(created.id, { is_active: false });
     expect(off.is_active).toBe(false);
     const afterOff = await service.getPool().query('SELECT token_version FROM users WHERE id=$1', [created.id]);
@@ -159,8 +161,6 @@ describe('UsersService (integration, skipped if no DB)', () => {
       last_name: 'User',
       password: 'supersecret-123',
     });
-    cleanupUsers.push(username);
-
     await service.appendAudit(created.id, 'RESET_PASSWORD', created.id, 'self-test');
     const rows = await service.getPool().query(
       'SELECT * FROM user_audit_log WHERE actor_user_id=$1 AND target_user_id=$1 ORDER BY id DESC LIMIT 1',
