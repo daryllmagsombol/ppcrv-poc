@@ -47,6 +47,23 @@ const count = parseInt(value, 10);
 const count = Number.parseInt(value, 10);
 ```
 
+### Use `globalThis` instead of `window`
+
+**Rule:** `typescript:S4143`
+
+**Detection:** Use of `window` for browser globals
+
+**Fix:**
+```tsx
+// ❌ Wrong
+window.location.href = '/some-path';
+
+// ✅ Correct
+globalThis.location.href = '/some-path';
+```
+
+`globalThis` is the standard way to access the global object across all environments (browser, Node.js, workers).
+
 ---
 
 ## Code Smells (React/JSX)
@@ -87,6 +104,50 @@ function getStatusBadge(status: string) {
 }
 ```
 
+### Array index as React key
+
+**Rule:** `react:S6479`
+
+**Detection:** Using array index (`key={i}`) as the React key in `.map()` render loops
+
+**Fix — derive a composite key from the data:**
+```tsx
+// ❌ Wrong
+{items.map((item, i) => <tr key={i}>...</tr>)}
+
+// ✅ Correct
+{items.map((item) => <tr key={`${item.id}-${item.name}`}>...</tr>)}
+```
+
+Choose key components that together uniquely identify the element. Common patterns:
+- Single unique field: `key={item.id}`
+- Composite: `` key={`${item.contest_code}-${item.candidate}`} ``
+
+### Avoid `role="link"` on non-anchor elements
+
+**Rule:** `Web:S6827`
+
+**Detection:** Using `role="link"` on `<tr>`, `<div>`, or other non-interactive elements
+
+**Fix:**
+```tsx
+// ❌ Wrong
+<tr role="link" tabIndex={0} onClick={navigate}>...</tr>
+
+// ✅ Correct — use <a> or Next.js <Link> for navigation targets
+<tr
+  tabIndex={0}
+  onClick={() => { globalThis.location.href = '/target'; }}
+  onKeyDown={(e) => { if (e.key === 'Enter') globalThis.location.href = '/target'; }}
+>
+  <td>
+    <Link href="/target">Clickable content</Link>
+  </td>
+</tr>
+```
+
+Place a real `<a href>` or `<Link>` inside the row for screen readers. Keep `onClick`/`onKeyDown` for full-row interaction but without `role="link"`.
+
 ---
 
 ## Quality Gate Checklist
@@ -101,3 +162,6 @@ Before pushing, verify:
 6. [ ] No global `parseInt` — use `Number.parseInt` instead
 7. [ ] All `<label>` elements have `htmlFor` matching an `<input>` `id`
 8. [ ] No nested ternary operations in JSX — use helper functions
+9. [ ] No array index as React key — derive keys from data
+10. [ ] No `role="link"` on non-anchor elements — use `<a href>` or `<Link>`
+11. [ ] Use `globalThis` instead of `window` for browser globals
