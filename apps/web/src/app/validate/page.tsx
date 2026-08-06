@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import Link from 'next/link';
 
 function getApiUrl(): string {
   return '/api';
@@ -325,11 +326,17 @@ export default function ValidatePage() {
                     key={row.acm_id}
                     className={`${i % 2 === 0 ? '' : 'bg-[#E8E5DE]'} cursor-pointer transition-colors hover:bg-[#D0CCC0]`}
                     tabIndex={0}
-                    role="link"
-                    onClick={() => { window.location.href = `/validate/${encodeURIComponent(row.acm_id)}`; }}
-                    onKeyDown={(e) => { if (e.key === 'Enter') window.location.href = `/validate/${encodeURIComponent(row.acm_id)}`; }}
+                    onClick={() => { globalThis.location.href = `/validate/${encodeURIComponent(row.acm_id)}`; }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') globalThis.location.href = `/validate/${encodeURIComponent(row.acm_id)}`; }}
                   >
-                    <td className="px-3 py-2 font-mono text-sm">{row.acm_id}</td>
+                    <td className="px-3 py-2 font-mono text-sm">
+                      <Link
+                        href={`/validate/${encodeURIComponent(row.acm_id)}`}
+                        className="text-[#1B3A5C] hover:underline"
+                      >
+                        {row.acm_id}
+                      </Link>
+                    </td>
                     <td className="px-3 py-2 text-sm">{row.reg_name}</td>
                     <td className="px-3 py-2 text-sm">{row.prv_name}</td>
                     <td className="px-3 py-2 text-sm">{row.mun_name}</td>

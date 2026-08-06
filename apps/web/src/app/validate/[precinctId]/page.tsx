@@ -46,6 +46,12 @@ function formatDate(iso: string): string {
   });
 }
 
+function diffColorClass(diff: number): string {
+  if (diff > 0) return 'text-amber-700';
+  if (diff < 0) return 'text-red-700';
+  return '';
+}
+
 export default function PrecinctDetailPage() {
   const params = useParams();
   const precinctId = params.precinctId as string;
@@ -177,10 +183,10 @@ export default function PrecinctDetailPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {record.discrepancy_details.map((d, j) => {
+                    {record.discrepancy_details.map((d) => {
                       const diff = d.qr_votes - d.db_votes;
                       return (
-                        <tr key={j} className="border-b border-gray-100">
+                        <tr key={`${d.contest_code}-${d.candidate}`} className="border-b border-gray-100">
                           <td className="py-1.5 pr-2 text-xs text-gray-600">{d.contest_name}</td>
                           <td className="py-1.5 pr-2 font-mono text-xs">{d.candidate}</td>
                           <td className="py-1.5 pr-2 text-right font-mono text-xs tabular-nums">
@@ -190,9 +196,7 @@ export default function PrecinctDetailPage() {
                             {d.db_votes.toLocaleString()}
                           </td>
                           <td
-                            className={`py-1.5 text-right font-mono text-xs tabular-nums ${
-                              diff > 0 ? 'text-amber-700' : diff < 0 ? 'text-red-700' : ''
-                            }`}
+                            className={`py-1.5 text-right font-mono text-xs tabular-nums ${diffColorClass(diff)}`}
                           >
                             {diff > 0 ? '+' : ''}{diff.toLocaleString()}
                           </td>
