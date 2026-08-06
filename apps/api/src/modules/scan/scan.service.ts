@@ -1,4 +1,4 @@
-import { Injectable, OnModuleInit, ConflictException } from '@nestjs/common';
+import { Injectable, OnModuleInit, ConflictException, NotFoundException } from '@nestjs/common';
 import { Pool } from 'pg';
 import { execFileSync } from 'child_process';
 import * as path from 'path';
@@ -199,6 +199,54 @@ export class ScanService implements OnModuleInit {
       : 'No';
 
     return { scan_count: scanCount, validation_status: validationStatus };
+  }
+
+  async getPrecinctRecords(precinctId: string): Promise<{
+    precinct_id: string;
+    region: string | null;
+    province: string | null;
+    municipality: string | null;
+    barangay: string | null;
+    scan_records: {
+      id: number;
+      scanned_by: string | null;
+      scanned_at: string;
+      has_discrepancy: boolean;
+      discrepancy_details: unknown;
+    }[];
+  }> {
+    const geo = await this.pool.query(
+      `SELECT reg_name, prv_name, mun_name, brgy_name
+       FROM ref_precincts WHERE acm_id = $1`,
+      [precinctId],
+    );
+
+    if (geo.rows.length === 0) {
+      throw new NotFoundException(`Precinct ${precinctId} not found`);
+    }
+
+    const records = await this.pool.query(
+      `SELECT id, scanned_by, scanned_at, has_discrepancy, discrepancy_details
+       FROM scan_records
+       WHERE precinct_id = $1
+       ORDER BY scanned_at DESC`,
+      [precinctId],
+    );
+
+    return {
+      precinct_id: precinctId,
+      region: geo.rows[0].reg_name,
+      province: geo.rows[0].prv_name,
+      municipality: geo.rows[0].mun_name,
+      barangay: geo.rows[0].brgy_name,
+      scan_records: records.rows.map(r => ({
+        id: r.id,
+        scanned_by: r.scanned_by,
+        scanned_at: r.scanned_at,
+        has_discrepancy: r.has_discrepancy,
+        discrepancy_details: r.discrepancy_details,
+      })),
+    };
   }
 
   private parseQrData(dto: ScanCompareDto): ContestResult[] {

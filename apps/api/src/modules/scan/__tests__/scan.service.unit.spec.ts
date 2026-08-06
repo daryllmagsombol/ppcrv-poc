@@ -810,7 +810,7 @@ describe('ScanService (unit — mocks)', () => {
       expect(result).toEqual({ scan_count: 1, validation_status: 'Partial' });
     });
 
-    it('returns No status for unknown precinct', async () => {
+     it('returns No status for unknown precinct', async () => {
       const svc = makeScanService();
       mockQuery
         .mockResolvedValueOnce({ rows: [{ count: '0' }] })
@@ -819,6 +819,109 @@ describe('ScanService (unit — mocks)', () => {
       const result = await svc.getPrecinctStatus('ZZZZZZZZ');
 
       expect(result).toEqual({ scan_count: 0, validation_status: 'No' });
+    });
+  });
+
+  describe('getPrecinctRecords', () => {
+    it('throws NotFoundException when precinct not found', async () => {
+      const svc = makeScanService();
+      mockQuery.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+
+      await expect(svc.getPrecinctRecords('ZZZZZZZZ')).rejects.toThrow('Precinct ZZZZZZZZ not found');
+    });
+
+    it('returns precinct with empty scan_records when no scans exist', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({
+          rows: [{ reg_name: 'NCR', prv_name: 'MANILA', mun_name: 'MANILA', brgy_name: 'BRGY1' }],
+          rowCount: 1,
+        })
+        .mockResolvedValueOnce({ rows: [] });
+
+      const result = await svc.getPrecinctRecords('01010001');
+
+      expect(result.precinct_id).toBe('01010001');
+      expect(result.region).toBe('NCR');
+      expect(result.scan_records).toEqual([]);
+    });
+
+    it('returns scan_records with discrepancy details', async () => {
+      const svc = makeScanService();
+      const discrepancyData = [
+        { contest_code: '00399000', contest_name: 'Senator', candidate: 'ALPHA', qr_votes: 100, db_votes: 90 },
+      ];
+      mockQuery
+        .mockResolvedValueOnce({
+          rows: [{ reg_name: 'NCR', prv_name: 'MANILA', mun_name: 'MANILA', brgy_name: 'BRGY1' }],
+          rowCount: 1,
+        })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: 42,
+              scanned_by: 'volunteer1',
+              scanned_at: '2025-05-12T08:30:00.000Z',
+              has_discrepancy: true,
+              discrepancy_details: discrepancyData,
+            },
+          ],
+        });
+
+      const result = await svc.getPrecinctRecords('01010001');
+
+      expect(result.scan_records).toHaveLength(1);
+      expect(result.scan_records[0].id).toBe(42);
+      expect(result.scan_records[0].scanned_by).toBe('volunteer1');
+      expect(result.scan_records[0].has_discrepancy).toBe(true);
+      expect(result.scan_records[0].discrepancy_details).toEqual(discrepancyData);
+    });
+
+    it('returns scan_records with null optional fields', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({
+          rows: [{ reg_name: 'NCR', prv_name: 'MANILA', mun_name: null, brgy_name: null }],
+          rowCount: 1,
+        })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: 1,
+              scanned_by: null,
+              scanned_at: '2025-01-01T00:00:00.000Z',
+              has_discrepancy: false,
+              discrepancy_details: null,
+            },
+          ],
+        });
+
+      const result = await svc.getPrecinctRecords('01010001');
+
+      expect(result.scan_records[0].scanned_by).toBeNull();
+      expect(result.scan_records[0].has_discrepancy).toBe(false);
+      expect(result.scan_records[0].discrepancy_details).toBeNull();
+    });
+
+    it('returns multiple scan records ordered by scanned_at DESC', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({
+          rows: [{ reg_name: 'NCR', prv_name: 'MANILA', mun_name: 'MANILA', brgy_name: 'BRGY1' }],
+          rowCount: 1,
+        })
+        .mockResolvedValueOnce({
+          rows: [
+            { id: 2, scanned_by: 'volunteer2', scanned_at: '2025-06-01T00:00:00.000Z', has_discrepancy: false, discrepancy_details: null },
+            { id: 1, scanned_by: 'volunteer1', scanned_at: '2025-05-01T00:00:00.000Z', has_discrepancy: true, discrepancy_details: [] },
+          ],
+        });
+
+      const result = await svc.getPrecinctRecords('01010001');
+
+      expect(result.scan_records).toHaveLength(2);
+      expect(result.scan_records[0].id).toBe(2);
+      expect(result.scan_records[1].id).toBe(1);
     });
   });
 });

@@ -28,4 +28,9 @@ export class ScanController {
   async precinctStatus(@Param('id') id: string) {
     return this.scanService.getPrecinctStatus(id);
   }
+
+  @Get('precinct/:id/records')
+  async precinctRecords(@Param('id') id: string) {
+    return this.scanService.getPrecinctRecords(id);
+  }
 }
