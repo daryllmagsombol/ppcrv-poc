@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { SelectionPanel } from './components/selection-panel';
 import { ResultsTable } from './components/results-table';
 import { BreadcrumbNav } from './components/breadcrumb-nav';
@@ -28,8 +28,20 @@ interface ResultsData {
 export default function ResultsPage() {
   const [results, setResults] = useState<ResultsData | null>(null);
   const [loading, setLoading] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   // C2: AbortController to cancel in-flight requests
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    void fetch(`${API}/last-updated`)
+      .then(res => res.ok ? res.json() as Promise<{ updatedAt: string } | null> : null)
+      .then(data => {
+        if (data?.updatedAt) {
+          setLastUpdated(new Date(data.updatedAt).toLocaleString());
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const handleSelectionChange = useCallback(async (filters: Record<string, string>) => {
     // Cancel any in-flight request
@@ -55,9 +67,15 @@ export default function ResultsPage() {
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-8">
-      <h1 className="mb-6 font-serif text-2xl font-bold text-[#1B3A5C]">
+      <h1 className="mb-2 font-serif text-2xl font-bold text-[#1B3A5C]">
         Election Results
       </h1>
+
+      {lastUpdated && (
+        <p className="mb-6 text-sm text-gray-500">
+          Last Updated: {lastUpdated}
+        </p>
+      )}
 
       <SelectionPanel onSelectionChange={handleSelectionChange} />
 
