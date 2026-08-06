@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ScanService } from '../scan.service';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 
 jest.setTimeout(120_000);
 
@@ -24,6 +24,8 @@ async function isDbReachable(): Promise<boolean> {
 describe('ScanService', () => {
   let service: ScanService;
   let dbAvailable = false;
+  let originalPool: Pool;
+  let txClient: PoolClient;
 
   const TIMEOUT = 120_000;
 
@@ -35,11 +37,26 @@ describe('ScanService', () => {
     }).compile();
     service = module.get<ScanService>(ScanService);
     await service.onModuleInit(); // Ensure table exists
+    originalPool = service.getPool();
   }, TIMEOUT);
+
+  beforeEach(async () => {
+    if (!dbAvailable) return;
+    txClient = await originalPool.connect();
+    await txClient.query('BEGIN');
+    (service as any).pool = txClient;
+  });
+
+  afterEach(async () => {
+    if (!dbAvailable) return;
+    await txClient.query('ROLLBACK');
+    txClient.release();
+    (service as any).pool = originalPool;
+  });
 
   afterAll(async () => {
     if (!dbAvailable || !service) return;
-    await service.getPool().end();
+    await originalPool.end();
   }, TIMEOUT);
 
   const itDb = (name: string, fn: () => Promise<void>) => {

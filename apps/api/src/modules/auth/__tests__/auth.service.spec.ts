@@ -2,7 +2,7 @@ jest.setTimeout(120_000);
 
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtModule } from '@nestjs/jwt';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { AuthService } from '../auth.service';
 import { PasswordHasher } from '../password-hasher';
 import { UserRole } from '../auth.types';
@@ -31,7 +31,9 @@ describe('AuthService (integration, skipped if no DB)', () => {
   let auth: AuthService;
   let users: UsersService;
   let dbAvailable = false;
-  const cleanupUsers: string[] = [];
+  let authPool: Pool;
+  let usersPool: Pool;
+  let txClient: PoolClient;
 
   beforeAll(async () => {
     dbAvailable = await isDbReachable();
@@ -46,21 +48,30 @@ describe('AuthService (integration, skipped if no DB)', () => {
     auth = module.get<AuthService>(AuthService);
     users = module.get<UsersService>(UsersService);
     await users.onModuleInit(); // ensures users + audit tables exist
+    authPool = auth.getPool();
+    usersPool = users.getPool();
+  });
+
+  beforeEach(async () => {
+    if (!dbAvailable) return;
+    txClient = await usersPool.connect();
+    await txClient.query('BEGIN');
+    (auth as any).pool = txClient;
+    (users as any).pool = txClient;
+  });
+
+  afterEach(async () => {
+    if (!dbAvailable) return;
+    await txClient.query('ROLLBACK');
+    txClient.release();
+    (auth as any).pool = authPool;
+    (users as any).pool = usersPool;
   });
 
   afterAll(async () => {
     if (!dbAvailable) return;
-    // Remove only users created by this suite
-    for (const u of cleanupUsers) {
-      try {
-        await users.getPool().query('DELETE FROM user_audit_log WHERE target_user_id IN (SELECT id FROM users WHERE username = $1)', [u]);
-        await users.getPool().query('DELETE FROM users WHERE username = $1', [u]);
-      } catch {
-        /* ignore */
-      }
-    }
-    await auth.getPool().end();
-    await users.getPool().end();
+    await authPool.end();
+    await usersPool.end();
   });
 
   const itDb = (name: string, fn: () => Promise<void>) => {
@@ -81,8 +92,6 @@ describe('AuthService (integration, skipped if no DB)', () => {
       password: 'supersecret-123',
       role: UserRole.VOLUNTEER,
     });
-    cleanupUsers.push(username);
-
     const { user, token, session } = await auth.login(username, 'supersecret-123');
     expect(user.username).toBe(username);
     expect(user.role).toBe(UserRole.VOLUNTEER);
@@ -103,8 +112,6 @@ describe('AuthService (integration, skipped if no DB)', () => {
       password: 'supersecret-123',
       role: UserRole.VOLUNTEER,
     });
-    cleanupUsers.push(username);
-
     await expect(auth.login(username, 'wrong-password')).rejects.toMatchObject({
       message: expect.stringContaining('Invalid username or password'),
     });
@@ -126,8 +133,6 @@ describe('AuthService (integration, skipped if no DB)', () => {
       password: 'supersecret-123',
       role: UserRole.VOLUNTEER,
     });
-    cleanupUsers.push(username);
-
     for (let i = 0; i < 4; i++) {
       await expect(auth.login(username, 'wrong')).rejects.toThrow();
     }
@@ -156,8 +161,6 @@ describe('AuthService (integration, skipped if no DB)', () => {
       password: 'supersecret-123',
       role: UserRole.VOLUNTEER,
     });
-    cleanupUsers.push(username);
-
     // Issue token while still active
     const { token } = await auth.login(username, 'supersecret-123');
     expect(await auth.verifyToken(token)).not.toBe(null);
@@ -184,8 +187,6 @@ describe('AuthService (integration, skipped if no DB)', () => {
       password: 'supersecret-123',
       role: UserRole.VOLUNTEER,
     });
-    cleanupUsers.push(username);
-
     const { token } = await auth.login(username, 'supersecret-123');
     expect(await auth.verifyToken(token)).not.toBe(null);
 
