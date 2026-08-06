@@ -162,15 +162,17 @@ export function SelectionPanel({ onSelectionChange }: SelectionPanelProps) {
       .finally(() => { if (gen === geoGen.current) setLoading(prev => ({ ...prev, vcs: false })); });
   }, [selectedBarangay, selectedRegion, selectedProvince, selectedMunicipality]);
 
+  // Auto-load national results on initial mount
   useEffect(() => {
-    if (!selectedContest && selectedCategory !== 'All') return;
+    onSelectionChange({ level: 'national' });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const buildFilters = useCallback((): Record<string, string> => {
     const filters: Record<string, string> = {};
 
     if (selectedContest) {
       filters.contest = selectedContest;
     } else if (selectedCategory === 'All') {
-      // When "All" is active with no geography, only show national contests
       if (!selectedRegion && !selectedProvince && !selectedMunicipality && !selectedBarangay && !selectedVC) {
         filters.national_only = 'true';
       }
@@ -195,8 +197,28 @@ export function SelectionPanel({ onSelectionChange }: SelectionPanelProps) {
       filters.level = 'national';
     }
 
-    onSelectionChange(filters);
-  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, selectedVC, selectedContest, selectedCategory, onSelectionChange]);
+    return filters;
+  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, selectedVC, selectedContest, selectedCategory]);
+
+  const handleSearch = useCallback(() => {
+    if (!selectedContest && selectedCategory !== 'All') return;
+    onSelectionChange(buildFilters());
+  }, [selectedContest, selectedCategory, buildFilters, onSelectionChange]);
+
+  const handleClear = useCallback(() => {
+    setSelectedRegion('');
+    setSelectedProvince('');
+    setSelectedMunicipality('');
+    setSelectedBarangay('');
+    setSelectedVC('');
+    setSelectedContest('');
+    setSelectedCategory('All');
+    setProvinces([]);
+    setMunicipalities([]);
+    setBarangays([]);
+    setVotingCenters([]);
+    void fetchContests({});
+  }, [fetchContests]);
 
   return (
     <div className="rounded border border-gray-200 bg-[#F8F6F0]">
@@ -281,30 +303,17 @@ export function SelectionPanel({ onSelectionChange }: SelectionPanelProps) {
             disabled={!selectedBarangay}
             loading={loading.vcs}
           />
-          {/* Category tabs */}
-          {categories.length > 0 && (
-            <div className="mt-3 mb-2 flex flex-wrap items-center gap-2 border-t border-gray-200 pt-2">
-              <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-[#1B3A5C]">
-                Type:
-              </span>
-              {categories.map(cat => (
-                <button
-                  key={cat}
-                  onClick={() => {
-                    setSelectedCategory(cat);
-                    setSelectedContest('');
-                  }}
-                  className={`rounded px-3 py-1 text-xs font-semibold uppercase tracking-wide transition-colors ${
-                    selectedCategory === cat
-                      ? 'bg-[#1B3A5C] text-[#F8F6F0]'
-                      : 'bg-[#E8E5DE] text-[#1B3A5C] hover:bg-[#D0CCC0]'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
-          )}
+          {/* Category dropdown */}
+          <CascadingDropdown
+            label="TYPE"
+            options={categories.map(c => ({ value: c, label: c }))}
+            value={selectedCategory}
+            onChange={(e) => {
+              setSelectedCategory(e.target.value);
+              setSelectedContest('');
+            }}
+            disabled={categories.length === 0}
+          />
           {selectedCategory !== 'All' && (
             <CascadingDropdown
               label="CONTEST"
@@ -318,6 +327,22 @@ export function SelectionPanel({ onSelectionChange }: SelectionPanelProps) {
               placeholder={loadingContests ? 'Loading...' : 'Select Contest'}
             />
           )}
+          <div className="mt-3 flex justify-end gap-2 border-t border-gray-200 pt-3">
+            <button
+              type="button"
+              onClick={handleClear}
+              className="rounded border border-gray-400 px-3 py-1.5 text-sm font-semibold uppercase tracking-wider text-[#1B3A5C] transition-colors hover:bg-gray-200 disabled:opacity-50"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={handleSearch}
+              className="rounded bg-[#2A4A6C] px-3 py-1.5 text-sm font-semibold uppercase tracking-wider text-[#F8F6F0] transition-colors hover:bg-[#3A5A7C] disabled:opacity-50"
+            >
+              Search
+            </button>
+          </div>
         </div>
       )}
     </div>
