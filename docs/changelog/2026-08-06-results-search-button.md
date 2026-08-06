@@ -1,6 +1,6 @@
 # Changelog: Results Page — Search Button & Filter UX
 
-**Branch:** `feature/parse-history`  
+**Branch:** `feature/precinct-search-optimization`  
 **Date:** 2026-08-06  
 
 ## Summary
