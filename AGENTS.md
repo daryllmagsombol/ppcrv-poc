@@ -18,6 +18,9 @@ When the user asks you to fix SonarQube quality gate issues:
 - Use `Number.parseInt()` instead of global `parseInt()`
 - Form `<label>` elements must have `htmlFor` matching an `<input>` `id`
 - No nested ternary operations in JSX — extract to named helper functions
+- No array index as React key — derive keys from data (e.g. `${item.id}-${item.name}`)
+- No `role="link"` on non-anchor elements — use `<a href>` or Next.js `<Link>` instead
+- Use `globalThis` instead of `window` for browser globals
 
 ## Coverage
 
