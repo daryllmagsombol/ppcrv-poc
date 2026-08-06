@@ -112,4 +112,22 @@ describe('ScanController', () => {
       expect(result).toHaveProperty('validation_status');
     });
   });
+
+  describe('GET /api/scan/precinct/:id/records', () => {
+    itDb('should return precinct records', async () => {
+      const result = await controller.precinctRecords('01010001');
+      expect(result).toHaveProperty('precinct_id', '01010001');
+      expect(result).toHaveProperty('scan_records');
+      expect(Array.isArray(result.scan_records)).toBe(true);
+    });
+
+    itDb('should return 404 for unknown precinct', async () => {
+      try {
+        await controller.precinctRecords('ZZZZZZZZ999');
+        fail('Expected error was not thrown');
+      } catch (err: any) {
+        expect(err.message).toContain('not found');
+      }
+    });
+  });
 });
