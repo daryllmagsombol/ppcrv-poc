@@ -11,13 +11,16 @@
 
 import { DuckDBInstance } from '@duckdb/node-api';
 import Redis from 'ioredis';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { Pool } from 'pg';
 
 // ── Config ──────────────────────────────────────────────────────────
 
 const REDIS_URL = process.env.REDIS_URL;
 const PARQUET_BASE = process.env.PARQUET_BASE_PATH || path.resolve(__dirname, '..', '..', '..', 'apps', 'etl', 'output');
+const CSV_PATH = process.env.CSV_PATH || '';
 const CONTEST_NAMES_PATH = process.env.CONTEST_NAMES_PATH || path.resolve(PARQUET_BASE, '..', '..', '..', 'data', 'contest-names.json');
 
 if (!REDIS_URL) {
@@ -336,6 +339,58 @@ function levelGlob(level: string): string {
 
 // ── Main ────────────────────────────────────────────────────────────
 
+const PARSE_HISTORY_DDL = `
+  CREATE TABLE IF NOT EXISTS parse_history (
+    id              SERIAL PRIMARY KEY,
+    filename        VARCHAR(500) NOT NULL,
+    sha256_hash     VARCHAR(64) NOT NULL,
+    csv_row_count   INTEGER,
+    parsed_at       TIMESTAMPTZ DEFAULT NOW(),
+    status          VARCHAR(20) NOT NULL DEFAULT 'SUCCESS',
+    error_message   TEXT,
+    etl_version     INTEGER
+  )
+`;
+
+async function insertParseHistory(version: number) {
+  const pgPool = new Pool({
+    host: process.env.PGHOST || 'localhost',
+    database: process.env.PGDATABASE || 'pprcv_local',
+    user: process.env.PGUSER || process.env.USER || 'postgres',
+  });
+
+  try {
+    await pgPool.query(PARSE_HISTORY_DDL);
+
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(CSV_PATH);
+    let rowCount = 0;
+    for await (const chunk of stream) {
+      const buf = chunk as Buffer;
+      hash.update(buf);
+      for (let i = 0; i < buf.length; i++) {
+        if (buf[i] === 10) rowCount++;
+      }
+    }
+    const sha256 = hash.digest('hex');
+    const csvRowCount = rowCount;
+
+    const filename = path.basename(CSV_PATH);
+
+    await pgPool.query(
+      `INSERT INTO parse_history (filename, sha256_hash, csv_row_count, status, etl_version)
+       VALUES ($1, $2, $3, 'SUCCESS', $4)`,
+      [filename, sha256, csvRowCount, version],
+    );
+
+    console.log(`Parse history recorded: ${filename} (SHA-256: ${sha256}, rows: ${csvRowCount})`);
+  } catch (err) {
+    console.error('Failed to insert parse history:', err);
+  } finally {
+    await pgPool.end();
+  }
+}
+
 async function main() {
   console.log('=== Analytics Redis Seed ===');
   console.log(`Parquet base: ${PARQUET_BASE}`);
@@ -358,6 +413,11 @@ async function main() {
     // Bump results cache version — invalidates all results cache keys atomically
     const newVersion = await redis.incr('results:version');
     console.log(`Results cache version bumped to ${newVersion}`);
+
+    // Insert parse history record if CSV_PATH is provided
+    if (CSV_PATH && fs.existsSync(CSV_PATH)) {
+      await insertParseHistory(newVersion);
+    }
   } finally {
     await redis.quit();
     if (db) {

@@ -86,6 +86,7 @@ else
 fi
 
 if [ "${run_without_seed:-false}" = false ]; then
+  export CSV_PATH="${1:-}"
   run_with_progress "Redis Seed" \
     npx ts-node "$ROOT/apps/api/scripts/seed-redis.ts"
 fi
