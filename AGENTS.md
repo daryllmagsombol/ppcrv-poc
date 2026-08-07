@@ -12,6 +12,8 @@ When the user asks you to fix SonarQube quality gate issues:
 - Modules using external services (pg, ioredis, duckdb) must have mock-based unit tests that run without the service
 - Integration tests (real DB) should silently skip when the service is unavailable: `itDb()` pattern
 - Test file naming: `*.spec.ts` for module tests, `*.unit.spec.ts` for mock-only tests
+- Service unit tests: mock external modules at the top with `jest.mock('pg', ...)`, instantiate directly with `new ServiceClass()`
+- Controller unit tests: use `Test.createTestingModule` with `useValue` mocks for thin pass-through controllers
 
 ## Code Style
 
@@ -21,9 +23,12 @@ When the user asks you to fix SonarQube quality gate issues:
 - No array index as React key — derive keys from data (e.g. `${item.id}-${item.name}`)
 - No `role="link"` on non-anchor elements — use `<a href>` or Next.js `<Link>` instead
 - Use `globalThis` instead of `window` for browser globals
+- Class members assigned only in the constructor should be marked `readonly`
+  (e.g. `private readonly pool: Pool` instead of `private pool: Pool`)
 
 ## Coverage
 
 - Target: >80% line coverage
 - Frontend (`apps/web/**`) excluded from Sonar coverage (no test framework)
-- Bootstrap files (`main.ts`, `app.module.ts`) excluded from coverage
+- Bootstrap files (`main.ts`, `app.module.ts`, `*.module.ts`) excluded from coverage
+  via `coveragePathIgnorePatterns` in jest config

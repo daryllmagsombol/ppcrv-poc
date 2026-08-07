@@ -27,6 +27,57 @@ Rules that have caused quality gate failures and how to avoid them.
 | `apps/web/**` | No frontend testing framework |
 | `apps/api/src/main.ts` | NestJS bootstrap |
 | `apps/api/src/app.module.ts` | NestJS module wiring |
+| `apps/api/src/**/*.module.ts` | NestJS module boilerplate (no logic) |
+
+### New NestJS module triggers 0% coverage on new code
+
+**Detection:** New module (service + controller + module file) has no tests
+
+**Fix — three file types, three strategies:**
+
+| File | Strategy | Pattern |
+|------|----------|---------|
+| Service | Mock external modules | `jest.mock('pg', () => ({ Pool: jest.fn(() => ({ query: mockQuery })) }))` then `new ServiceClass()` |
+| Controller | Mock the service | `Test.createTestingModule({ controllers: [...], providers: [{ provide: Service, useValue: mockService }] })` |
+| Module | Exclude from coverage | Add `*.module.ts` to `coveragePathIgnorePatterns` |
+
+**Example service test** (using pg.Pool):
+```typescript
+const mockQuery = jest.fn();
+jest.mock('pg', () => ({ Pool: jest.fn(() => ({ query: mockQuery })) }));
+
+function makeService(): MyService { return new MyService(); }
+
+describe('MyService (unit)', () => {
+  beforeEach(() => { jest.clearAllMocks(); mockQuery.mockReset(); });
+
+  it('calls DB with correct params', async () => {
+    const svc = makeService();
+    mockQuery.mockResolvedValueOnce({ rows: [{ id: 1 }] });
+    const result = await svc.myMethod();
+    expect(result).toEqual({ id: 1 });
+    expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining('SELECT'), [...]);
+  });
+});
+```
+
+**Example controller test** (using useValue mock):
+```typescript
+const mockService: jest.Mocked<Pick<MyService, 'myMethod'>> = { myMethod: jest.fn() };
+
+beforeEach(async () => {
+  const module = await Test.createTestingModule({
+    controllers: [MyController],
+    providers: [{ provide: MyService, useValue: mockService }],
+  }).compile();
+  controller = module.get(MyController);
+});
+
+it('delegates to service', async () => {
+  mockService.myMethod.mockResolvedValue('result');
+  expect(await controller.myEndpoint()).toBe('result');
+});
+```
 
 ---
 
@@ -63,6 +114,22 @@ globalThis.location.href = '/some-path';
 ```
 
 `globalThis` is the standard way to access the global object across all environments (browser, Node.js, workers).
+
+### Class member should be `readonly`
+
+**Rule:** `typescript:S2933`
+
+**Detection:** A member is only assigned in the constructor and never reassigned
+
+**Fix:**
+```typescript
+// ❌ Wrong
+private pool: Pool;
+constructor() { this.pool = new Pool({ ... }); }
+
+// ✅ Correct
+private readonly pool: Pool;
+```
 
 ---
 
