@@ -36,7 +36,7 @@ const PARSE_HISTORY_DDL = `
 @Injectable()
 export class ParseHistoryService implements OnModuleInit {
   private readonly logger = new Logger(ParseHistoryService.name);
-  private pool: Pool;
+  private readonly pool: Pool;
 
   constructor() {
     this.pool = new Pool({
