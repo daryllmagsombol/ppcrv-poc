@@ -25,6 +25,7 @@ When the user asks you to fix SonarQube quality gate issues:
 - Use `globalThis` instead of `window` for browser globals
 - Class members assigned only in the constructor should be marked `readonly`
   (e.g. `private readonly pool: Pool` instead of `private pool: Pool`)
+- Use `node:` prefix for Node.js built-in module imports (e.g. `node:util`, `node:child_process`)
 
 ## Coverage
 

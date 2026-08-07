@@ -131,6 +131,25 @@ constructor() { this.pool = new Pool({ ... }); }
 private readonly pool: Pool;
 ```
 
+### Prefer `node:` prefix for built-in modules
+
+**Rule:** `typescript:S3723`
+
+**Detection:** Importing Node.js built-in modules without the `node:` prefix
+
+**Fix:**
+```typescript
+// ❌ Wrong
+import { promisify } from 'util';
+import { execFile } from 'child_process';
+
+// ✅ Correct
+import { promisify } from 'node:util';
+import { execFile } from 'node:child_process';
+```
+
+All Node.js built-in modules should use the `node:` prefix: `node:fs`, `node:path`, `node:child_process`, `node:util`, `node:crypto`, etc.
+
 ---
 
 ## Code Smells (React/JSX)
