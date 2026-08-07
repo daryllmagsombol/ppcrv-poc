@@ -21,30 +21,30 @@ export class ResultsController {
   }
 
   @Get('regions')
-  getRegions(): string[] {
-    return this.resultsService.getDistinctValues('region', 'reg_name');
+  async getRegions(): Promise<string[]> {
+    return await this.resultsCache.getGeoDistinct('region', 'reg_name');
   }
 
   @Get('regions/:reg/provinces')
-  getProvinces(@Param('reg') reg: string): string[] {
-    return this.resultsService.getDistinctValues('province', 'prv_name', { reg_name: reg });
+  async getProvinces(@Param('reg') reg: string): Promise<string[]> {
+    return await this.resultsCache.getGeoDistinct('province', 'prv_name', { reg_name: reg });
   }
 
   @Get('regions/:reg/provinces/:prv/municipalities')
-  getMunicipalities(@Param('reg') reg: string, @Param('prv') prv: string): string[] {
-    return this.resultsService.getDistinctValues('municipality', 'mun_name', {
+  async getMunicipalities(@Param('reg') reg: string, @Param('prv') prv: string): Promise<string[]> {
+    return await this.resultsCache.getGeoDistinct('municipality', 'mun_name', {
       reg_name: reg,
       prv_name: prv,
     });
   }
 
   @Get('regions/:reg/provinces/:prv/municipalities/:mun/barangays')
-  getBarangays(
+  async getBarangays(
     @Param('reg') reg: string,
     @Param('prv') prv: string,
     @Param('mun') mun: string,
-  ): string[] {
-    return this.resultsService.getDistinctValues('barangay', 'brgy_name', {
+  ): Promise<string[]> {
+    return await this.resultsCache.getGeoDistinct('barangay', 'brgy_name', {
       reg_name: reg,
       prv_name: prv,
       mun_name: mun,
@@ -52,17 +52,17 @@ export class ResultsController {
   }
 
   @Get('barangays/:brgy/voting-centers')
-  getVotingCenters(
+  async getVotingCenters(
     @Param('brgy') brgy: string,
     @Query('reg') reg?: string,
     @Query('prv') prv?: string,
     @Query('mun') mun?: string,
-  ): string[] {
+  ): Promise<string[]> {
     if (!reg || !prv || !mun) {
       throw new BadRequestException('voting-centers requires reg, prv, and mun query params');
     }
     const parents: Record<string, string> = { brgy_name: brgy, reg_name: reg, prv_name: prv, mun_name: mun };
-    return this.resultsService.getDistinctValues('precinct', 'pollplace', parents);
+    return await this.resultsCache.getGeoDistinct('precinct', 'pollplace', parents);
   }
 
   @Get('contests')

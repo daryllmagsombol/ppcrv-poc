@@ -1,10 +1,13 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
-import { execFileSync } from 'child_process';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ResultQueryDto } from './dto/result-query.dto';
 import { ResultsResponse, CandidateResult, ContestGroup } from './dto/results-response.dto';
 import { ContestInfo } from './dto/contest-info.dto';
+
+const execFileAsync = promisify(execFile);
 
 const CATEGORY_MAP: Record<string, string> = {
   '003': 'Senator',
@@ -63,16 +66,16 @@ export class ResultsService {
     }
   }
 
-  queryResults(dto: ResultQueryDto): ResultsResponse {
+  async queryResults(dto: ResultQueryDto): Promise<ResultsResponse> {
     const { sql, level } = this.buildQuery(dto);
 
     let rows: any[];
     try {
-      const output = execFileSync('duckdb', ['-json', '-c', sql], {
+      const { stdout } = await execFileAsync('duckdb', ['-json', '-c', sql], {
         encoding: 'utf-8',
         maxBuffer: 50 * 1024 * 1024,
       });
-      rows = JSON.parse(output);
+      rows = JSON.parse(stdout);
     } catch {
       throw new BadRequestException('Failed to query election results');
     }
@@ -125,15 +128,15 @@ export class ResultsService {
     return { level, filters, contests };
   }
 
-  getContestsByGeography(params: ContestQueryParams): ContestInfo[] {
+  async getContestsByGeography(params: ContestQueryParams): Promise<ContestInfo[]> {
     const { sql } = this.buildContestQuery(params);
     let rows: { contest_code: string | number }[];
     try {
-      const output = execFileSync('duckdb', ['-json', '-c', sql], {
+      const { stdout } = await execFileAsync('duckdb', ['-json', '-c', sql], {
         encoding: 'utf-8',
         maxBuffer: 50 * 1024 * 1024,
       });
-      rows = JSON.parse(output);
+      rows = JSON.parse(stdout);
     } catch {
       throw new BadRequestException('Failed to query contests');
     }
@@ -199,7 +202,7 @@ export class ResultsService {
     return { sql, level };
   }
 
-  getDistinctValues(level: string, column: string, parents?: Record<string, string>): string[] {
+  async getDistinctValues(level: string, column: string, parents?: Record<string, string>): Promise<string[]> {
     if (!VALID_LEVELS.includes(level)) {
       throw new BadRequestException(`Invalid level: ${level}`);
     }
@@ -216,8 +219,8 @@ export class ResultsService {
     const sql = `SELECT DISTINCT ${column} FROM '${this.parquetBase}/${level}/**/*.parquet' ${whereClause} ORDER BY ${column}`;
     let rows: any[];
     try {
-      const output = execFileSync('duckdb', ['-json', '-c', sql], { encoding: 'utf-8', maxBuffer: 50 * 1024 * 1024 });
-      rows = JSON.parse(output);
+      const { stdout } = await execFileAsync('duckdb', ['-json', '-c', sql], { encoding: 'utf-8', maxBuffer: 50 * 1024 * 1024 });
+      rows = JSON.parse(stdout);
     } catch {
       throw new BadRequestException('Failed to query distinct values');
     }
