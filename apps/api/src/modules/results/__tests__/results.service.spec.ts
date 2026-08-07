@@ -177,11 +177,11 @@ describe('ResultsService', () => {
   });
 
   describe('getDistinctValues', () => {
-    it('should throw for invalid level', () => {
-      expect(() => service.getDistinctValues('invalid', 'col'))
-        .toThrow(BadRequestException);
-      expect(() => service.getDistinctValues('invalid', 'col'))
-        .toThrow('Invalid level');
+    it('should throw for invalid level', async () => {
+      await expect(service.getDistinctValues('invalid', 'col'))
+        .rejects.toThrow(BadRequestException);
+      await expect(service.getDistinctValues('invalid', 'col'))
+        .rejects.toThrow('Invalid level');
     });
   });
 });

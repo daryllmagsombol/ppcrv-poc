@@ -34,6 +34,18 @@ export class ResultsCacheService {
     return this.getOrCompute(key, () => this.results.getContestsByGeography(params));
   }
 
+  async getGeoDistinct(
+    level: string,
+    column: string,
+    parents?: Record<string, string>,
+  ): Promise<string[]> {
+    const version = await this.redis.getResultsVersion();
+    const key = this.buildGeoKey(version, level, parents);
+    return this.getOrCompute(key, () =>
+      this.results.getDistinctValues(level, column, parents),
+    );
+  }
+
   private async getOrCompute<T>(key: string, compute: () => T | Promise<T>): Promise<T> {
     if (this.inflight.has(key)) {
       this.logger.log(`Stampede guard: dedup in-flight request for ${key}`);
@@ -87,5 +99,21 @@ export class ResultsCacheService {
       params.brgy || 'all',
     ];
     return `results:cache:v${version}:contests:${parts.join(':')}`;
+  }
+
+  private buildGeoKey(
+    version: number,
+    level: string,
+    parents?: Record<string, string>,
+  ): string {
+    const p = parents ?? {};
+    const parts = [
+      level,
+      p.reg_name || 'all',
+      p.prv_name || 'all',
+      p.mun_name || 'all',
+      p.brgy_name || 'all',
+    ];
+    return `results:cache:v${version}:geo:${parts.join(':')}`;
   }
 }

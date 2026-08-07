@@ -16,16 +16,17 @@ function createMockRedis(version: number = 1): jest.Mocked<RedisMock> {
   } as jest.Mocked<RedisMock>;
 }
 
-function createMockResultsService(): jest.Mocked<Pick<ResultsService, 'queryResults' | 'getContestsByGeography'>> {
+function createMockResultsService(): jest.Mocked<Pick<ResultsService, 'queryResults' | 'getContestsByGeography' | 'getDistinctValues'>> {
   return {
     queryResults: jest.fn(),
     getContestsByGeography: jest.fn(),
-  } as jest.Mocked<Pick<ResultsService, 'queryResults' | 'getContestsByGeography'>>;
+    getDistinctValues: jest.fn(),
+  } as jest.Mocked<Pick<ResultsService, 'queryResults' | 'getContestsByGeography' | 'getDistinctValues'>>;
 }
 
 async function buildService(
   redis: RedisMock,
-  results: Pick<ResultsService, 'queryResults' | 'getContestsByGeography'>,
+  results: Pick<ResultsService, 'queryResults' | 'getContestsByGeography' | 'getDistinctValues'>,
 ): Promise<{ module: TestingModule; service: ResultsCacheService }> {
   const module = await Test.createTestingModule({
     providers: [
@@ -40,7 +41,7 @@ async function buildService(
 
 describe('ResultsCacheService', () => {
   let redis: jest.Mocked<RedisMock>;
-  let resultsService: jest.Mocked<Pick<ResultsService, 'queryResults' | 'getContestsByGeography'>>;
+  let resultsService: jest.Mocked<Pick<ResultsService, 'queryResults' | 'getContestsByGeography' | 'getDistinctValues'>>;
 
   beforeEach(() => {
     redis = createMockRedis();
@@ -73,7 +74,7 @@ describe('ResultsCacheService', () => {
 
     it('runs DuckDB on cache MISS and stores result in Redis', async () => {
       const fresh = { level: 'national', filters: { level: 'national' }, contests: [] };
-      resultsService.queryResults.mockReturnValue(fresh);
+      resultsService.queryResults.mockResolvedValue(fresh);
       redis.getCachedResult.mockResolvedValue(null);
 
       const { service } = await buildService(redis, resultsService);
@@ -116,7 +117,7 @@ describe('ResultsCacheService', () => {
 
     it('runs DuckDB on cache MISS and stores result in Redis', async () => {
       const fresh = [{ code: '00399000', name: 'SENATOR', category: 'Senator' }];
-      resultsService.getContestsByGeography.mockReturnValue(fresh);
+      resultsService.getContestsByGeography.mockResolvedValue(fresh);
       redis.getCachedResult.mockResolvedValue(null);
 
       const { service } = await buildService(redis, resultsService);
@@ -175,7 +176,7 @@ describe('ResultsCacheService', () => {
   describe('Redis down fallback', () => {
     it('getResultsVersion returns 1, getCachedResult returns null — falls through to DuckDB', async () => {
       const fresh = { level: 'national', filters: {}, contests: [] };
-      resultsService.queryResults.mockReturnValue(fresh);
+      resultsService.queryResults.mockResolvedValue(fresh);
       const downRedis: jest.Mocked<RedisMock> = {
         getResultsVersion: jest.fn().mockResolvedValue(1),
         getCachedResult: jest.fn().mockResolvedValue(null),
@@ -194,7 +195,7 @@ describe('ResultsCacheService', () => {
   describe('cache write failure', () => {
     it('returns DuckDB result even when setCachedResult rejects', async () => {
       const fresh = { level: 'national', filters: {}, contests: [] };
-      resultsService.queryResults.mockReturnValue(fresh);
+      resultsService.queryResults.mockResolvedValue(fresh);
       redis.getCachedResult.mockResolvedValue(null);
       redis.setCachedResult.mockRejectedValue(new Error('Redis write failed'));
 
@@ -210,9 +211,7 @@ describe('ResultsCacheService', () => {
 
   describe('DuckDB error propagation', () => {
     it('DuckDB failure rejects, no cache write, in-flight cleared', async () => {
-      resultsService.queryResults.mockImplementation(() => {
-        throw new Error('DuckDB failed');
-      });
+      resultsService.queryResults.mockRejectedValue(new Error('DuckDB failed'));
       redis.getCachedResult.mockResolvedValue(null);
 
       const { service } = await buildService(redis, resultsService);
@@ -222,9 +221,68 @@ describe('ResultsCacheService', () => {
       expect(redis.setCachedResult).not.toHaveBeenCalled();
 
       // In-flight map cleared — next call should try DuckDB again (not hang)
-      resultsService.queryResults.mockReturnValue({ level: 'national', filters: {}, contests: [] });
+      resultsService.queryResults.mockResolvedValue({ level: 'national', filters: {}, contests: [] });
       const result2 = await service.getResults(dto);
       expect(result2.contests).toEqual([]);
+    });
+  });
+
+  describe('getGeoDistinct', () => {
+    it('returns cached value on cache HIT — DuckDB not called', async () => {
+      const cached = ['NCR', 'CAR', 'BARMM'];
+      redis.getCachedResult.mockResolvedValue(cached);
+
+      const { service } = await buildService(redis, resultsService);
+      const result = await service.getGeoDistinct('region', 'reg_name');
+
+      expect(result).toEqual(cached);
+      expect(redis.getCachedResult).toHaveBeenCalledWith(
+        'results:cache:v1:geo:region:all:all:all:all',
+      );
+      expect(resultsService.getDistinctValues).not.toHaveBeenCalled();
+    });
+
+    it('runs DuckDB on cache MISS and stores result in Redis', async () => {
+      const fresh = ['MANILA', 'QUEZON CITY'];
+      resultsService.getDistinctValues.mockResolvedValue(fresh);
+      redis.getCachedResult.mockResolvedValue(null);
+
+      const { service } = await buildService(redis, resultsService);
+      const result = await service.getGeoDistinct('province', 'prv_name', { reg_name: 'NCR' });
+
+      expect(result).toEqual(fresh);
+      expect(resultsService.getDistinctValues).toHaveBeenCalledWith('province', 'prv_name', { reg_name: 'NCR' });
+      expect(redis.setCachedResult).toHaveBeenCalledWith(
+        'results:cache:v1:geo:province:NCR:all:all:all',
+        fresh,
+        86400,
+      );
+    });
+
+    it('different parents produce different keys', async () => {
+      redis.getCachedResult.mockResolvedValue(['BARIRA']);
+
+      const { service } = await buildService(redis, resultsService);
+      await service.getGeoDistinct('barangay', 'brgy_name', {
+        reg_name: 'BARMM',
+        prv_name: 'MAGUINDANAO DEL NORTE',
+        mun_name: 'BARIRA',
+      });
+
+      expect(redis.getCachedResult).toHaveBeenCalledWith(
+        'results:cache:v1:geo:barangay:BARMM:MAGUINDANAO DEL NORTE:BARIRA:all',
+      );
+    });
+
+    it('no parents produces all all markers', async () => {
+      redis.getCachedResult.mockResolvedValue(['BARMM', 'NCR']);
+
+      const { service } = await buildService(redis, resultsService);
+      await service.getGeoDistinct('region', 'reg_name');
+
+      expect(redis.getCachedResult).toHaveBeenCalledWith(
+        'results:cache:v1:geo:region:all:all:all:all',
+      );
     });
   });
 });
