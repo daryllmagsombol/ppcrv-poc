@@ -1,0 +1,620 @@
+# AWS Production Deployment — Phase A Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Stand up a single production AWS environment for the PPCRV revamp app (NestJS API + Docker images), wire AWS Agent Toolkit MCP into OpenCode, and provide a controlled, audit-logged mechanism to purge dev-team test data before real users take over.
+
+**Architecture (Phase A MVP):** VPC (public + private subnets, NAT GW) → public ALB → Fargate API task (NestJS, image from ECR, env from SSM SecureString) → private Aurora Serverless v2 Postgres + private ElastiCache Redis (single node). Terraform state in S3 + DynamoDB lock (remote). A separate one-shot ECS "reset" task performs the pre-go-live purge. Deployed from laptop via `terraform apply`; **no CI/CD pipeline in Phase A**.
+
+**Tech Stack:** Terraform >= 1.7 (AWS provider ~> 5.0), Docker, Node 20 (NestJS), Python 3.12 (ETL, stubbed), Next.js (web, stubbed), AWS services: VPC, ALB, ECS-Fargate, ECR, Aurora Serverless v2, ElastiCache Redis, SSM Parameter Store, KMS, CloudWatch Logs. Region: `ap-southeast-1`.
+
+---
+
+## Confirmed Decisions (from planning conversation)
+
+| Decision | Choice | Rationale |
+|---|---|---|
+| Environment | **Production only** (no dev/staging) | Time constraints; build properly as prod from day 1 |
+| Region | `ap-southeast-1` (Singapore) | Matches existing `~/.aws/config`; lowest latency for PH users |
+| Terraform state | **Remote** (S3 bucket + DynamoDB lock) | Prod-only — local state on laptop is a single point of failure |
+| Pipeline / CI | **None in Phase A** (laptop `terraform apply`) | Defer pipeline to Phase B once Phase A is working |
+| IaC tool | **Terraform only** (no CDK) | Matches docs/v3 portability goal (GCP/Azure provider swaps) |
+| Phase A scope | **MVP subset** (runnable API core) | Defer UI hosting, ETL Fargate, S3 trigger, SNS/SQS, Athena to Phase A.2 |
+| Dockerfiles | **Yes, include** (none exist today) | Fargate needs images; ECR repos + Dockerfiles created in Phase A |
+| Custom domain | **No** (AWS default DNS for now) | Route53 + ACM deferred to Phase A.2 |
+| Repo layout | `infra/terraform/` + `infra/reset/` | IaC lives at repo root, not per-app |
+| Redis HA | **Single node** `cache.t3.small` | Matches docs/v3 MVP cost target; multi-AZ deferred |
+| Aurora idle | **min_capacity = 0.5 ACU** | Stays warm; avoids cold-start for users; ~$15/mo idle |
+| Purge mechanism | **One-shot ECS reset task** | DB stays private; reset role separate from API role; CloudTrail-logged |
+| AWS MCP into OpenCode | **Yes, via local proxy** (`uvx mcp-proxy-for-aws`) | OpenCode remote-MCP can't do AWS SigV4; proxy required |
+
+---
+
+## What the App Already Does (no code change needed)
+
+Verified by reading source — the codebase is already prod-ready:
+
+- **Prod enforcement:** `apps/api/src/modules/auth/auth.module.ts:16` throws on boot if `JWT_SECRET` missing or `<32` chars when `NODE_ENV=production`. Terraform must inject a real ≥32-char secret from SSM or the API refuses to start.
+- **Env wiring:** Postgres via `PGHOST/PGDATABASE/PGUSER/PGPASSWORD` (standard libpg, e.g. `apps/api/src/modules/users/users.service.ts:46`, `scan.service.ts:15`, `precinct.service.ts:10`, `auth.service.ts:45`, `parse-history.service.ts:42`). Redis via `REDIS_URL` (`apps/api/src/modules/redis/redis.service.ts:11`). No code edits required — Fargate injects these from SSM.
+- **Default admin seed:** `apps/api/src/modules/users/users.service.ts:78-104` seeds a single `ADMIN` user on first boot (only when `users` table absent) from `DEFAULT_ADMIN_USERNAME`/`DEFAULT_ADMIN_PASSWORD`. Terraform will inject strong random passwords via SSM — **never** the `ChangeMeNow!2026` literal from `.env.example`.
+- **Tables auto-created** (all `CREATE TABLE IF NOT EXISTS`, idempotent): `users` + `user_audit_log` (`users.service.ts:11,30`), `parse_history` (`parse-history.service.ts:24`), `scan_records` (`scan.service.ts:27`). These are the purge targets.
+
+---
+
+## Part 1 — Wire AWS Agent Toolkit MCP into OpenCode
+
+**Objective:** Give OpenCode access to the AWS MCP Server (300+ AWS APIs via a single authenticated endpoint, sandboxed Python script execution, real-time AWS docs search) so subsequent AWS work uses current APIs rather than training-cutoff knowledge.
+
+**Prerequisites verified (read-only):**
+- ✅ `~/.aws/credentials` + `~/.aws/config` present (region `ap-southeast-1`)
+- ❌ `uv`/`uvx` not installed → required (AWS MCP Server runs via the `mcp-proxy-for-aws` proxy that handles AWS SigV4 — OpenCode's native `type:"remote"` MCP can't do SigV4)
+- ❌ No project-level `opencode.json` (only a global `~/.config/opencode/opencode.jsonc` with the superpowers plugin)
+
+---
+
+### Task 1.1: Install `uv` (provides `uvx`)
+
+- [ ] Run: `brew install uv`
+- [ ] Verify: `uvx --version` prints a version string
+
+---
+
+### Task 1.2: Create project-level `opencode.jsonc` at repo root
+
+**File:** `opencode.jsonc` (new, repo root — will be committed so the team shares the MCP config)
+
+**Contents:**
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "aws": {
+      "type": "local",
+      "command": [
+        "uvx",
+        "mcp-proxy-for-aws@1.6.4",
+        "https://aws-mcp.us-east-1.api.aws/mcp",
+        "--metadata",
+        "AWS_REGION=ap-southeast-1"
+      ],
+      "enabled": true,
+      "timeout": 10000
+    }
+  }
+}
+```
+
+**Why `type:"local"` + proxy:** OpenCode's `type:"remote"` MCP cannot perform AWS SigV4 authentication — the proxy is required. Version `@1.6.4` pinned per the toolkit's supply-chain guidance (bumpable via PyPI). The MCP endpoint stays `us-east-1` (the only managed region); `AWS_REGION=ap-southeast-1` in metadata steers API calls to your deploy region.
+
+- [ ] Write `opencode.jsonc` at repo root
+- [ ] Restart opencode (or run `opencode mcp list`) so the new server is discovered
+
+---
+
+### Task 1.3: Append "AWS tooling" rule to `AGENTS.md`
+
+**File:** `AGENTS.md` (modify — append a new section at the end)
+
+**Content to append:**
+```markdown
+## AWS Tooling
+
+For any AWS-related task (infrastructure, services, IAM, deployment), prefer the `aws` MCP server tools (configured in `opencode.jsonc`) over guessing at AWS APIs:
+
+- Use the `aws` MCP doc-search tool before writing AWS resource configurations, so you reference current API behavior rather than training-cutoff knowledge.
+- Use the `aws` MCP CLI execution tool to verify resources/state in the `ap-southeast-1` account when a read would confirm a plan (e.g., check whether a resource already exists before declaring `terraform apply` will create it).
+- Never write AWS SDK calls or Terraform resources for services newer than your training cutoff (e.g., Aurora Serverless v2 specifics, S3 Tables, Bedrock AgentCore) without first fetching current docs via the `aws` MCP.
+- Keep secrets in SSM Parameter Store (SecureString, KMS-encrypted) — never hardcode credentials or the `ChangeMeNow!2026` literal in Terraform, Dockerfiles, or env files committed to the repo.
+```
+
+- [ ] Append the section to `AGENTS.md`
+
+---
+
+### Task 1.4: Verify AWS MCP is connected
+
+- [ ] Run `opencode mcp list` → the `aws` server shows as connected with tools registered
+- [ ] Smoke test (requires AWS creds, already present): ask "use the aws tool to list S3 buckets in ap-southeast-1"
+- [ ] Docs test (no creds needed): ask "use the aws tool to search docs for Aurora Serverless v2 scaling configuration"
+
+---
+
+## Part 2 — Phase A Production Deployment
+
+### 2.1 Repo layout (files to be created)
+
+```
+infra/
+  terraform/
+    state-bootstrap/
+      main.tf              # standalone mini-stack: S3 state bucket + DynamoDB lock table
+      backend.tf           # local state for THIS bootstrap stack only
+      outputs.tf           # bucket name + lock table name for the main stack's backend block
+      variables.tf
+    versions.tf            # terraform >= 1.7, provider "aws" ~> 5.0
+    backend.tf             # backend "s3" {} pointing at state-bootstrap bucket, DynamoDB lock
+    variables.tf          # region, project prefix, git-sha image tag, db/acu sizing, secret names
+    main.tf               # module composition (vpc, ecr, alb, fargate-api, aurora, elasticache, secrets)
+    outputs.tf            # ALB DNS, ECR URIs, Aurora endpoint, Redis endpoint, reset task ARN
+    terraform.tfvars.example
+    README.md             # how to init + apply locally
+    modules/
+      vpc/
+        main.tf           # VPC, 2 AZ public+private subnets, IGW, NAT GW, route tables
+        variables.tf
+        outputs.tf
+      ecr/
+        main.tf           # 4 ECR repos (api, etl, web, reset) + lifecycle policy + scan-on-push
+        variables.tf
+        outputs.tf
+      alb/
+        main.tf           # public ALB, target group (port 3000, dereg 120s), listener 80 -> TG
+        variables.tf
+        outputs.tf
+      fargate-api/
+        main.tf           # ECS cluster, task def (image=var.image_tag), service, exec+task roles, log group
+        variables.tf
+        outputs.tf
+      aurora/
+        main.tf           # Aurora Serverless v2 PG, min 0.5 ACU, deletion_protection, backup 7d, encrypted
+        variables.tf
+        outputs.tf
+      elasticache/
+        main.tf           # cache.t3.small single node, subnet group, SG (6379 from API SG)
+        variables.tf
+        outputs.tf
+      secrets/
+        main.tf           # random_password + aws_ssm_parameter SecureString for each secret + KMS CMK
+        variables.tf
+        outputs.tf
+  reset/
+    index.ts             # purge script: CONFIRM gate, snapshot, TRUNCATE, FLUSHDB, re-seed hint
+    package.json
+    Dockerfile           # Node 20 alpine + pg + ioredis
+  RESET-RUNBOOK.md       # how + when to invoke the purge
+apps/api/Dockerfile       # multi-stage Node 20 + pnpm turbo build -> runtime
+apps/etl/Dockerfile       # Python 3.12 + DuckDB (built for Phase A.2; ECR repo ready now)
+apps/web/Dockerfile       # Next.js standalone (built for Phase A.2; ECR repo ready now)
+```
+
+---
+
+### Task 2.2: State bootstrap stack (`infra/terraform/state-bootstrap/`)
+
+**Purpose:** A standalone mini-stack that creates the S3 bucket + DynamoDB lock table Terraform will use for remote state. This bootstrap stack uses its own tiny local state (it can't reference the bucket it's creating). Run once, then never again.
+
+**Resources:**
+- `aws_s3_bucket` named `ppcrv-tfstate-<account-id>-ap-southeast-1` — versioned, AES-256 encrypted, public-access-blocked, lifecycle policy (noncurrent versions expire after 90 days)
+- `aws_dynamodb_table` named `ppcrv-tfstate-lock` — billing_mode PAY_PER_REQUEST, attribute `LockID` (String)
+
+- [ ] Write `state-bootstrap/main.tf`, `backend.tf` (local), `variables.tf`, `outputs.tf`
+- [ ] Run: `cd infra/terraform/state-bootstrap && terrafook init && terraform apply`
+- [ ] Record bucket name + lock table name for the main stack's `backend.tf`
+
+---
+
+### Task 2.3: Main stack root files
+
+**File:** `infra/terraform/versions.tf`
+```hcl
+terraform {
+  required_version = ">= 1.7"
+  required_providers {
+    aws = { source = "hashicorp/aws", version = "~> 5.0" }
+    random = { source = "hashicorp/random", version = "~> 3.6" }
+  }
+}
+```
+
+**File:** `infra/terraform/backend.tf`
+```hcl
+terraform {
+  backend "s3" {
+    bucket       = "ppcrv-tfstate-<account-id>-ap-southeast-1"  # from state-bootstrap output
+    key          = "ppcrv/prod/terraform.tfstate"
+    region       = "ap-southeast-1"
+    dynamodb_table = "ppcrv-tfstate-lock"
+    encrypt      = true
+  }
+}
+```
+
+**File:** `infra/terraform/variables.tf` — `region`, `project` (= "ppcrv"), `environment` (= "prod"), `image_tag` (git SHA), `aurora_min_acu` (= 0.5), `aurora_max_acu` (= 8), `redis_node_type` (= "cache.t3.small"), `api_desired_count` (= 2), `allowed_cidr_blocks` (empty — no custom domain yet).
+
+**File:** `infra/terraform/terraform.tfvars.example` — placeholder values with comments.
+
+**File:** `infra/terraform/main.tf` — module composition (vpc → secrets → ecr → aurora → elasticache → alb → fargate-api). Modules depend on `module.vpc` and `module.secrets`.
+
+**File:** `infra/terraform/outputs.tf` — `alb_dns`, `ecr_api_uri`, `aurora_endpoint`, `redis_primary_endpoint`, `reset_task_arn`, `ecs_cluster_name`.
+
+- [ ] Write `versions.tf`, `backend.tf`, `variables.tf`, `terraform.tfvars.example`, `main.tf`, `outputs.tf`
+- [ ] `terraform fmt` and `terraform validate` pass
+
+---
+
+### Task 2.4: `modules/vpc/`
+
+**Resources:**
+- `aws_vpc` (CIDR 10.0.0.0/16, enableDNSHostnames + enableDNSSupport true)
+- 2 × `aws_subnet` public (10.0.0.0/24, 10.0.1.0/24) — map_public_ip_on_launch true
+- 2 × `aws_subnet` private (10.0.2.0/24, 10.0.3.0/24) — for Fargate, Aurora, Redis
+- `aws_internet_gateway`
+- 1 × `aws_nat_gateway` in public subnet AZ-a + EIP (single NAT to control cost; accept single-AZ egress risk for prod MVP)
+- `aws_route_table` public → IGW; `aws_route_table` private → NAT
+- `aws_route_table_association` ×4
+- **Security groups:**
+  - `alb_sg` — ingress 80, 443 from `0.0.0.0/0`; egress all
+  - `api_sg` — ingress 3000 from `alb_sg` only; egress all
+  - `aurora_sg` — ingress 5432 from `api_sg` only; egress none
+  - `redis_sg` — ingress 6379 from `api_sg` only; egress none
+  - `reset_sg` — ingress none; egress all (ephemeral task, reaches Aurora + Redis + RDS API)
+
+**Outputs:** `vpc_id`, `public_subnet_ids`, `private_subnet_ids`, `api_sg_id`, `aurora_sg_id`, `redis_sg_id`, `alb_sg_id`, `reset_sg_id`.
+
+- [ ] Write `modules/vpc/{main,variables,outputs}.tf`
+- [ ] `terraform validate` passes
+
+---
+
+### Task 2.5: `modules/secrets/`
+
+**Resources:**
+- `aws_kms_key` `ppcrv-prod-secrets-cmk` — enable_key_rotation = true
+- `random_password` ×4: `jwt_secret` (length 48, special=false), `aurora_master_password` (length 32, special=true), `pg_password` (length 24), `default_admin_password` (length 24).
+- `random_password` `default_admin_username` = keep simple — use a fixed sensible default like `admin` (the app expects this; it's not secret, just a username). Actually: do NOT make the username random — make it a variable defaulting to `admin`, but the **password** is random.
+- `aws_ssm_parameter` (type `SecureString`, key_id = CMK) ×5:
+  - `/ppcrv/prod/jwt-secret`
+  - `/ppcrv/prod/aurora-master-password`
+  - `/ppcrv/prod/pg-password`
+  - `/ppcrv/prod/default-admin-user` → value = "admin" (not secret, but kept in SSM for consistency)
+  - `/ppcrv/prod/default-admin-password`
+- **Important:** `random_password` resources will regenerate on every `terraform apply` unless `keepers` blocks or `lifecycle { ignore_changes = [length] }` are added. Use `lifecycle { ignore_changes = all }` on the random_password AFTER first creation is not possible — instead: create the random_password once, write the value to SSM, then add `lifecycle { ignore_changes = [version, value] }` to the SSM parameter so future `terraform apply` does NOT overwrite a password the operator has rotated manually. The random_password resource itself stays but its output is only used at initial creation.
+
+**Outputs:** `ssm_parameter_arns` (map), `kms_key_arn`.
+
+- [ ] Write `modules/secrets/{main,variables,outputs}.tf`
+- [ ] `terraform validate` passes
+- [ ] Confirm `terraform plan` shows 5 SSM params + 4 random passwords + 1 CMK to create, no destruction
+
+---
+
+### Task 2.6: `modules/ecr/`
+
+**Resources:**
+- 4 × `aws_ecr_repository` (prefix `ppcrv/`): `api`, `etl`, `web`, `reset`
+- `aws_ecr_lifecycle_policy` per repo: keep last 10 images, expire untagged after 7 days
+- `aws_ecr_repository_policy` — keep default (account-owned) for now
+
+**Outputs:** `repository_uris` (map of name → URI).
+
+- [ ] Write `modules/ecr/{main,variables,outputs}.tf`
+- [ ] `terraform validate` passes
+
+---
+
+### Task 2.7: `modules/aurora/`
+
+**Resources:**
+- `aws_rds_cluster_subnet_group` (private subnets)
+- `aws_rds_cluster_parameter_group` (family aurora-postgresql16) — log_statement = none, log_min_duration_statement = 1000
+- `aws_db_subnet_group` (if needed for instances)
+- `aws_rds_cluster` `ppcrv-prod`:
+  - engine = `aurora-postgresql`
+  - engine_version = `16.x` (confirm via `aws` MCP doc-search — Aurora PG 16 supported in ap-southeast-1)
+  - master_username = `ppcrv_admin`, master_password = `random_password.aurora_master_password.result`
+  - `serverless_v2_scaling_configuration` { min_capacity = 0.5, max_capacity = 8, seconds_until_auto_pause = 0 }
+  - `deletion_protection = true`
+  - `skip_final_snapshot = false`, `final_snapshot_identifier = "ppcrv-prod-final"`
+  - `backup_retention_period = 7`
+  - `storage_encrypted = true`, `kms_key_id` = secrets CMK
+  - `db_subnet_group_name` = the cluster subnet group
+  - `vpc_security_group_ids` = [aurora_sg]
+  - `enabled_cloudwatch_logs_exports = ["postgresql"]`
+- `aws_rds_cluster_instance` ×1 (class `db.serverless` for Serverless v2)
+
+**Outputs:** `cluster_endpoint`, `cluster_port` (5432), `db_name` (= "ppcrv").
+
+- [ ] Write `modules/aurora/{main,variables,outputs}.tf`
+- [ ] `terraform validate` passes
+- [ ] Use `aws` MCP doc-search to confirm Aurora PG 16 version string for ap-southeast-1 before pinning `engine_version`
+
+---
+
+### Task 2.8: `modules/elasticache/`
+
+**Resources:**
+- `aws_elasticache_subnet_group` (private subnets)
+- `aws_security_group` rule on `redis_sg`: ingress 6379 from `api_sg` (created in vpc module; pass SG IDs as inputs)
+- `aws_elasticache_cluster` `ppcrv-prod-redis`:
+  - engine = `redis`, engine_version = `7.x` (confirm via `aws` MCP)
+  - node_type = `cache.t3.small`
+  - num_cache_nodes = 1
+  - `subnet_group_name`, `security_group_ids` = [redis_sg]
+  - `at_rest_encryption_enabled = true`, `transit_encryption_enabled = false` (the app uses `redis://`, not `rediss://`; if prod requires TLS, set this true and update `REDIS_URL` scheme — flag as a prod-hardening follow-up)
+
+**Outputs:** `cache_node_address` (primary endpoint), `cache_port` (6379).
+
+- [ ] Write `modules/elasticache/{main,variables,outputs}.tf`
+- [ ] `terraform validate` passes
+
+---
+
+### Task 2.9: `modules/alb/`
+
+**Resources:**
+- `aws_lb` `ppcrv-prod` — internal = false, load_balancer_type = "application", subnets = public, security_groups = [alb_sg], access_logs to S3 (defer S3 bucket creation to A.2 — for now disable access logs or use a small dedicated bucket)
+- `aws_lb_target_group` `ppcrv-api-tg` — port 3000, protocol HTTP, vpc_id, targetType = "ip", `deregistration_delay = 120`, health check path `/healthz`, interval 30, healthy threshold 2, unhealthy threshold 3, timeout 5
+- `aws_lb_listener` — port 80, protocol HTTP, default_action → forward to TG
+
+**Outputs:** `alb_dns_name`, `target_group_arn`.
+
+- [ ] Write `modules/alb/{main,variables,outputs}.tf`
+- [ ] `terraform validate` passes
+
+---
+
+### Task 2.10: `modules/fargate-api/`
+
+**Resources:**
+- `aws_ecs_cluster` `ppcrv-prod` — `setting { name = "containerInsights", value = "enabled" }`
+- `aws_iam_role` `ppcrv-api-exec` — trust policy for `ecs-tasks.amazonaws.com`, managed policy `AmazonECSTaskExecutionRolePolicy` + inline policy to `ssm:GetParameters` for the `/ppcrv/prod/*` path (KMS decrypt grant)
+- `aws_iam_role` `ppcrv-api-task` — trust policy for `ecs-tasks.amazonaws.com`; no managed policies; inline policy minimal (CloudWatch Logs put, nothing else — the app needs no AWS API access at runtime)
+- `aws_cloudwatch_log_group` `/ecs/ppcrv-prod-api` — retention 14 days
+- `aws_ecs_task_definition` `ppcrv-prod-api`:
+  - family = `ppcrv-prod-api`
+  - network_mode = "awsvpc"
+  - requires_compatibilities = ["FARGATE"]
+  - cpu = "512", memory = "1024" (0.5 vCPU, 1 GB — bumpable)
+  - execution_role_arn = exec role
+  - task_role_arn = task role
+  - container_definitions (JSON):
+    - name = "api"
+    - image = `${var.ecr_api_uri}:${var.image_tag}`
+    - portMappings = [{ containerPort = 3000 }]
+    - environment = [
+        { name = "NODE_ENV", value = "production" },
+        { name = "PGDATABASE", value = "ppcrv" },
+        { name = "PGUSER", value = "ppcrv_admin" },
+        { name = "PGHOST", value = var.aurora_endpoint },
+        { name = "REDIS_URL", value = "redis://${var.redis_endpoint}:6379" },
+        { name = "JWT_EXPIRES_IN", value = "24h" }
+      ]
+    - secrets = [   # <-- ECS "secrets" block, resolves from SSM at task start
+        { name = "JWT_SECRET", valueFrom = var.ssm_jwt_arn },
+        { name = "PGPASSWORD", valueFrom = var.ssm_pg_password_arn },
+        { name = "DEFAULT_ADMIN_USERNAME", valueFrom = var.ssm_default_admin_user_arn },
+        { name = "DEFAULT_ADMIN_PASSWORD", valueFrom = var.ssm_default_admin_pass_arn }
+      ]
+    - logConfiguration = { logDriver = "awslogs", options = { awslogs-group = "...", awslogs-region = "ap-southeast-1", awslogs-stream-prefix = "api" } }
+    - healthCheck = { command = ["CMD-SHELL","curl -f http://localhost:3000/healthz || exit 1"], interval = 30, timeout = 5, retries = 3 }
+- `aws_ecs_service` `ppcrv-prod-api`:
+  - cluster = ppcrv-prod
+  - task_definition = the task def ARN
+  - desired_count = var.api_desired_count (default 2)
+  - launch_type = "FARGATE"
+  - `deployment_controller` = ECS (rolling)
+  - `deployment_configuration` { maximum_percent = 200, minimum_healthy_percent = 100 }
+  - `health_check_grace_period_seconds = 120`
+  - network_configuration { subnets = private, security_groups = [api_sg], assign_public_ip = false }
+  - load_balancer { target_group_arn, container_name = "api", container_port = 3000 }
+  - `enable_execute_command = true` (for `aws ecs execute-command` debugging — disable in hardened prod later)
+
+**Outputs:** `ecs_cluster_name`, `task_definition_arn`, `service_name`.
+
+- [ ] Write `modules/fargate-api/{main,variables,outputs}.tf`
+- [ ] `terraform validate` passes
+- [ ] Confirm the container_definitions JSON pinpoints the existing app's required env (cross-check with `apps/api/.env.example`: `REDIS_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `DEFAULT_ADMIN_USERNAME`, `DEFAULT_ADMIN_PASSWORD`; plus DB host/user/password which the app expects via `PGHOST/PGDATABASE/PGUSER/PGPASSWORD`)
+- [ ] Confirm `/healthz` endpoint exists in `apps/api` (search `main.ts` / controllers); if not, add a trivial one before the first Fargate deploy (ALB health check depends on it)
+
+---
+
+### Task 2.11: Dockerfile for `apps/api`
+
+**File:** `apps/api/Dockerfile` (new)
+
+Multi-stage build:
+1. Builder stage: `node:20-bookworm-slim`, install pnpm@9, copy `package.json`/`pnpm-lock.yaml`/`pnpm-workspace.yaml` from repo root, copy `turbo.json`, `apps/api/package.json`, `apps/web/package.json` (turbo needs all workspace packages' manifests), run `pnpm install --frozen-lockfile`, run `pnpm --filter api build` (produces `apps/api/dist`)
+2. Runtime stage: `node:20-bookworm-slim`, copy `node_modules` for production deps + `apps/api/dist`, set `NODE_ENV=production`, `EXPOSE 3000`, `CMD ["node", "dist/main.js"]`
+
+**Cross-check:** read `apps/api/package.json` for the start script + confirm `dist/main.js` is the correct entrypoint (NestJS convention). Confirm `apps/api/src/main.ts` listens on `process.env.PORT || 3000`.
+
+- [ ] Write `apps/api/Dockerfile`
+- [ ] Build locally: `docker build -f apps/api/Dockerfile -t ppcrv-api:test .` from repo root
+- [ ] Run: `docker run -p 3000:3000 -e JWT_SECRET=$(node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))") ppcrv-api:test` → `curl localhost:3000/healthz` returns 200
+
+---
+
+### Task 2.12: Stub Dockerfiles for `apps/etl` and `apps/web`
+
+Build for Phase A.2 but ECR repos are ready so the IaC references them.
+
+**File:** `apps/etl/Dockerfile` — `python:3.12-slim`, install `duckdb`, `redis`, `psycopg2-binary`, copy `scripts/`, `ENTRYPOINT ["python", "scripts/run_aggregation.py"]`.
+
+**File:** `apps/web/Dockerfile` — multi-stage: builder installs pnpm + builds Next.js with `output: "standalone"`; runtime `node:20-alpine` copies `.next/standalone` + `.next/static`, `EXPOSE 3001`, `CMD ["node", "server.js"]`.
+
+- [ ] Write `apps/etl/Dockerfile` (minimal, builds successfully even if not deployed yet)
+- [ ] Write `apps/web/Dockerfile` (minimal)
+- [ ] Both `docker build` successfully (no need to push to ECR yet)
+
+---
+
+### Task 2.13: Pre-go-live purge task (`infra/reset/`)
+
+**File:** `infra/reset/index.ts` — Node script:
+```ts
+// 1. Refuse unless process.env.CONFIRM === 'ppcrv'
+// 2. Read PG creds + REDIS_URL + DB snapshot name from env (injected by task def from SSM)
+// 3. Call RDS CreateDBSnapshot via AWS SDK (or a small boto3 child_process) - capture pre-purge snapshot
+// 4. pg: TRUNCATE users, user_audit_log, parse_history, scan_records RESTART IDENTITY CASCADE
+// 5. ioredis: FLUSHDB
+// 6. S3: (no-op in Phase A; placeholder for A.2 to empty parquet + csv upload prefixes)
+// 7. Print "Re-seed reminder: restart the API service to re-run onModuleInit and seed the default admin from SSM."
+// 8. Exit 0
+```
+
+**File:** `infra/reset/package.json` — deps: `pg`, `ioredis`, `@aws-sdk/client-rds`.
+
+**File:** `infra/reset/Dockerfile` — `node:20-alpine`, `npm ci --omit=dev`, copy `index.ts` + `package.json`, compile TS or use `tsx`, `ENTRYPOINT ["npx", "tsx", "index.ts"]`.
+
+**Terraform side (`modules/reset-task/` or inline in `fargate-api`):** add `aws_ecs_task_definition` `ppcrv-prod-reset`:
+- separate IAM role scoped ONLY to `ssm:GetParameters` (the same SSM paths as API) + `rds:CreateDBSnapshot` on the specific cluster ARN — explicitly **NOT** granted to the running API role, so a compromised API cannot self-wipe
+- container: image from `ppcrv/reset` ECR repo, env injected from SSM (`PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `REDIS_URL`), `CONFIRM` is **not** set in the task def — must be supplied via `containerOverrides` at run time
+
+- [ ] Write `infra/reset/index.ts`, `package.json`, `Dockerfile`
+- [ ] Build: `docker build -f infra/reset/Dockerfile -t ppcrv-reset:test infra/reset`
+- [ ] Add `reset-task` module to Terraform (separate task def + separate IAM role)
+- [ ] `terraform validate` passes
+
+---
+
+### Task 2.14: `RESET-RUNBOOK.md`
+
+**File:** `infra/RESET-RUNBOOK.md`
+
+Contents:
+- When to run: after dev-team testing is complete, before opening the app to real users.
+- Pre-conditions: API service running and healthy; Aurora + Redis reachable from reset task; operator has `aws ecs:RunTask` IAM permission; confirm value (`ppcrv`) noted.
+- Steps:
+  1. Take a manual Aurora snapshot as belt-and-suspenders (in addition to the script's automatic one): `aws rds create-db-snapshot ...`
+  2. Run the reset task:
+     ```
+     aws ecs run-task \
+       --cluster ppcrv-prod \
+       --task-definition ppcrv-prod-reset \
+       --launch-type FARGATE \
+       --network-configuration "awsvpcConfiguration={subnets=[...private...],securityGroups=[...reset_sg...],assignPublicIp=DISABLED}" \
+       --overrides 'containerOverrides=[{name="reset",environment=[{name="CONFIRM",value="ppcrv"}]}]'
+     ```
+  3. Tail CloudWatch Logs `/ecs/ppcrv-prod-reset` to confirm "TRUNCATE OK" + "FLUSHDB OK" + re-seed hint.
+  4. Restart the API service to re-trigger `onModuleInit` → re-seeds default admin from SSM:
+     ```
+     aws ecs update-service --cluster ppcrv-prod --service ppcrv-prod-api --force-new-deployment
+     ```
+  5. Read the admin password from SSM: `aws ssm get-parameter --name /ppcrv/prod/default-admin-password --with-decryption`
+  6. Login as admin at the ALB URL to confirm a fresh DB; change the admin password immediately to a human-set one (via `/user-management` reset) and rotate the SSM param to match if you want future first-boots to use the new password.
+- Audit: `aws cloudtrail lookup-events --lookup-attributes AttributeName=EventName,AttributeValue=RunTask` shows who invoked the purge and when.
+
+- [ ] Write `infra/RESET-RUNBOOK.md`
+
+---
+
+### Task 2.15: `infra/terraform/README.md`
+
+Cover:
+- Prereqs (Terraform >= 1.7, AWS CLI v2 with creds, `uv` for MCP, Docker for building images)
+- Bootstrap order (state-bootstrap first, then main stack)
+- Apply order (ECR → push images → full apply)
+- How to update the app (build → push new SHA → bump `image_tag` in tfvars → `terraform apply`)
+- How to update infra (edit → plan → apply)
+- How to invoke the purge (link to RESET-RUNBOOK.md)
+- Phase A.2 deferred items (so the next engineer knows what's missing)
+
+- [ ] Write `infra/terraform/README.md`
+
+---
+
+### 2.16 Apply order (executed from laptop, after all files written)
+
+1. `cd infra/terraform/state-bootstrap && terraform init && terraform apply` → creates S3 state bucket + DynamoDB lock. **Record the bucket name + lock table name** and substitute into `infra/terraform/backend.tf`.
+2. `cd infra/terraform && terraform init` (picks up remote backend).
+3. `terraform validate` + `terraform plan` — review the plan; confirm no destructive changes against existing AWS resources (account should be empty for these resources).
+4. `terraform apply -target=module.ecr` → create the 4 ECR repos only.
+5. Authenticate Docker to ECR: `aws ecr get-login-password --region ap-southeast-1 | docker login --username AWS --password-stdin <account-id>.dkr.ecr.ap-southeast-1.amazonaws.com`
+6. Build + push API image:
+   ```
+   docker build -f apps/api/Dockerfile -t <account-id>.dkr.ecr.ap-southeast-1.amazonaws.com/ppcrv/api:<git-sha> .
+   docker push <account-id>.dkr.ecr.ap-southeast-1.amazonaws.com/ppcrv/api:<git-sha>
+   ```
+7. Build + push reset image similarly to `ppcrv/reset:<git-sha>`.
+8. Set `image_tag = "<git-sha>"` in `terraform.tfvars` (copy from `.example`).
+9. `terraform apply` (full MVP) — creates VPC, Aurora, Redis, ALB, Fargate API service, SSM secrets. Fargate pulls the API image from ECR; the API's `onModuleInit` creates tables + seeds default admin from SSM-backed strong password.
+10. Read the admin password from SSM and store securely: `aws ssm get-parameter --name /ppcrv/prod/default-admin-password --with-decryption --query Parameter.Value --output text`
+11. Smoke test: `curl http://<ALB-DNS>/healthz` → expect 200.
+12. Login test: `POST http://<ALB-DNS>/api/auth/login` with `admin` + the SSM password → expect `Set-Cookie` JWT + 200 body.
+
+---
+
+### 2.17 Verification before "done"
+
+- [ ] `terraform validate` clean
+- [ ] `terraform plan` shows no changes after apply (idempotent)
+- [ ] API `GET /healthz` returns 200 on ALB DNS
+- [ ] Successful admin login against AWS-hosted API
+- [ ] Aurora + Redis have **no public endpoint** (confirmed via SG + `aws ec2 describe-security-groups`); reachable only from API task SG
+- [ ] CloudWatch log group `/ecs/ppcrv-prod-api` streaming API logs
+- [ ] Reset task **fails** when `CONFIRM` is unset/incorrect (tested once during setup)
+- [ ] Reset task **succeeds** when `CONFIRM=ppcrv` (tested once during setup — DB was empty so TRUNCATE is a no-op, FLUSHDB no-op)
+- [ ] Aurora: `deletion_protection=true`, `backup_retention_period=7`, `storage_encrypted=true` (verify via `aws rds describe-db-clusters`)
+- [ ] SSM params: all `SecureString` + KMS-encrypted (verify via `aws ssm describe-parameters`)
+- [ ] ECR image scan: no HIGH/CRITICAL findings on the API image
+- [ ] Provisional cost estimate confirmed: Aurora 0.5 ACU (~$15/mo) + Redis t3.small (~$15) + Fargate 2×0.5vCPU/1GB (~$10) + NAT GW (~$16) + ALB (~$16) + ECR+S3 state (~$1) ≈ **~$73/mo idle** (above docs/v3 ~$790/yr target due to Aurora min 0.5 + NAT GW; accepted trade-off)
+
+---
+
+## Phase A.2 (explicitly deferred — out of scope for this plan)
+
+- S3 static UI hosting (web app) + CloudFront + WAF
+- Route53 zone + ACM cert + custom domain (HTTPS on ALB/CloudFront)
+- ETL Fargate task (the `apps/etl` Dockerfile stub exists; ECR repo ready)
+- Lambda S3-upload trigger (LPUSH to Redis job queue)
+- SNS + SQS (durable dead-letter + alerts)
+- Athena + Redis rebuild script
+- Redis multi-AZ (replication group, auto-failover) — deferred per your decision
+- CloudWatch alarms (CPU, 5xx, Redis evictions, Aurora connections)
+- Secrets Manager automatic rotation (SSM has no native rotation; move to Secrets Manager if/when rotation required)
+- S3 access logs for ALB
+- DB schema migration framework (replace auto-`IF NOT EXISTS` DDL with a dedicated migration step before any destructive schema change is introduced)
+- TLS for Redis (`rediss://` + `transit_encryption_enabled = true`) for prod hardening
+
+---
+
+## Phase B (deferred until Phase A is working)
+
+- CI/CD pipeline (GitHub Actions): `terraform plan` on PR, `terraform apply` on merge to main
+- Approval gates (manual approval before apply to prod)
+- PR-gated deploys with status checks
+- Automated rollback (re-apply previous `image_tag` on health-check failure)
+- Drift detection (`terraform plan` scheduled daily, alert on drift)
+
+---
+
+## Risks (prod-only, no staging)
+
+| Risk | Mitigation in this plan |
+|---|---|
+| No staging safety net | Mandatory `terraform plan` review before every apply; Aurora manual snapshot before destructive ops; image-tag-based rollback (re-apply prior tag); long ECS `deregistration_delay` (120s) so bad deploys drain cleanly |
+| Redis single-node = SPOF | Accepted for MVP per decision; restart blips on modify; multi-AZ deferred to A.2 |
+| Aurora scale-to-zero cold start | `min_capacity = 0.5` keeps it warm (accepted cost) |
+| Local laptop state loss | **Mitigated**: remote state in S3 + DynamoDB lock from day 1 |
+| Bad deploy with no quick rollback | ECS retains prior task def revisions; rollback = bump `image_tag` back + `terraform apply` (or `aws ecs update-service --force-new-deployment` with old task def ARN) |
+| Compromised API self-wipes data | Reset task uses a **separate IAM role** not granted to the running API task role |
+| Auto-DDL in runtime path | Fine for Phase A (idempotent `IF NOT EXISTS`); recommend dedicated migration step **before** any destructive schema change is added later |
+| Terraform state bucket is itself stateful | `state-bootstrap` stack uses its own local state; documented in README; bucket has versioning + lifecycle so a deleted file is recoverable |
+
+---
+
+## Per-task verification commands (reference)
+
+- `terraform validate` — run after every module write
+- `terraform fmt -check` — run before commit
+- `terraform plan` — review before every apply
+- `docker build` — run after every Dockerfile write
+- `cd apps/api && npx tsc --noEmit` — confirm app still typechecks (no app code change expected in this plan, but run defensively)
+- `aws ecs execute-command` into a running task for live debugging (only if `enable_execute_command = true`)
+
+---
+
+## Open items to confirm at apply time (not blocking the plan, but to verify during execution)
+
+1. **`/healthz` endpoint in apps/api** — does it exist? Search `apps/api/src/main.ts` and controllers. If not, add a trivial `@Get('healthz')` returning `{ status: "ok" }` before the first Fargate deploy (ALB health check depends on it).
+2. **Aurora PostgreSQL 16 exact version string** in ap-southeast-1 — confirm via `aws` MCP doc-search before pinning `engine_version`.
+3. **Redis engine version** — confirm `7.x` supported for `cache.t3.small` in ap-southeast-1.
+4. **ALB access logs** — need a small S3 bucket (deferred S3 creation to A.2); for Phase A either disable access logs or create a tiny dedicated bucket in `state-bootstrap`.
+
+---
+
+## How to implement this plan (for the executing agent)
+
+Use superpowers:subagent-driven-development. Tasks 1.1 → 1.4 (Part 1) are sequential and quick. Tasks 2.2 → 2.15 can be split across subagents by module (each module is independent given the variables/outputs contract), but the apply order in 2.16 must be run sequentially on the laptop. Verification 2.17 must pass before claiming "done".
+
+No application code changes are expected except the one open item: if `/healthz` doesn't exist, add it. All other app behavior (DB connection, env wiring, default admin seed) is already prod-ready in the existing source.
