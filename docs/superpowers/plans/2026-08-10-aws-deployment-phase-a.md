@@ -553,18 +553,167 @@ Cover:
 
 ## Phase A.2 (explicitly deferred — out of scope for this plan)
 
-- S3 static UI hosting (web app) + CloudFront + WAF
+### When Phase A.2 is triggered
+
+Phase A.2 is **not calendar-bound** — it is triggered by readiness conditions, not a date. All of the following must be true before any A.2 work begins:
+
+1. **Phase A is live and verified** — the MVP stack (VPC, ALB, Fargate API, Aurora, ElastiCache, SSM, CloudWatch logs) is deployed, the API serves `/healthz` on the ALB DNS, and admin login works against AWS-hosted Aurora.
+2. **Phase A has been exercised end-to-end** — at least one app update (build → push new SHA → `terraform apply` rolling swap) and one purge have successfully run, so the update + reset mechanics are trusted before layering more on top.
+3. **A specific functional need appears** — each A.2 item below is pulled in when its triggering need arises (see the sequencing table).
+
+### A.2 sequencing recommendation
+
+A.2 is sliced into independent tranches pulled in on-demand, not done in one big-bang apply. Each tranche is a small Terraform delta applied from the laptop (same workflow as Phase A — no pipeline required).
+
+| Tranche | Items | Trigger condition |
+|---|---|---|
+| **A.2 slice 1: HTTPS / domain** | Route53 zone + ACM cert + ALB/CloudFront listener cert | Before opening access to non-dev users. Real users should not hit a plain-HTTP ALB DNS — this slice is the most likely first A.2 trigger. |
+| **A.2 slice 2: UI hosting** | S3 static UI hosting (web app) + CloudFront + WAF | When the web app (`apps/web`) should go live alongside the API. Often combined with slice 1. |
+| **A.2 slice 3: ETL pipeline** | ETL Fargate task + Lambda S3-upload trigger (LPUSH to Redis queue) + SNS + SQS (durable DLQ + alerts) + Athena + Redis rebuild script | When CSV upload/processing is needed (the upload → trigger → ETL → Redis metrics flow from docs/v3). |
+| **A.2 slice 4: HA / hardening** | Redis multi-AZ (replication group, auto-failover) + CloudWatch alarms (CPU, 5xx, Redis evictions, Aurora connections) + Secrets Manager auto-rotation + S3 access logs for ALB + TLS for Redis (`rediss://` + `transit_encryption_enabled = true`) + DB schema migration framework | When traffic/SLA demands true HA, or before destructive schema changes are introduced. |
+
+### Full A.2 item list (grouped by tranche)
+
+**Slice 1 — HTTPS / domain:**
 - Route53 zone + ACM cert + custom domain (HTTPS on ALB/CloudFront)
+
+**Slice 2 — UI hosting:**
+- S3 static UI hosting (web app) + CloudFront + WAF
+
+**Slice 3 — ETL pipeline:**
 - ETL Fargate task (the `apps/etl` Dockerfile stub exists; ECR repo ready)
 - Lambda S3-upload trigger (LPUSH to Redis job queue)
 - SNS + SQS (durable dead-letter + alerts)
 - Athena + Redis rebuild script
-- Redis multi-AZ (replication group, auto-failover) — deferred per your decision
+
+**Slice 4 — HA / hardening:**
+- Redis multi-AZ (replication group, auto-failover) — deferred per decision
 - CloudWatch alarms (CPU, 5xx, Redis evictions, Aurora connections)
 - Secrets Manager automatic rotation (SSM has no native rotation; move to Secrets Manager if/when rotation required)
 - S3 access logs for ALB
 - DB schema migration framework (replace auto-`IF NOT EXISTS` DDL with a dedicated migration step before any destructive schema change is introduced)
 - TLS for Redis (`rediss://` + `transit_encryption_enabled = true`) for prod hardening
+
+---
+
+## Rollback & Recovery
+
+This is a **production-only stack with no staging** — recoverability is the safety net. The plan has rollback controls at every layer, from a single bad config line to a full teardown. **Always use the smallest rollback that fixes the problem.**
+
+### Operator discipline (run before every change)
+
+Treat every Phase A change as:
+
+1. `git commit` the Terraform change first (so `git revert` is always available)
+2. `terraform plan` — read it, don't skim
+3. If the change **touches Aurora**: take a manual snapshot before `apply`
+4. `terraform apply`
+5. Smoke test `/healthz` + login within 5 minutes
+6. If broken: re-apply prior `image_tag` (fast path) or `git revert && terraform apply` (full path)
+
+This gives a recoverable failure at every step without needing a staging environment — at the cost of operator discipline.
+
+### Rollback layers (smallest to largest)
+
+#### Layer 1 — Bad Terraform config (infra change gone wrong)
+
+- **Remote state in S3 is versioned** — the `state-bootstrap` module enables S3 versioning. Every `terraform apply` writes a new state version; a corrupt state file can be rolled back by restoring a prior S3 object version in the bucket.
+- **Config rollback:** `git revert` the Terraform commit → `terraform apply` → resources converge back to the prior config. Terraform is declarative; re-applying old config converges state back to it.
+- **DynamoDB lock** prevents two operators applying simultaneously (state corruption from concurrent edits).
+
+#### Layer 2 — Bad app deploy (image regression, crash loop, broken login)
+
+- **ECS retains all prior task definition revisions** — they're never deleted by AWS. Rollback = re-apply the prior `image_tag` in `terraform.tfvars` → `terraform apply` (triggers a rolling redeploy, zero-downtime).
+- **Faster path (no Terraform):**
+  ```
+  aws ecs update-service \
+    --cluster ppcrv-prod \
+    --service ppcrv-prod-api \
+    --task-definition <OLD-TASK-DEF-ARN>
+  ```
+  Points the service back at the prior revision immediately; then update `terraform.tfvars` to match.
+- **Images are git-SHA-tagged** (no `:latest`), so the old image is guaranteed still in ECR (lifecycle policy keeps last 10).
+- `minimum_healthy_percent=100, maximum_percent=200` means new tasks must pass the ALB `/healthz` check before old tasks drain — a bad image that fails healthchecks **never receives traffic**; ECS stops the deploy and old tasks keep serving.
+
+#### Layer 3 — Data corruption / accidental delete (DB content issue)
+
+- **Aurora automated backups:** `backup_retention_period=7` days — restore to any point in the last 7 days:
+  ```
+  aws rds restore-db-cluster-to-point-in-time \
+    --source-db-cluster-identifier ppcrv-prod \
+    --db-cluster-identifier ppcrv-prod-restored \
+    --restore-to-time 2026-08-10T12:00:00Z
+  ```
+- **Pre-destructive manual snapshot:** the runbook requires `aws rds create-db-snapshot` before any risky op (including the purge) — that snapshot is the immediate fallback.
+- **`deletion_protection=true`** on the Aurora cluster — a stray `terraform destroy` does NOT delete the DB; Terraform errors out instead. You can't accidentally Terraform-delete prod data.
+- **`skip_final_snapshot=false`** — even a deliberate `terraform destroy` takes a final snapshot before deleting.
+
+#### Layer 4 — Bad config pushed to SSM secrets (e.g., rotated password breaks login)
+
+- **SSM Parameter Store keeps history:**
+  ```
+  aws ssm get-parameter-history --name /ppcrv/prod/jwt-secret
+  ```
+  Lists every version; restore the prior value with `put-parameter` at the old value.
+- The random passwords are generated **once** at first apply; `lifecycle { ignore_changes }` on the SSM parameter prevents Terraform from overwriting a manually-rotated password later.
+
+#### Layer 5 — Reset task ran by mistake (purge fired when it shouldn't have)
+
+- The reset task **takes an Aurora snapshot before truncating** — restore from that snapshot:
+  ```
+  aws rds restore-db-cluster-from-snapshot \
+    --db-cluster-identifier ppcrv-prod \
+    --snapshot-identifier ppcrv-reset-<timestamp>
+  ```
+- `CONFIRM=ppcrv` gate prevents accidental runs (no other env value triggers it).
+- **CloudTrail** records who invoked `RunTask` — full audit trail.
+
+#### Layer 6 — Redis data loss (single-node restart / flush)
+
+- Redis is a **cache**, not a source of truth — all Redis data is reproducible from Aurora + S3 Parquet via the rebuild script (A.2) or the existing `apps/api/scripts/seed-redis.ts` script. A Redis flush is recoverable; it does NOT touch Aurora.
+- This is why Redis is single-node-safe for Phase A: losing it degrades performance, not durability.
+
+#### Layer 7 — Total rebuild from scratch ("start over")
+
+Two sub-flavors depending on whether the data should survive.
+
+**7a. Infra is wrong but keep the data:**
+
+1. `git revert` the Terraform commits that introduced the problem
+2. `terraform plan` — review it shows resources returning to good state
+3. `terraform apply` — converges infra back without touching Aurora (deletion protection blocks any would-be DB deletion anyway)
+
+**7b. Nuke everything and rebuild clean (nuclear option, preserves data):**
+
+1. Take a final Aurora snapshot:
+   ```
+   aws rds create-db-snapshot \
+     --db-cluster-identifier ppcrv-prod \
+     --db-snapshot-identifier ppcrv-final-<date>
+   ```
+2. Temporarily disable deletion protection:
+   ```
+   aws rds modify-db-cluster \
+     --db-cluster-identifier ppcrv-prod \
+     --no-deletion-protection
+   ```
+3. `cd infra/terraform && terraform destroy` — destroys all infra EXCEPT the snapshot (which is retained)
+4. Re-apply from scratch: `terraform apply`
+5. Restore data:
+   ```
+   aws rds restore-db-cluster-from-snapshot \
+     --db-cluster-identifier ppcrv-prod \
+     --snapshot-identifier ppcrv-final-<date>
+   ```
+6. Re-deploy app image: `terraform apply` (with the `image_tag` of a known-good image still in ECR)
+
+This gives a true "revert all changes and start over" path while **preserving the data** (the one thing you can't recreate).
+
+### Why this is safe for prod-only
+
+- **Three independent restore paths for the DB** (automated backups, manual snapshots, final snapshot on destroy) — you'd have to defeat all three to lose data.
+- **Two independent rollback paths for bad app deploys** (Terraform re-apply + direct ECS task-def swap).
+- **Every destructive action is gated:** deletion protection on Aurora, `CONFIRM` env on reset task, manual snapshot before purges, image-tag pinning so `:latest` can never surprise you.
 
 ---
 
