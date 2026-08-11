@@ -46,7 +46,7 @@ Verified by reading source — the codebase is already prod-ready:
 **Objective:** Give OpenCode access to the AWS MCP Server (300+ AWS APIs via a single authenticated endpoint, sandboxed Python script execution, real-time AWS docs search) so subsequent AWS work uses current APIs rather than training-cutoff knowledge.
 
 **Prerequisites verified (read-only):**
-- ✅ `~/.aws/credentials` + `~/.aws/config` present (region `ap-southeast-1`)
+- ⚠️ AWS CLI installed and `~/.aws/credentials` + `~/.aws/config` present — but the current `default` profile points at the wrong account. **Before running Part 1 Task 1.4 (MCP verification) or any Part 2 apply, create the `ppcrv-prod` profile per the "AWS Account & Credentials" section at the top of Part 2.** Until that profile exists, the `aws` MCP tool and Terraform would target a personal/test account, not PPCRV prod.
 - ❌ `uv`/`uvx` not installed → required (AWS MCP Server runs via the `mcp-proxy-for-aws` proxy that handles AWS SigV4 — OpenCode's native `type:"remote"` MCP can't do SigV4)
 - ❌ No project-level `opencode.json` (only a global `~/.config/opencode/opencode.jsonc` with the superpowers plugin)
 
@@ -75,7 +75,9 @@ Verified by reading source — the codebase is already prod-ready:
         "mcp-proxy-for-aws@1.6.4",
         "https://aws-mcp.us-east-1.api.aws/mcp",
         "--metadata",
-        "AWS_REGION=ap-southeast-1"
+        "AWS_REGION=ap-southeast-1",
+        "--profile",
+        "ppcrv-prod"
       ],
       "enabled": true,
       "timeout": 10000
@@ -84,7 +86,7 @@ Verified by reading source — the codebase is already prod-ready:
 }
 ```
 
-**Why `type:"local"` + proxy:** OpenCode's `type:"remote"` MCP cannot perform AWS SigV4 authentication — the proxy is required. Version `@1.6.4` pinned per the toolkit's supply-chain guidance (bumpable via PyPI). The MCP endpoint stays `us-east-1` (the only managed region); `AWS_REGION=ap-southeast-1` in metadata steers API calls to your deploy region.
+**Why `type:"local"` + proxy:** OpenCode's `type:"remote"` MCP cannot perform AWS SigV4 authentication — the proxy is required. Version `@1.6.4` pinned per the toolkit's supply-chain guidance (bumpable via PyPI). The MCP endpoint stays `us-east-1` (the only managed region); `AWS_REGION=ap-southeast-1` in metadata steers API calls to your deploy region. The `--profile ppcrv-prod` flag targets the dedicated deploy IAM user in the PPCRV account (see "AWS Account & Credentials" section in Part 2). **Verify at execution time that the `mcp-proxy-for-aws` proxy supports `--profile`; if not, fall back to setting `AWS_PROFILE=ppcrv-prod` as an env var before launching opencode (or before running the `uvx` command) — same effect.**
 
 - [ ] Write `opencode.jsonc` at repo root
 - [ ] Restart opencode (or run `opencode mcp list`) so the new server is discovered
@@ -114,12 +116,90 @@ For any AWS-related task (infrastructure, services, IAM, deployment), prefer the
 ### Task 1.4: Verify AWS MCP is connected
 
 - [ ] Run `opencode mcp list` → the `aws` server shows as connected with tools registered
-- [ ] Smoke test (requires AWS creds, already present): ask "use the aws tool to list S3 buckets in ap-southeast-1"
+- [ ] Smoke test (requires the `ppcrv-prod` profile from Part 2's "AWS Account & Credentials" section to be set up first): ask "use the aws tool to list S3 buckets in ap-southeast-1" — confirm the returned account ID matches `<PPCRV_ACCOUNT_ID>`
 - [ ] Docs test (no creds needed): ask "use the aws tool to search docs for Aurora Serverless v2 scaling configuration"
 
 ---
 
 ## Part 2 — Phase A Production Deployment
+
+### AWS Account & Credentials (foundational — set up before any Terraform)
+
+**Target AWS account:** `<PPCRV_ACCOUNT_ID>` (12-digit ID — fill in from the PPCRV account admin). All Phase A resources are deployed into this account, in `ap-southeast-1`.
+
+**Authentication model: dedicated deploy IAM user + named profile.**
+
+Each developer authenticates to the PPCRV account via a dedicated IAM user (not their personal/work account). This keeps CloudTrail audit clean, scopes the key to one purpose, and makes offboarding trivial.
+
+**One-time setup (admin-run, in the PPCRV AWS account):**
+1. Create IAM user `ppcrv-deploy` in account `<PPCRV_ACCOUNT_ID>`.
+2. Attach a policy. For the 3-month window, `AdministratorAccess` is acceptable; scope down in Phase B when the CI pipeline uses OIDC (no keys). Minimum scoped permissions for Phase A: `ecs:*`, `rds:*`, `elasticache:*`, `ec2:*` (VPC), `iam:*` (roles + policies), `ssm:*`, `kms:*`, `ecr:*`, `elasticloadbalancing:*`, `logs:*`, `s3:*` (state bucket), `dynamodb:*` (lock table), `sts:GetCallerIdentity`.
+3. Generate **one** access key pair for `ppcrv-deploy`.
+4. Share the key pair with each developer via a secure channel (1Password / AWS Secrets Manager shared secret / encrypted team chat — never email or the repo).
+5. **Optional (stronger audit):** create a per-developer IAM user instead (e.g., `ppcrv-deploy-<name>`), so CloudTrail tells you exactly which engineer ran each deploy/update/purge. The shared `ppcrv-deploy` user is fine for the 3-month MVP; graduate to per-user in Phase B.
+6. **End of 3-month window:** rotate the key once during the window, then delete the `ppcrv-deploy` user entirely when production ends.
+
+**Per-developer local setup (NOT committed to the repo):**
+```ini
+# ~/.aws/credentials
+[ppcrv-prod]
+aws_access_key_id = AKIA...   # the ppcrv-deploy user's key
+aws_secret_access_key = ...
+```
+```ini
+# ~/.aws/config
+[profile ppcrv-prod]
+region = ap-southeast-1
+```
+
+**Terraform provider pin (in `infra/terraform/versions.tf`):**
+```hcl
+provider "aws" {
+  profile = var.aws_profile
+  region  = var.region
+}
+```
+with `variable "aws_profile" { default = "ppcrv-prod" }` in `variables.tf`. This makes Terraform refuse to run unless the `ppcrv-prod` profile is resolvable — a developer whose `default` profile points at a personal/sandbox account gets an error instead of a wrong-account deploy.
+
+**Pre-apply account-check script (`infra/terraform/scripts/check-account.sh`):**
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+EXPECTED_ACCOUNT="<PPCRV_ACCOUNT_ID>"
+ACTUAL_ACCOUNT=$(aws sts get-caller-identity --profile ppcrv-prod --query Account --output text)
+if [ "$ACTUAL_ACCOUNT" != "$EXPECTED_ACCOUNT" ]; then
+  echo "ERROR: active account ($ACTUAL_ACCOUNT) does not match expected ($EXPECTED_ACCOUNT). Aborting."
+  exit 1
+fi
+echo "OK: targeting PPCRV prod account $ACTUAL_ACCOUNT"
+```
+Developers run this before `terraform apply` (or it's wired into a `make plan` / `make apply` target). Exit non-zero on mismatch → prevents wrong-account deploys.
+
+**AWS MCP proxy + OpenCode (Part 1):** the `aws` MCP server must target the same account. Update `opencode.jsonc` to pass the profile:
+```jsonc
+"command": [
+  "uvx", "mcp-proxy-for-aws@1.6.4",
+  "https://aws-mcp.us-east-1.api.aws/mcp",
+  "--metadata", "AWS_REGION=ap-southeast-1",
+  "--profile", "ppcrv-prod"
+]
+```
+*(Verify at execution time that the `mcp-proxy-for-aws` proxy supports `--profile`; if not, fall back to setting `AWS_PROFILE=ppcrv-prod` as an env var before launching opencode — same effect.)*
+
+**No credentials in the repo, ever:**
+- `~/.aws/credentials` stays local (outside the repo)
+- `infra/terraform/terraform.tfvars` holds non-secret variables only (region, project, image tag, ACU sizing)
+- Secrets (DB passwords, JWT) are generated by the `secrets` Terraform module and stored in SSM Parameter Store (AWS-managed, KMS-encrypted) — never in the repo, never on disk outside AWS
+- The repo carries only the profile *name* (`ppcrv-prod`) as a non-secret convention
+
+**README docs section** (`infra/terraform/README.md`) — add a "Setup for new developers" block:
+1. Ask the admin for a `ppcrv-deploy` access key
+2. Add it to `~/.aws/credentials` under `[ppcrv-prod]`
+3. Add `[profile ppcrv-prod]` with `region = ap-southeast-1` to `~/.aws/config`
+4. Run `bash infra/terraform/scripts/check-account.sh` to verify
+5. `terraform init && terraform plan`
+
+---
 
 ### 2.1 Repo layout (files to be created)
 
@@ -138,6 +218,8 @@ infra/
     outputs.tf            # ALB DNS, ECR URIs, Aurora endpoint, Redis endpoint, reset task ARN
     terraform.tfvars.example
     README.md             # how to init + apply locally
+    scripts/
+      check-account.sh    # pre-apply guard: verifies active AWS account == <PPCRV_ACCOUNT_ID>
     modules/
       vpc/
         main.tf           # VPC, 2 AZ public+private subnets, IGW, NAT GW, route tables
