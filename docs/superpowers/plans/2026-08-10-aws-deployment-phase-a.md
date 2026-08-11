@@ -567,15 +567,50 @@ A.2 is sliced into independent tranches pulled in on-demand, not done in one big
 
 | Tranche | Items | Trigger condition |
 |---|---|---|
-| **A.2 slice 1: HTTPS / domain** | Route53 zone + ACM cert + ALB/CloudFront listener cert | Before opening access to non-dev users. Real users should not hit a plain-HTTP ALB DNS — this slice is the most likely first A.2 trigger. |
+| **A.2 slice 1: HTTPS / domain** | ACM cert (Terraform-managed) + ALB HTTPS listener (Terraform-managed) + GoDaddy DNS records (manual, one-time) | Before opening access to non-dev users. Real users should not hit a plain-HTTP ALB DNS — this slice is the most likely first A.2 trigger. |
 | **A.2 slice 2: UI hosting** | S3 static UI hosting (web app) + CloudFront + WAF | When the web app (`apps/web`) should go live alongside the API. Often combined with slice 1. |
 | **A.2 slice 3: ETL pipeline** | ETL Fargate task + Lambda S3-upload trigger (LPUSH to Redis queue) + SNS + SQS (durable DLQ + alerts) + Athena + Redis rebuild script | When CSV upload/processing is needed (the upload → trigger → ETL → Redis metrics flow from docs/v3). |
 | **A.2 slice 4: HA / hardening** | Redis multi-AZ (replication group, auto-failover) + CloudWatch alarms (CPU, 5xx, Redis evictions, Aurora connections) + Secrets Manager auto-rotation + S3 access logs for ALB + TLS for Redis (`rediss://` + `transit_encryption_enabled = true`) + DB schema migration framework | When traffic/SLA demands true HA, or before destructive schema changes are introduced. |
 
 ### Full A.2 item list (grouped by tranche)
 
-**Slice 1 — HTTPS / domain:**
-- Route53 zone + ACM cert + custom domain (HTTPS on ALB/CloudFront)
+**Slice 1 — HTTPS / custom domain (Pattern A: DNS stays at GoDaddy):**
+
+> **Approach chosen:** Pattern A — keep DNS hosting at GoDaddy; only the ACM certificate and the ALB HTTPS listener are Terraform-managed. DNS records (CNAME pointing the domain at the ALB, plus the ACM validation CNAMEs) are added **manually in GoDaddy's DNS panel** (one-time, ~2 minutes). No Route53 hosted zone, no nameserver cutover, no MX/TXT migration risk.
+>
+> **Why Pattern A:** the application has a maximum production lifetime of ~3 months. Pattern A avoids the nameserver-cutover risk (email outage), the Route53 hosted-zone cost, and the zone-recreation effort — all of which are long-term benefits that won't be used in a 3-month window. The only trade-off is that DNS records are manual (not Terraform-managed), which is trivial for a single cert + one CNAME over 3 months.
+
+**Pre-requisites to gather from GoDaddy before starting:**
+1. Exact domain name (e.g., `ppcrv.org`)
+2. GoDaddy account access to edit DNS records on the domain (DNS Management panel — not Nameservers; you are NOT changing nameservers)
+3. Canonical hostname decision — recommend using `www.ppcrv.org` (or similar subdomain) as canonical because GoDaddy's DNS panel supports CNAME on subdomains natively; the apex (`ppcrv.org`) cannot be a CNAME in legacy DNS, so for the apex use GoDaddy's domain-forwarding/redirect to `www` (or just use `www` as the only public URL from day 1 — simplest)
+
+You do **not** need (with Pattern A):
+- GoDaddy nameserver access (you keep DNS at GoDaddy)
+- EPP/auth code (no registrar transfer)
+- A full GoDaddy zone export (no NS cutover → no MX/TXT risk → email untouched)
+- Any Route53 hosted zone
+
+**Terraform additions (new module `modules/acm/`):**
+- `aws_acm_certificate` for the canonical hostname (e.g., `www.ppcrv.org`) + SubjectAlternativeNames (e.g., `ppcrv.org` if you want both protected) — `validation_method = "DNS"`
+- `aws_acm_certificate_validation` (awaits the cert reaching `ISSUED` status once the GoDaddy CNAMEs are in place)
+- Modify `modules/alb/`: add a second `aws_lb_listener` on port 443 with `certificate_arn = aws_acm_certificate_validation.this.certificate_arn`, `ssl_policy = "ELBSecurityPolicy-TLS13-1-2-2021-06"`, default_action → forward to the existing target group. The port-80 listener stays and redirects to 443 (or is removed — recommend keep as redirect-to-HTTPS).
+
+**Manual steps in GoDaddy (one-time, NOT Terraform-managed):**
+1. After `terraform apply` for the ACM module, ACM outputs 2 DNS validation CNAME records (name + value). Log into GoDaddy DNS Management and add both as CNAME records.
+2. Once the cert status reaches `ISSUED` (check via `aws acm describe-certificate` or the Terraform `validation` resource completes), add a CNAME record in GoDaddy for the canonical hostname (e.g., `www`) pointing at the **ALB DNS name** (`ppcrv-alb-xxx.ap-southeast-1.elb.amazonaws.com`).
+3. (Optional) For the apex `ppcrv.org`, use GoDaddy's domain-forwarding to redirect to `www.ppcrv.org` (GoDaddy panel: "Forwarding" → "Forward Domain" → 301 permanent).
+
+**ACM region note:** if you add CloudFront (Slice 2) **in this same region**, the ACM cert **must** be in `us-east-1` (CloudFront requirement), and the ALB listener cert stays in `ap-southeast-1`. If only ALB HTTPS (no CloudFront), put the cert in `ap-southeast-1`. Decision: since Slice 2 is deferred and may not happen within the 3-month lifetime, **put the cert in `ap-southeast-1` now** for the ALB; if/when CloudFront is added, request a second cert in `us-east-1` for CloudFront.
+
+**Verification:**
+- `aws acm describe-certificate --certificate-arn <arn> --query Certificate.Status` → `ISSUED`
+- `curl https://<www-hostname>/healthz` → 200 (HTTPS working)
+- `curl -I http://<www-hostname>` → 301 redirect to `https://` (if 80→443 redirect configured)
+
+**Rollback:** remove the GoDaddy CNAME records (manual, 2 minutes) + `terraform destroy -target=module.acm` + remove the 443 listener from `modules/alb`. DNS returns to ALB-DNS-only access within TTL (usually <1 hour). No nameserver change to undo, no email impact.
+
+**Cost:** ACM certs are free; the only cost is the ALB's existing LCU (already in Phase A). Pattern A adds $0 to the AWS bill.
 
 **Slice 2 — UI hosting:**
 - S3 static UI hosting (web app) + CloudFront + WAF
