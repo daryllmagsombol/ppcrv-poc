@@ -581,7 +581,7 @@ Contents:
      aws ecs update-service --cluster ppcrv-prod --service ppcrv-prod-api --force-new-deployment
      ```
   5. Read the admin password from SSM: `aws ssm get-parameter --name /ppcrv/prod/default-admin-password --with-decryption`
-  6. Login as admin at the ALB URL to confirm a fresh DB; change the admin password immediately to a human-set one (via `/user-management` reset) and rotate the SSM param to match if you want future first-boots to use the new password.
+  6. Login as admin at the ALB URL to confirm a fresh DB; change the admin password immediately to a manually-set one (via `/user-management` reset) and rotate the SSM param to match if you want future first-boots to use the new password.
 - Audit: `aws cloudtrail lookup-events --lookup-attributes AttributeName=EventName,AttributeValue=RunTask` shows who invoked the purge and when.
 
 - [ ] Write `infra/RESET-RUNBOOK.md`
@@ -626,6 +626,9 @@ Cover:
 
 ### 2.17 Verification before "done"
 
+The agentic checks below verify infrastructure state via CLI and API calls. For console, browser, and operational verification (security posture, application behavior, purgeability, observability, repo hygiene, cost sanity, operator readiness), see the standalone checklist: **`2026-08-10-aws-deployment-phase-a-verification.md`** (companion to this plan). Do not proceed to Phase A.2 until both pass.
+
+**Agentic checks:**
 - [ ] `terraform validate` clean
 - [ ] `terraform plan` shows no changes after apply (idempotent)
 - [ ] API `GET /healthz` returns 200 on ALB DNS
@@ -638,6 +641,8 @@ Cover:
 - [ ] SSM params: all `SecureString` + KMS-encrypted (verify via `aws ssm describe-parameters`)
 - [ ] ECR image scan: no HIGH/CRITICAL findings on the API image
 - [ ] Provisional cost estimate confirmed: Aurora 0.5 ACU (~$15/mo) + Redis t3.small (~$15) + Fargate 2×0.5vCPU/1GB (~$10) + NAT GW (~$16) + ALB (~$16) + ECR+S3 state (~$1) ≈ **~$73/mo idle** (above docs/v3 ~$790/yr target due to Aurora min 0.5 + NAT GW; accepted trade-off)
+
+**Engineer sign-off checklist:** `2026-08-10-aws-deployment-phase-a-verification.md`
 
 ---
 
