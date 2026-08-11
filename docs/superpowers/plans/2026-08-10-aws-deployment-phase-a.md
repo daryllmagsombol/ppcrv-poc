@@ -127,24 +127,30 @@ For any AWS-related task (infrastructure, services, IAM, deployment), prefer the
 
 **Target AWS account:** `<PPCRV_ACCOUNT_ID>` (12-digit ID — fill in from the PPCRV account admin). All Phase A resources are deployed into this account, in `ap-southeast-1`.
 
-**Authentication model: dedicated deploy IAM user + named profile.**
+**Authentication model: existing developer IAM users + named local profile.**
 
-Each developer authenticates to the PPCRV account via a dedicated IAM user (not their personal/work account). This keeps CloudTrail audit clean, scopes the key to one purpose, and makes offboarding trivial.
+Each developer already has an IAM user in the PPCRV account with `AdministratorAccess` (verified with the admin). Developers generate their **own** access key for their **own** IAM user and store it locally under a shared profile name (`ppcrv-prod`). No shared deploy user, no shared keys — CloudTrail attributes every action to the specific engineer via their IAM user ARN.
 
-**One-time setup (admin-run, in the PPCRV AWS account):**
-1. Create IAM user `ppcrv-deploy` in account `<PPCRV_ACCOUNT_ID>`.
-2. Attach a policy. For the 3-month window, `AdministratorAccess` is acceptable; scope down in Phase B when the CI pipeline uses OIDC (no keys). Minimum scoped permissions for Phase A: `ecs:*`, `rds:*`, `elasticache:*`, `ec2:*` (VPC), `iam:*` (roles + policies), `ssm:*`, `kms:*`, `ecr:*`, `elasticloadbalancing:*`, `logs:*`, `s3:*` (state bucket), `dynamodb:*` (lock table), `sts:GetCallerIdentity`.
-3. Generate **one** access key pair for `ppcrv-deploy`.
-4. Share the key pair with each developer via a secure channel (1Password / AWS Secrets Manager shared secret / encrypted team chat — never email or the repo).
-5. **Optional (stronger audit):** create a per-developer IAM user instead (e.g., `ppcrv-deploy-<name>`), so CloudTrail tells you exactly which engineer ran each deploy/update/purge. The shared `ppcrv-deploy` user is fine for the 3-month MVP; graduate to per-user in Phase B.
-6. **End of 3-month window:** rotate the key once during the window, then delete the `ppcrv-deploy` user entirely when production ends.
+**One-time setup (per developer, in the PPCRV AWS account console):**
+
+Each developer runs these steps for themselves (they have console access via their own IAM user):
+
+1. Sign in to the AWS Management Console with your existing IAM user in account `<PPCRV_ACCOUNT_ID>`.
+2. Open the IAM console → **Users** → select your own user → **Security credentials** tab.
+3. Under **Access keys**, choose **Create access key**. Choose use case **"Command Line Interface (CLI)"** (or "Local code" — either works; the warning about CLI is informational).
+4. Copy the **Access key ID** and **Secret access key** immediately — the secret is shown only once. Store it in a password manager (1Password, Bitwarden, etc.). **Do not email it, do not commit it, do not paste it in chat.**
+5. (Recommended) Set a console reminder or calendar event for **week 6 of the 3-month window** to rotate this key (IAM → your user → Security credentials → Create another access key → update your `~/.aws/credentials` → deactivate + delete the old key).
+
+**End-of-window cleanup (per developer, when the 3-month production window ends):**
+
+6. Return to IAM → your user → Security credentials → **deactivate** then **delete** the access key you created in step 3. (Or, if the IAM user itself is no longer needed, the admin can delete the user.) This bounds the credential lifetime to the project window.
 
 **Per-developer local setup (NOT committed to the repo):**
 ```ini
 # ~/.aws/credentials
 [ppcrv-prod]
-aws_access_key_id = AKIA...   # the ppcrv-deploy user's key
-aws_secret_access_key = ...
+aws_access_key_id = AKIA...        # YOUR OWN IAM user's access key
+aws_secret_access_key = ...        # YOUR OWN IAM user's secret key
 ```
 ```ini
 # ~/.aws/config
@@ -159,7 +165,7 @@ provider "aws" {
   region  = var.region
 }
 ```
-with `variable "aws_profile" { default = "ppcrv-prod" }` in `variables.tf`. This makes Terraform refuse to run unless the `ppcrv-prod` profile is resolvable — a developer whose `default` profile points at a personal/sandbox account gets an error instead of a wrong-account deploy.
+with `variable "aws_profile" { default = "ppcrv-prod" }` in `variables.tf`. This makes Terraform refuse to run unless the `ppcrv-prod` profile is resolvable — a developer whose `default` profile points at a personal/sandbox account gets an authentication error instead of a wrong-account deploy.
 
 **Pre-apply account-check script (`infra/terraform/scripts/check-account.sh`):**
 ```bash
@@ -193,11 +199,13 @@ Developers run this before `terraform apply` (or it's wired into a `make plan` /
 - The repo carries only the profile *name* (`ppcrv-prod`) as a non-secret convention
 
 **README docs section** (`infra/terraform/README.md`) — add a "Setup for new developers" block:
-1. Ask the admin for a `ppcrv-deploy` access key
-2. Add it to `~/.aws/credentials` under `[ppcrv-prod]`
-3. Add `[profile ppcrv-prod]` with `region = ap-southeast-1` to `~/.aws/config`
-4. Run `bash infra/terraform/scripts/check-account.sh` to verify
-5. `terraform init && terraform plan`
+1. In the PPCRV AWS console, sign in with your IAM user → IAM → Users → yourself → Security credentials → Create access key (CLI use case). Store the secret in a password manager.
+2. Add the key to `~/.aws/credentials` under `[ppcrv-prod]`.
+3. Add `[profile ppcrv-prod]` with `region = ap-southeast-1` to `~/.aws/config`.
+4. Run `bash infra/terraform/scripts/check-account.sh` to verify you're targeting `<PPCRV_ACCOUNT_ID>`.
+5. `cd infra/terraform && terraform init && terraform plan`.
+6. Set a calendar reminder for week 6 to rotate your access key (deactivate + delete the old one).
+7. When the 3-month production window ends, deactivate + delete your access key in IAM.
 
 ---
 
