@@ -857,6 +857,101 @@ This gives a true "revert all changes and start over" path while **preserving th
 
 ---
 
+## Phase B.0 — Build & push automation (lightweight CI, no auto-apply)
+
+**Trigger condition:** Activated after Phase A verification passes (`2026-08-10-aws-deployment-phase-a-verification.md` all green) AND the team confirms weekly+ deploy cadence is real. Not required for go-live — Phase A's manual flow works indefinitely.
+
+**What this phase automates:** The docker `build` + `push` to ECR on every merge to `master`. Eliminates the most repetitive, error-prone step of the manual workflow.
+
+**What stays manual (intentionally):** `terraform plan` review and `terraform apply`. This is the prod-only safety gate — a bad merge should never reach prod without an engineer reviewing the plan. Auto-apply is deferred to full Phase B.
+
+**Why Phase B.0 and not full Phase B:** PR review is already in the team's flow, so the code reaching `master` is already reviewed. Phase B.0 automates the safe, mechanical part (build+push) while preserving the apply gate. Full Phase B adds plan-on-PR + apply-on-merge with approval gates — worthwhile but heavier setup than the 3-month window justifies.
+
+### Workflow design
+
+**File:** `.github/workflows/build-and-push-api.yml` (new)
+
+**Trigger:** `push` to `master` when `apps/api/**` or `apps/api/Dockerfile` changes. (Optional: also trigger on `infra/reset/**` changes to build the reset image — same pattern, separate job or separate workflow file.)
+
+**Steps:**
+1. Checkout code
+2. Configure AWS credentials — see "Auth approach" below
+3. `aws ecr get-login-password --region ap-southeast-1 | docker login --username AWS --password-stdin <account-id>.dkr.ecr.ap-southeast-1.amazonaws.com`
+4. `docker build -f apps/api/Dockerfile -t <account-id>.dkr.ecr.ap-southeast-1.amazonaws.com/ppcrv/api:${{ github.sha }} .`
+5. `docker push <account-id>.dkr.ecr.ap-southeast-1.amazonaws.com/ppcrv/api:${{ github.sha }}`
+6. (Optional) Run ECR image scan: `aws ecr start-image-scan ...` + fail workflow if HIGH/CRITICAL findings
+7. Post the new SHA to the workflow run summary + optionally to a Slack/Teams channel via webhook
+
+**What this does NOT do:** bump `terraform.tfvars`, commit back to the repo, run `terraform apply`, or modify any AWS resource beyond pushing an image to ECR. Safe by construction.
+
+### Auth approach (decision needed — see open question below)
+
+Two paths, pick one based on OIDC comfort level:
+
+**Path A — Long-lived AWS access key in GitHub Secrets (simpler, less secure):**
+- Create an IAM user `github-actions-push` in the PPCRV account
+- Attach a scoped policy: only `ecr:PutImage`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:BatchCheckLayerAvailability`, `ecr:GetAuthorizationToken`, (optional) `ecr:StartImageScan`, `ecr:DescribeImages` on the `ppcrv/api` ECR repo only (use ARN conditions to scope — not account-wide)
+- Add access key ID + secret as GitHub repo secrets (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`)
+- Configure the workflow to use `aws-actions/configure-aws-credentials@v4` with those secrets
+- **Risk:** a long-lived key in GitHub. Rotate quarterly. Delete at end of 3-month window.
+
+**Path B — GitHub OIDC into an IAM role (recommended, more secure):**
+- Create an IAM role `github-actions-push` in the PPCRV account with the same scoped ECR policy as Path A
+- Trust policy: `sts:AssumeRoleWithWebIdentity` with the GitHub OIDC provider ARN + condition `token.actions.githubusercontent.com:sub: "repo:<org>/<repo>:ref:refs/heads/master"` (so only the repo's master branch can assume it)
+- Add the role ARN as a GitHub repo secret `AWS_DEPLOY_ROLE_ARN`
+- Configure the workflow: `aws-actions/configure-aws-credentials@v4` with `role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}`, `aws-region: ap-southeast-1`
+- **No long-lived keys.** Short-lived session credentials via OIDC. **This is the best practice and the standard for Phase B.**
+
+**Recommendation:** Path B. OIDC setup is ~15 minutes of one-time admin work and avoids the long-lived-key risk entirely. Since the team will likely graduate to full Phase B anyway (which uses OIDC), doing it now is not wasted effort. But Path A is acceptable if OIDC feels daunting — the policy is scoped to ECR push only, so worst-case a leaked key can push a bad image but can't touch prod resources.
+
+### Deploy workflow after B.0 is live
+
+1. Developer opens PR → team reviews → merge to `master`
+2. GitHub Actions automatically builds + pushes image `<git-sha>` to ECR (~3–5 min)
+3. Engineer who merged (or on-call) runs locally:
+   ```bash
+   bash infra/terraform/scripts/check-account.sh
+   cd infra/terraform
+   # edit terraform.tfvars: image_tag = "<new-git-sha>"
+   terraform plan    # review
+   terraform apply   # rolling deploy
+   curl http://<ALB-DNS>/healthz
+   ```
+4. If broken: rollback per the Rollback & Recovery section (re-apply prior SHA, or `aws ecs update-service --task-definition <OLD-ARN>`)
+
+### Extensions (optional, within B.0 scope)
+
+- **Build other images similarly:** separate workflow (or separate job) for `apps/web` (when Slice 2 lands) and `infra/reset` (whenever the purge script changes). Same ECR-scoped policy — add the `ppcrv/web` and `ppcrv/reset` repo ARNs to the same role's policy.
+- **Slack/Teams notification on successful push:** webhook with the SHA + ECR URI — gives the team visibility that "the image is ready to deploy."
+- **Image scan gate:** fail the workflow if ECR scan finds HIGH/CRITICAL vulnerabilities — prevents deploying a known-vulnerable image. Adds ~2 min per build.
+- **PR-status job:** for a `pull_request` event, build the image but tag as `pr-<number>` and don't push to the main `ppcrv/api` repo (or push to a separate `ppcrv/api-pr` repo). Lets the team verify the build passes before merge. Light version of "Phase B plan-on-PR."
+
+### Graduating to full Phase B
+
+When Phase A + B.0 are stable and the 3-month window is approaching its end (or if extended), full Phase B adds:
+- `terraform plan` runs on PR open, posts plan output as a PR comment
+- Human approval gate (GitHub Environment with required reviewers)
+- `terraform apply` runs on merge to `master` after approval
+- Drift detection (daily scheduled `terraform plan`)
+- Automated rollback on health-check failure
+
+Until then, B.0 + manual apply is the workflow.
+
+### Cost
+
+- GitHub Actions minutes: free for public repos, 2,000 min/month free for private repos (a single build ≈ 3–5 min, so weekly+ deploys ≈ 20–30 min/month — well within free tier)
+- ECR storage: each image ~300 MB × 10 retained = ~3 GB = ~$0.09/mo (already in Phase A estimate)
+- No additional AWS compute cost (workflow runs on GitHub-hosted runners)
+
+### Open questions to decide before implementing B.0
+
+- [ ] Auth path: **Path B (OIDC, recommended)** vs Path A (long-lived key in GitHub Secrets)?
+- [ ] Image scan gate: include or skip?
+- [ ] Slack/Teams notification: include or skip?
+- [ ] Extend to build reset image (`infra/reset`) on its changes, or keep B.0 API-only for now?
+
+---
+
 ## Risks (prod-only, no staging)
 
 | Risk | Mitigation in this plan |
