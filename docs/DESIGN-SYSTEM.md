@@ -207,7 +207,7 @@ Figma gaps and margins, mapped to Tailwind's spacing scale by value:
 | Foundation (tokens, tailwind, fonts, check script) | ✅ Done (Phase 0) |
 | Results (`/results`) | Not started |
 | Login (`/login`) | Not started |
-| Shared header/nav | Not started |
+| Shared header/nav | ✅ Done (Phase 2) |
 | Analytics (`/analytics`) | Not started |
 | Compare (`/compare`, QR scanner) | Not started |
 | Validate (`/validate`, `/validate/[precinctId]`) | Not started |
