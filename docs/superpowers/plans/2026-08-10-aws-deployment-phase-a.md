@@ -687,7 +687,7 @@ The agentic checks below verify infrastructure state via CLI and API calls. For 
 
 ### When Phase A.2 is triggered
 
-Phase A.2 is **not calendar-bound** — it is triggered by readiness conditions, not a date. All of the following must be true before any A.2 work begins:
+Phase A.2 executes after Phase A verification passes (see `2026-08-10-aws-deployment-phase-a-verification.md`), within the 3-month production lifetime. Slices are pulled in on-demand as functional needs arise, not in one big-bang apply. All of the following must be true before any A.2 work begins:
 
 1. **Phase A is live and verified** — the MVP stack (VPC, ALB, Fargate API, Aurora, ElastiCache, SSM, CloudWatch logs) is deployed, the API serves `/healthz` on the ALB DNS, and admin login works against AWS-hosted Aurora.
 2. **Phase A has been exercised end-to-end** — at least one app update (build → push new SHA → `terraform apply` rolling swap) and one purge have successfully run, so the update + reset mechanics are trusted before layering more on top.
@@ -699,16 +699,52 @@ A.2 is sliced into independent tranches pulled in on-demand, not done in one big
 
 | Tranche | Items | Trigger condition |
 |---|---|---|
-| **A.2 slice 1: HTTPS / domain** | ACM cert (Terraform-managed) + ALB HTTPS listener (Terraform-managed) + GoDaddy DNS records (manual, one-time) | Before opening access to non-dev users. Real users should not hit a plain-HTTP ALB DNS — this slice is the most likely first A.2 trigger. |
-| **A.2 slice 2: UI hosting** | CloudFront two-origin pattern (S3 static UI + ALB API behind one domain) + WAF | When the web app (`apps/web`) should go live alongside the API. Often combined with slice 1. |
+| **A.2 slice 1: UI hosting (no GoDaddy needed)** | CloudFront two-origin pattern (S3 static UI + ALB API behind one domain) + WAF. Uses CloudFront's default `*.cloudfront.net` domain with built-in HTTPS — no ACM cert needed. ALB becomes internal. | After Phase A verification. The full app (UI + API + login) is testable at `https://dxxxxx.cloudfront.net/` immediately. No GoDaddy or custom domain required — this is the first A.2 slice. |
+| **A.2 slice 2: Custom domain (requires GoDaddy)** | One ACM cert in `us-east-1` for the custom domain (CloudFront is a global service, requires us-east-1) + attach to the existing CloudFront distribution's viewer certificate + GoDaddy CNAME pointing the custom domain at the `*.cloudfront.net` domain. No ALB cert needed — CloudFront → ALB origin stays HTTP. | When GoDaddy access is obtained and you want a custom domain (e.g., `ppcrv.org`) instead of the `*.cloudfront.net` URL. Deferred until GoDaddy access is available. |
 | **A.2 slice 3: ETL pipeline** | ETL Fargate task + Lambda S3-upload trigger (LPUSH to Redis queue) + SNS + SQS (durable DLQ + alerts) + Athena + Redis rebuild script | When CSV upload/processing is needed (the upload → trigger → ETL → Redis metrics flow from docs/v3). |
 | **A.2 slice 4: HA / hardening** | Redis multi-AZ (replication group, auto-failover) + CloudWatch alarms (CPU, 5xx, Redis evictions, Aurora connections) + Secrets Manager auto-rotation + S3 access logs for ALB + TLS for Redis (`rediss://` + `transit_encryption_enabled = true`) + DB schema migration framework | When traffic/SLA demands true HA, or before destructive schema changes are introduced. |
 
 ### Full A.2 item list (grouped by tranche)
 
-**Slice 1 — HTTPS / custom domain (Pattern A: DNS stays at GoDaddy):**
+**Slice 1 — UI hosting (CloudFront two-origin pattern, no GoDaddy needed):**
 
-> **Approach chosen:** Pattern A — keep DNS hosting at GoDaddy; only the ACM certificate and the ALB HTTPS listener are Terraform-managed. DNS records (CNAME pointing the domain at the ALB, plus the ACM validation CNAMEs) are added **manually in GoDaddy's DNS panel** (one-time, ~2 minutes). No Route53 hosted zone, no nameserver cutover, no MX/TXT migration risk.
+**Architecture:** CloudFront as the single public entry point with **two origins + two cache behaviors**:
+- **Origin 1:** S3 bucket hosting the Next.js static export (`output: "export"` in `next.config.js`)
+- **Origin 2:** the Phase A ALB (API) — becomes **internal** (not public)
+- **Cache behavior `path pattern /api/*`** → Origin 2 (ALB), caching disabled, all HTTP methods allowed, forward all headers (so the JWT cookie reaches the API)
+- **Default cache behavior `*`** → Origin 1 (S3), long TTL for static assets
+- **Viewer certificate:** `cloudfront_default_certificate = true` — CloudFront's built-in SSL cert for the `*.cloudfront.net` domain. HTTPS works out of the box. No ACM cert needed for this slice. (Slice 2 adds a custom-domain cert when GoDaddy access arrives.)
+
+**Access immediately after apply:** the full app (UI + API + login + cookies) is testable at `https://dxxxxx.cloudfront.net/` — no GoDaddy, no custom domain, no ACM cert. This is the primary testing URL until Slice 2 (custom domain) is added.
+
+**Why this design:** the web app uses hardcoded `/api` relative paths (verified: `getApiBase()` in `apps/web/src/lib/api.ts:64-66` returns `'/api'`; `getApiUrl()` in 5 page files returns `'/api'`). These assume the API is on the **same origin** as the web app. CloudFront's two-origin pattern serves UI + API from one domain, so the existing hardcoded `/api` paths work with **zero web app code changes**.
+
+**What this rules out:**
+- Pure S3 static hosting without CloudFront path routing (UI origin ≠ API origin → `/api` fetches 404)
+- Next.js server-side proxy (requires a Node.js process, not static export)
+- CORS + cross-origin API (would need `NEXT_PUBLIC_API_URL` env + CORS config on the API + SameSite cookie adjustments)
+
+**Cookie security (no change needed):** the JWT cookie's `secure` flag is driven by `NODE_ENV === 'production'` (`apps/api/src/modules/auth/auth.service.ts:27`). Phase A already sets `NODE_ENV=production`, so the cookie is already `Secure=true` from day one. CloudFront's `*.cloudfront.net` default domain is HTTPS, so `Secure` cookies work immediately. When Slice 2 adds a custom domain, cookies continue to work without any code change.
+
+**Terraform additions (new module `modules/cloudfront-s3-web/`):**
+- `aws_s3_bucket` for static UI (public-read or OAC — Origin Access Control recommended)
+- `aws_cloudfront_origin_access_control` for S3
+- `aws_cloudfront_distribution` with two origins (S3 + ALB) + two cache behaviors (`/api/*` → ALB, `*` → S3), `viewer_certificate { cloudfront_default_certificate = true }` (Slice 1; upgraded to ACM cert in Slice 2)
+- `aws_cloudfront_cache_policy` for API (caching disabled, all headers forwarded)
+- `aws_waf_web_acl` attached to CloudFront (DDoS + rate limiting)
+- Modify the Phase A ALB to **internal** (not public) — CloudFront becomes the only public entry point. (The ALB's public listener + SG from Phase A are updated to internal; this is a small `terraform apply` delta.)
+
+**Web app build:** Slice 1's mainline build path is `next build && next export` → `aws s3 sync .next/out` to the bucket (static export, no container). The `apps/web/Dockerfile` stub from Task 2.12 is **not used** in Slice 1's mainline — it exists only as an interim option for deploying the web app to Fargate (skipped if Slice 1 goes live first, which is the default).
+
+**Upgrade path to Slice 2 (custom domain):** when GoDaddy access is obtained, request one ACM cert in `us-east-1` for the custom domain, attach it to this same CloudFront distribution's `viewer_certificate` block, and add a GoDaddy CNAME pointing the custom domain at `dxxxxx.cloudfront.net`. The `*.cloudfront.net` domain remains as a fallback. See Slice 2 below.
+
+**Cost:** S3 + CloudFront for the UI ≈ $1–3/mo at expected traffic (replacing the ~$10/mo a second Fargate task would cost). CloudFront's 1 TB/year free tier likely covers the whole 3-month traffic. No ACM cert cost (CloudFront's default cert is free).
+
+**Slice 2 — Custom domain (requires GoDaddy access; attaches to the CloudFront distribution from Slice 1):**
+
+> **Approach:** Pattern A — keep DNS hosting at GoDaddy. Request ONE ACM cert in `us-east-1` for the custom domain, attach it to the CloudFront distribution's viewer certificate (created in Slice 1 with `cloudfront_default_certificate = true`, now upgraded to `acm_certificate_arn = <arn>`). GoDaddy CNAME points the custom domain at the CloudFront domain (`dxxxxx.cloudfront.net`). No ALB cert needed — CloudFront → ALB origin stays HTTP.
+>
+> **Why only one cert and why us-east-1:** CloudFront is a global AWS service (not region-scoped). ACM certs for CloudFront's viewer certificate MUST live in `us-east-1` — this is an AWS platform constraint, not a deploy-region choice. The project living in `ap-southeast-1` is irrelevant to CloudFront's cert location. The ALB (origin) does not need a cert because CloudFront → ALB traffic stays HTTP within the AWS network.
 >
 > **Why Pattern A:** the application has a maximum production lifetime of ~3 months. Pattern A avoids the nameserver-cutover risk (email outage), the Route53 hosted-zone cost, and the zone-recreation effort — all of which are long-term benefits that won't be used in a 3-month window. The only trade-off is that DNS records are manual (not Terraform-managed), which is trivial for a single cert + one CNAME over 3 months.
 
@@ -723,55 +759,24 @@ You do **not** need (with Pattern A):
 - A full GoDaddy zone export (no NS cutover → no MX/TXT risk → email untouched)
 - Any Route53 hosted zone
 
-**Terraform additions (new module `modules/acm/`):**
-- `aws_acm_certificate` for the canonical hostname (e.g., `www.ppcrv.org`) + SubjectAlternativeNames (e.g., `ppcrv.org` if you want both protected) — `validation_method = "DNS"`
-- `aws_acm_certificate_validation` (awaits the cert reaching `ISSUED` status once the GoDaddy CNAMEs are in place)
-- Modify `modules/alb/`: add a second `aws_lb_listener` on port 443 with `certificate_arn = aws_acm_certificate_validation.this.certificate_arn`, `ssl_policy = "ELBSecurityPolicy-TLS13-1-2-2021-06"`, default_action → forward to the existing target group. The port-80 listener stays and redirects to 443 (or is removed — recommend keep as redirect-to-HTTPS).
+**Terraform additions (modify `modules/cloudfront-s3-web/` from Slice 1):**
+- Add `aws_acm_certificate` in `us-east-1` for the canonical hostname (e.g., `www.ppcrv.org`) + SubjectAlternativeNames (e.g., `ppcrv.org` if both should be protected) — `validation_method = "DNS"`. Requires a separate provider block: `provider "aws" { alias = "us-east-1", region = "us-east-1" }` so the cert is created in the right region.
+- Add `aws_acm_certificate_validation` (awaits cert reaching `ISSUED` once GoDaddy validation CNAMEs are in place)
+- Modify `aws_cloudfront_distribution`: change `viewer_certificate` block from `cloudfront_default_certificate = true` (Slice 1) to `acm_certificate_arn = aws_acm_certificate_validation.this.certificate_arn, ssl_minimum_protocol_version = "TLSv1.2_2021"`. Add the custom domain to `aliases` (e.g., `["www.ppcrv.org", "ppcrv.org"]`).
 
 **Manual steps in GoDaddy (one-time, NOT Terraform-managed):**
-1. After `terraform apply` for the ACM module, ACM outputs 2 DNS validation CNAME records (name + value). Log into GoDaddy DNS Management and add both as CNAME records.
-2. Once the cert status reaches `ISSUED` (check via `aws acm describe-certificate` or the Terraform `validation` resource completes), add a CNAME record in GoDaddy for the canonical hostname (e.g., `www`) pointing at the **ALB DNS name** (`ppcrv-alb-xxx.ap-southeast-1.elb.amazonaws.com`).
-3. (Optional) For the apex `ppcrv.org`, use GoDaddy's domain-forwarding to redirect to `www.ppcrv.org` (GoDaddy panel: "Forwarding" → "Forward Domain" → 301 permanent).
-
-**ACM region note:** if you add CloudFront (Slice 2) **in this same region**, the ACM cert **must** be in `us-east-1` (CloudFront requirement), and the ALB listener cert stays in `ap-southeast-1`. If only ALB HTTPS (no CloudFront), put the cert in `ap-southeast-1`. Decision: since Slice 2 is deferred and may not happen within the 3-month lifetime, **put the cert in `ap-southeast-1` now** for the ALB; if/when CloudFront is added, request a second cert in `us-east-1` for CloudFront.
+1. After `terraform apply` for the ACM cert, ACM outputs 2 DNS validation CNAME records (name + value). Log into GoDaddy DNS Management and add both as CNAME records.
+2. Once the cert status reaches `ISSUED` (check via `aws acm describe-certificate` or the Terraform `validation` resource completes), add a CNAME record in GoDaddy for the canonical hostname (e.g., `www`) pointing at the **CloudFront domain** (`dxxxxx.cloudfront.net` — from Slice 1).
+3. (Optional) For the apex `ppcrv.org`, use GoDaddy's domain-forwarding to redirect to `www.ppcrv.org` (301 permanent).
 
 **Verification:**
 - `aws acm describe-certificate --certificate-arn <arn> --query Certificate.Status` → `ISSUED`
-- `curl https://<www-hostname>/healthz` → 200 (HTTPS working)
-- `curl -I http://<www-hostname>` → 301 redirect to `https://` (if 80→443 redirect configured)
+- `curl https://<www-hostname>/healthz` → 200 (custom domain + HTTPS working)
+- `curl -I https://dxxxxx.cloudfront.net/` → still works (default domain preserved as fallback)
 
-**Rollback:** remove the GoDaddy CNAME records (manual, 2 minutes) + `terraform destroy -target=module.acm` + remove the 443 listener from `modules/alb`. DNS returns to ALB-DNS-only access within TTL (usually <1 hour). No nameserver change to undo, no email impact.
+**Rollback:** remove the GoDaddy CNAME records (manual, 2 minutes) + `terraform destroy -target=module.cloudfront-s3-web.aws_acm_certificate` + revert the CloudFront `viewer_certificate` block to `cloudfront_default_certificate = true`. The `*.cloudfront.net` default domain resumes as the sole access point. No email impact, no nameserver change.
 
-**Cost:** ACM certs are free; the only cost is the ALB's existing LCU (already in Phase A). Pattern A adds $0 to the AWS bill.
-
-**Slice 2 — UI hosting (CloudFront two-origin pattern, preserves same-origin):**
-
-**Architecture:** CloudFront as the single public entry point with **two origins + two cache behaviors**:
-- **Origin 1:** S3 bucket hosting the Next.js static export (`output: "export"` in `next.config.js`)
-- **Origin 2:** the Phase A ALB (API)
-- **Cache behavior `path pattern /api/*`** → Origin 2 (ALB), caching disabled, all HTTP methods allowed, forward all headers (so the JWT cookie reaches the API)
-- **Default cache behavior `*`** → Origin 1 (S3), long TTL for static assets
-
-**Why this design:** the web app uses hardcoded `/api` relative paths (verified: `getApiBase()` in `apps/web/src/lib/api.ts:64-66` returns `'/api'`; `getApiUrl()` in 5 page files returns `'/api'`). These assume the API is on the **same origin** as the web app. CloudFront's two-origin pattern serves UI + API from one domain, so the existing hardcoded `/api` paths work with **zero web app code changes**.
-
-**What this rules out:**
-- Pure S3 static hosting without CloudFront path routing (UI origin ≠ API origin → `/api` fetches 404)
-- Next.js server-side proxy (requires a Node.js process, not static export)
-- CORS + cross-origin API (would need `NEXT_PUBLIC_API_URL` env + CORS config on the API + SameSite cookie adjustments)
-
-**Cookie security (no change needed):** the JWT cookie's `secure` flag is driven by `NODE_ENV === 'production'` (`apps/api/src/modules/auth/auth.service.ts:27`). Phase A already sets `NODE_ENV=production`, so the cookie is already `Secure=true` from day one. When Slice 2 adds CloudFront HTTPS, cookies work without any code change.
-
-**Terraform additions (new module `modules/cloudfront-s3-web/`):**
-- `aws_s3_bucket` for static UI (public-read or OAC — Origin Access Control recommended)
-- `aws_cloudfront_origin_access_control` for S3
-- `aws_cloudfront_distribution` with two origins (S3 + ALB) + two cache behaviors (`/api/*` → ALB, `*` → S3)
-- `aws_cloudfront_cache_policy` for API (caching disabled, all headers forwarded)
-- `aws_waf_web_acl` attached to CloudFront (DDoS + rate limiting)
-- Update the ALB to be **internal** (not public) — CloudFront becomes the only public entry point. (Optional — ALB can stay public during transition.)
-
-**Web app build:** `apps/web/Dockerfile` is no longer needed for Slice 2 (Phase A.2 uses S3 static export, not a container). Repurpose the Phase A `apps/web` stub as "only if we deploy web to Fargate as an interim" — the mainline Slice 2 path builds `next build && next export` and `aws s3 sync .next/out` to the bucket.
-
-**Cost:** S3 + CloudFront for the UI ≈ $1–3/mo at expected traffic (replacing the ~$10/mo a second Fargate task would cost). CloudFront's 1 TB/year free tier likely covers the whole 3-month traffic.
+**Cost:** ACM certs are free. Pattern A adds $0 to the AWS bill (just the GoDaddy domain you already own).
 
 **Slice 3 — ETL pipeline:**
 - ETL Fargate task (the `apps/etl` Dockerfile stub exists; ECR repo ready)
