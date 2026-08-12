@@ -130,7 +130,7 @@ export default function UserManagementPage() {
   return (
     <main className="mx-auto max-w-7xl px-4 py-8">
       <header className="mb-6">
-        <h1 className="font-serif text-2xl font-bold text-[#1B3A5C]">User Management</h1>
+        <h1 className="font-serif text-2xl font-bold text-ink">User Management</h1>
         <p className="mt-1 text-sm text-gray-600">
           Add volunteers, reset forgotten passwords, and activate or deactivate accounts.
           {me && (
@@ -143,7 +143,7 @@ export default function UserManagementPage() {
 
       {/* Add volunteer card */}
       <section className="mb-8 rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
-        <h2 className="font-serif text-lg font-semibold text-[#1B3A5C]">Add User</h2>
+        <h2 className="font-serif text-lg font-semibold text-ink">Add User</h2>
         <form onSubmit={onAdd} className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field
             label="Username"
@@ -184,7 +184,7 @@ export default function UserManagementPage() {
               onChange={(e) =>
                 setForm({ ...form, role: e.target.value as WebUserRole })
               }
-              className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-[#1B3A5C] focus:outline-none"
+              className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-ink focus:outline-none"
             >
               <option value={WebUserRole.VOLUNTEER}>Volunteer</option>
               <option value={WebUserRole.ADMIN}>Admin</option>
@@ -202,7 +202,7 @@ export default function UserManagementPage() {
           </div>
 
           {formError && (
-            <p className="sm:col-span-2 rounded-md bg-[#C41E3A]/10 px-3 py-2 text-sm text-[#C41E3A]">
+            <p className="sm:col-span-2 rounded-md bg-stamp/10 px-3 py-2 text-sm text-stamp">
               {formError}
             </p>
           )}
@@ -216,7 +216,7 @@ export default function UserManagementPage() {
             <button
               type="submit"
               disabled={formBusy}
-              className="rounded-md bg-[#1B3A5C] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16315A] disabled:opacity-60"
+              className="rounded-md bg-ink px-4 py-2 text-sm font-semibold text-white hover:bg-title/90 disabled:opacity-60"
             >
               {formBusy ? 'Creating…' : 'Create User'}
             </button>
@@ -227,7 +227,7 @@ export default function UserManagementPage() {
       {/* Users table */}
       <section className="rounded-lg border border-gray-200 bg-white shadow-sm">
         <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
-          <h2 className="font-serif text-lg font-semibold text-[#1B3A5C]">
+          <h2 className="font-serif text-lg font-semibold text-ink">
             Registered Users
           </h2>
           <span className="text-sm text-gray-500">
@@ -236,7 +236,7 @@ export default function UserManagementPage() {
         </div>
 
         {listError && (
-          <p className="px-4 py-3 text-sm text-[#C41E3A]">{listError}</p>
+          <p className="px-4 py-3 text-sm text-stamp">{listError}</p>
         )}
 
         <div className="overflow-x-auto">
@@ -331,7 +331,7 @@ export default function UserManagementPage() {
       {resetTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
           <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
-            <h3 className="font-serif text-lg font-semibold text-[#1B3A5C]">
+            <h3 className="font-serif text-lg font-semibold text-ink">
               Reset password for {resetTarget.username}
             </h3>
             <p className="mt-1 text-sm text-gray-600">
@@ -347,7 +347,7 @@ export default function UserManagementPage() {
                 hint="Minimum 12 characters."
               />
               {resetError && (
-                <p className="rounded-md bg-[#C41E3A]/10 px-3 py-2 text-sm text-[#C41E3A]">
+                <p className="rounded-md bg-stamp/10 px-3 py-2 text-sm text-stamp">
                   {resetError}
                 </p>
               )}
@@ -362,7 +362,7 @@ export default function UserManagementPage() {
                 <button
                   type="submit"
                   disabled={resetBusy}
-                  className="rounded bg-[#1B3A5C] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#16315A] disabled:opacity-60"
+                  className="rounded bg-ink px-3 py-1.5 text-sm font-semibold text-white hover:bg-title/90 disabled:opacity-60"
                 >
                   {resetBusy ? 'Resetting…' : 'Reset Password'}
                 </button>
@@ -394,14 +394,14 @@ function Field({
     <div>
       <label className="block text-sm font-medium text-gray-700">
         {label}
-        {required && <span className="text-[#C41E3A]"> *</span>}
+        {required && <span className="text-stamp"> *</span>}
       </label>
       <input
         type={type}
         value={value}
         required={required}
         onChange={(e) => onChange(e.target.value)}
-        className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-[#1B3A5C] focus:outline-none focus:ring-1 focus:ring-[#1B3A5C]"
+        className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-ink focus:outline-none focus:ring-1 focus:ring-ink"
       />
       {hint && <p className="mt-1 text-xs text-gray-500">{hint}</p>}
     </div>
@@ -416,10 +416,10 @@ function Badge({
   children: React.ReactNode;
 }) {
   const map: Record<string, string> = {
-    admin: 'bg-[#1B3A5C]/10 text-[#1B3A5C]',
+    admin: 'bg-ink/10 text-ink',
     volunteer: 'bg-emerald-50 text-emerald-700',
     active: 'bg-emerald-50 text-emerald-700',
-    inactive: 'bg-[#C41E3A]/10 text-[#C41E3A]',
+    inactive: 'bg-stamp/10 text-stamp',
   };
   return (
     <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${map[tone]}`}>

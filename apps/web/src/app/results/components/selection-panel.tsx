@@ -221,10 +221,10 @@ export function SelectionPanel({ onSelectionChange }: SelectionPanelProps) {
   }, [fetchContests]);
 
   return (
-    <div className="rounded border border-gray-200 bg-[#F8F6F0]">
+    <div className="rounded border border-gray-200 bg-ballot">
       <button
         onClick={() => setCollapsed(!collapsed)}
-        className="flex w-full items-center justify-between bg-[#1B3A5C] px-4 py-3 text-sm font-semibold uppercase tracking-wider text-[#F8F6F0]"
+        className="flex w-full items-center justify-between bg-ink px-4 py-3 text-sm font-semibold uppercase tracking-wider text-ballot"
       >
         <span>SELECTION</span>
         {/* m6: Use Tailwind classes instead of inline style */}
@@ -331,14 +331,14 @@ export function SelectionPanel({ onSelectionChange }: SelectionPanelProps) {
             <button
               type="button"
               onClick={handleClear}
-              className="rounded border border-gray-400 px-3 py-1.5 text-sm font-semibold uppercase tracking-wider text-[#1B3A5C] transition-colors hover:bg-gray-200 disabled:opacity-50"
+              className="rounded border border-gray-400 px-3 py-1.5 text-sm font-semibold uppercase tracking-wider text-ink transition-colors hover:bg-gray-200 disabled:opacity-50"
             >
               Clear
             </button>
             <button
               type="button"
               onClick={handleSearch}
-              className="rounded bg-[#2A4A6C] px-3 py-1.5 text-sm font-semibold uppercase tracking-wider text-[#F8F6F0] transition-colors hover:bg-[#3A5A7C] disabled:opacity-50"
+              className="rounded bg-ink px-3 py-1.5 text-sm font-semibold uppercase tracking-wider text-ballot transition-colors hover:opacity-90 disabled:opacity-50"
             >
               Search
             </button>

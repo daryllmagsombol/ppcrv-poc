@@ -204,11 +204,11 @@ function drawTrackingQuad(
   ctx.fillStyle = 'rgba(34, 197, 94, 0.18)';
   ctx.fill();
   ctx.lineWidth = 3 * dpr;
-  ctx.strokeStyle = '#22c55e';
+  ctx.strokeStyle = 'rgb(34 197 94)'; // green-500
   ctx.stroke();
   // Corner brackets (constant style — no pulse)
   const bracket = 14 * dpr;
-  ctx.strokeStyle = '#16a34a';
+  ctx.strokeStyle = 'rgb(22 163 74)'; // green-600
   ctx.lineWidth = 4 * dpr;
   pts.forEach((p, i) => {
     const next = pts[(i + 1) % pts.length];
@@ -247,7 +247,7 @@ function drawAcquiringQuad(
   ctx.fillStyle = 'rgba(234, 179, 8, 0.25)';
   ctx.fill();
   ctx.lineWidth = 3 * dpr;
-  ctx.strokeStyle = '#eab308';
+  ctx.strokeStyle = 'rgb(234 179 8)'; // yellow-500
   ctx.stroke();
 }
 

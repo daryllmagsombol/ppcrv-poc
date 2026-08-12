@@ -56,28 +56,28 @@ export default function NavAuth() {
 
   return (
     <nav className="mx-auto flex max-w-7xl items-center gap-6 px-4 py-3">
-      <Link href="/" className="font-serif text-lg font-bold text-[#1B3A5C]">
+      <Link href="/" className="font-serif text-lg font-bold text-ink">
         PPCRV
       </Link>
-      <Link href="/results" className="text-sm text-gray-600 hover:text-[#1B3A5C]">
+      <Link href="/results" className="text-sm text-gray-600 hover:text-ink">
         Results
       </Link>
-      <Link href="/analytics" className="text-sm text-gray-600 hover:text-[#1B3A5C]">
+      <Link href="/analytics" className="text-sm text-gray-600 hover:text-ink">
         Analytics
       </Link>
 
       {isVolunteer && (
-        <Link href="/validate" className="text-sm text-gray-600 hover:text-[#1B3A5C]">
+        <Link href="/validate" className="text-sm text-gray-600 hover:text-ink">
           Validate
         </Link>
       )}
       {isVolunteer && (
-        <Link href="/compare" className="text-sm text-gray-600 hover:text-[#1B3A5C]">
+        <Link href="/compare" className="text-sm text-gray-600 hover:text-ink">
           Compare
         </Link>
       )}
       {isAdmin && (
-        <Link href="/user-management" className="text-sm text-gray-600 hover:text-[#1B3A5C]">
+        <Link href="/user-management" className="text-sm text-gray-600 hover:text-ink">
           User Management
         </Link>
       )}
@@ -86,7 +86,7 @@ export default function NavAuth() {
         {user ? (
           <>
             <span className="text-sm text-gray-600">
-              <strong className="text-[#1B3A5C]">{user.username}</strong>
+              <strong className="text-ink">{user.username}</strong>
               <span className="ml-1 text-xs text-gray-400">({user.role})</span>
             </span>
             <button
@@ -97,7 +97,7 @@ export default function NavAuth() {
             </button>
           </>
         ) : user === null ? (
-          <Link href="/login" className="text-sm text-[#1B3A5C] hover:underline">
+          <Link href="/login" className="text-sm text-ink hover:underline">
             Login
           </Link>
         ) : null}

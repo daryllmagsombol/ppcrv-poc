@@ -190,7 +190,9 @@ Figma gaps and margins, mapped to Tailwind's spacing scale by value:
 
 ## 7. Usage Rules (enforced)
 
-1. **No raw hex in components.** `#[0-9A-Fa-f]{6}` is banned in `apps/web/src/**` outside `design-tokens/` and `globals.css` (ESLint `no-restricted-syntax` + CI grep).
+> **Live as of Phase 1:** enforcement is wired into CI (`.github/workflows/On-push.yml` runs lint + the token check script on every push).
+
+1. **No raw hex in components.** `#[0-9A-Fa-f]{6}` is banned in `apps/web/src/**` outside `design-tokens/` and `globals.css` (ESLint `no-restricted-syntax` + `scripts/check-design-tokens.mjs` in CI).
 2. **Use semantic utilities** (`bg-surface`, `text-muted`, `border-default`, `rounded-card`, `shadow-card`) over Tailwind defaults where a semantic token exists.
 3. **Charts import the palette**, never redeclare colors: `import { chartPalette } from '@/design-tokens'`.
 4. **Fonts** load via Open Sans; do not introduce new font families without updating tokens + this doc.
@@ -211,6 +213,6 @@ Figma gaps and margins, mapped to Tailwind's spacing scale by value:
 | Validate (`/validate`, `/validate/[precinctId]`) | Not started |
 | User Management (`/user-management`) | Not started |
 | Mobile layouts | Not started |
-| Enforcement (ESLint + CI) | Not started |
+| Enforcement (ESLint + CI) | ✅ Done (Phase 1) |
 
 See the [implementation plan](superpowers/plans/2026-08-12-design-system-revamp-plan.md) for the phased rollout.

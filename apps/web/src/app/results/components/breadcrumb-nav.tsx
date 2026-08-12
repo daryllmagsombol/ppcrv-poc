@@ -18,7 +18,7 @@ export function BreadcrumbNav({ filters }: BreadcrumbNavProps) {
       {crumbs.map((crumb, i) => (
         <span key={i}>
           {i > 0 && <span className="mx-2">›</span>}
-          <span className={i === crumbs.length - 1 ? 'font-semibold text-[#1B3A5C]' : ''}>
+          <span className={i === crumbs.length - 1 ? 'font-semibold text-ink' : ''}>
             {crumb}
           </span>
         </span>

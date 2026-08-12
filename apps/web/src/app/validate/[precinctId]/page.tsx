@@ -92,10 +92,10 @@ export default function PrecinctDetailPage() {
   if (loading) {
     return (
       <main className="mx-auto max-w-3xl px-4 py-8">
-        <Link href="/validate" className="mb-6 inline-block text-sm text-[#1B3A5C] hover:underline">
+        <Link href="/validate" className="mb-6 inline-block text-sm text-ink hover:underline">
           &larr; Back to Precinct Validation
         </Link>
-        <div className="rounded border border-gray-200 bg-[#F8F6F0] p-8 text-center text-sm text-gray-500">
+        <div className="rounded border border-gray-200 bg-ballot p-8 text-center text-sm text-gray-500">
           Loading precinct details...
         </div>
       </main>
@@ -105,7 +105,7 @@ export default function PrecinctDetailPage() {
   if (error) {
     return (
       <main className="mx-auto max-w-3xl px-4 py-8">
-        <Link href="/validate" className="mb-6 inline-block text-sm text-[#1B3A5C] hover:underline">
+        <Link href="/validate" className="mb-6 inline-block text-sm text-ink hover:underline">
           &larr; Back to Precinct Validation
         </Link>
         <div className="rounded border border-red-200 bg-red-50 p-6 text-center">
@@ -121,23 +121,23 @@ export default function PrecinctDetailPage() {
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-8">
-      <Link href="/validate" className="mb-6 inline-block text-sm text-[#1B3A5C] hover:underline">
+      <Link href="/validate" className="mb-6 inline-block text-sm text-ink hover:underline">
         &larr; Back to Precinct Validation
       </Link>
 
       <div className="mb-6">
-        <h1 className="font-serif text-2xl font-bold text-[#1B3A5C]">
+        <h1 className="font-serif text-2xl font-bold text-ink">
           Precinct {data.precinct_id}
         </h1>
         <p className="mt-1 text-sm text-gray-500">{geoBreadcrumb(data)}</p>
       </div>
 
       {data.scan_records.length === 0 ? (
-        <div className="rounded border border-gray-200 bg-[#F8F6F0] p-8 text-center">
+        <div className="rounded border border-gray-200 bg-ballot p-8 text-center">
           <p className="text-sm text-gray-500">Precinct not scanned yet</p>
           <Link
             href="/compare"
-            className="mt-4 inline-block rounded bg-[#1B3A5C] px-4 py-2 text-sm font-semibold text-[#F8F6F0] hover:bg-[#152D47]"
+            className="mt-4 inline-block rounded bg-ink px-4 py-2 text-sm font-semibold text-ballot hover:bg-title/90"
           >
             Go to Compare
           </Link>
@@ -147,11 +147,11 @@ export default function PrecinctDetailPage() {
           {data.scan_records.map((record, i) => (
             <div
               key={record.id}
-              className="rounded border border-gray-200 bg-[#F8F6F0] p-4"
+              className="rounded border border-gray-200 bg-ballot p-4"
             >
               <div className="mb-3 flex items-center justify-between">
                 <div>
-                  <span className="text-sm font-semibold text-[#1B3A5C]">
+                  <span className="text-sm font-semibold text-ink">
                     Scan {i + 1} of {data.scan_records.length}
                   </span>
                   <span className="ml-3 text-xs text-gray-500">

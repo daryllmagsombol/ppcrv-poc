@@ -26,16 +26,16 @@ function ContestTable({ contest }: { contest: ContestGroup }) {
   return (
     <div className="mb-8">
       <div className="mb-2 flex items-baseline gap-3">
-        <h2 className="font-serif text-lg font-bold text-[#1B3A5C]">
+        <h2 className="font-serif text-lg font-bold text-ink">
           {contest.name}
         </h2>
-        <span className="rounded bg-[#E8E5DE] px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-[#1B3A5C]">
+        <span className="rounded bg-field px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-ink">
           {contest.category}
         </span>
       </div>
-      <table className="w-full border-t-2 border-b-2 border-[#1B3A5C]">
+      <table className="w-full border-t-2 border-b-2 border-ink">
         <thead>
-          <tr className="text-left text-xs font-semibold uppercase tracking-widest text-[#1B3A5C]">
+          <tr className="text-left text-xs font-semibold uppercase tracking-widest text-ink">
             <th className="px-4 py-3">Rank</th>
             <th className="px-4 py-3">Candidate</th>
             <th className="px-4 py-3">Party</th>
@@ -46,9 +46,9 @@ function ContestTable({ contest }: { contest: ContestGroup }) {
         <tbody>
           {contest.candidates.map((c) => (
             // m8: Use unique key (code + rank + name) instead of rank-only
-            <tr key={`${contest.code}-${c.rank}-${c.name}`} className="even:bg-[#E8E5DE]">
+            <tr key={`${contest.code}-${c.rank}-${c.name}`} className="even:bg-field">
               <td className="px-4 py-2 font-mono text-sm">{c.rank}</td>
-              <td className="px-4 py-2 font-sans text-sm font-medium text-[#1B3A5C]">{c.name}</td>
+              <td className="px-4 py-2 font-sans text-sm font-medium text-ink">{c.name}</td>
               <td className="px-4 py-2 font-mono text-xs text-gray-600">{c.party}</td>
               <td className="px-4 py-2 text-right font-mono text-sm tabular-nums">{c.votes.toLocaleString()}</td>
               <td className="px-4 py-2 text-right font-mono text-sm tabular-nums">{c.percentage}%</td>
@@ -69,7 +69,7 @@ export function ResultsTable({ contests, loading }: ResultsTableProps) {
     return (
       <div className="relative mt-6">
         <div className="absolute inset-0 z-10 flex items-start justify-center bg-white/60 pt-12">
-          <div className="rounded bg-[#1B3A5C] px-4 py-2 text-sm font-semibold text-[#F8F6F0] shadow">
+          <div className="rounded bg-ink px-4 py-2 text-sm font-semibold text-ballot shadow">
             Updating results...
           </div>
         </div>
@@ -84,7 +84,7 @@ export function ResultsTable({ contests, loading }: ResultsTableProps) {
 
   if (loading) {
     return (
-      <div className="mt-6 rounded border border-gray-200 bg-[#F8F6F0] p-8 text-center text-sm text-gray-500">
+      <div className="mt-6 rounded border border-gray-200 bg-ballot p-8 text-center text-sm text-gray-500">
         Loading results...
       </div>
     );
@@ -92,7 +92,7 @@ export function ResultsTable({ contests, loading }: ResultsTableProps) {
 
   if (contests.length === 0) {
     return (
-      <div className="mt-6 rounded border border-gray-200 bg-[#F8F6F0] p-8 text-center text-sm text-gray-500">
+      <div className="mt-6 rounded border border-gray-200 bg-ballot p-8 text-center text-sm text-gray-500">
         Select a contest to view results.
       </div>
     );

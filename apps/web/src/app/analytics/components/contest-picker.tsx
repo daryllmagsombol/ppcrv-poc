@@ -54,7 +54,7 @@ export default function ContestPicker({ contests, selectedContest, onSelectConte
             onClick={() => setCategory(cat)}
             className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
               category === cat
-                ? 'bg-[#1B3A5C] text-white'
+                ? 'bg-ink text-white'
                 : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
             }`}
           >
@@ -71,7 +71,7 @@ export default function ContestPicker({ contests, selectedContest, onSelectConte
         <select
           value={selectedContest}
           onChange={e => onSelectContest(e.target.value)}
-          className="block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm shadow-sm focus:border-[#1B3A5C] focus:outline-none focus:ring-1 focus:ring-[#1B3A5C]"
+          className="block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm shadow-sm focus:border-ink focus:outline-none focus:ring-1 focus:ring-ink"
         >
           {filteredContests.map(c => (
             <option key={c.code} value={c.code}>

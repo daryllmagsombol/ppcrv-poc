@@ -31,10 +31,10 @@ interface MapViewProps {
 }
 
 function getColor(rate: number): string {
-  if (rate >= 80) return '#22c55e';
-  if (rate >= 50) return '#eab308';
-  if (rate >= 20) return '#f97316';
-  return '#ef4444';
+  if (rate >= 80) return 'rgb(34 197 94)'; // green-500
+  if (rate >= 50) return 'rgb(234 179 8)'; // yellow-500
+  if (rate >= 20) return 'rgb(249 115 22)'; // orange-500
+  return 'rgb(239 68 68)'; // red-500
 }
 
 function getStyle(rate: number, isSelected: boolean) {
@@ -42,7 +42,7 @@ function getStyle(rate: number, isSelected: boolean) {
     fillColor: getColor(rate),
     weight: isSelected ? 3 : 1,
     opacity: 1,
-    color: isSelected ? '#1B3A5C' : '#6b7280',
+    color: isSelected ? 'rgb(27 58 92)' : 'rgb(107 114 128)', // ink / gray-500
     fillOpacity: 0.7,
   };
 }

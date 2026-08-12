@@ -6,13 +6,12 @@ import {
   PieChart, Pie, Cell, Legend,
 } from 'recharts';
 import { VoteShareResponse } from '../types';
+import { chartPalette } from '@/design-tokens';
 
 interface VoteShareChartProps {
   data: VoteShareResponse | null;
   loading: boolean;
 }
-
-const COLORS = ['#1B3A5C', '#2E6F95', '#4A9EBC', '#7EC8E3', '#B3DFF2', '#D4A843', '#C17A3A', '#8B5A2B', '#5C4033', '#3E2723'];
 
 export default function VoteShareChart({ data, loading }: VoteShareChartProps) {
   const [chartType, setChartType] = useState<'bar' | 'pie'>('bar');
@@ -48,13 +47,13 @@ export default function VoteShareChart({ data, loading }: VoteShareChartProps) {
         <div className="flex gap-1">
           <button
             onClick={() => setChartType('bar')}
-            className={`rounded px-2 py-0.5 text-xs ${chartType === 'bar' ? 'bg-[#1B3A5C] text-white' : 'bg-gray-100 text-gray-600'}`}
+            className={`rounded px-2 py-0.5 text-xs ${chartType === 'bar' ? 'bg-ink text-white' : 'bg-gray-100 text-gray-600'}`}
           >
             Bar
           </button>
           <button
             onClick={() => setChartType('pie')}
-            className={`rounded px-2 py-0.5 text-xs ${chartType === 'pie' ? 'bg-[#1B3A5C] text-white' : 'bg-gray-100 text-gray-600'}`}
+            className={`rounded px-2 py-0.5 text-xs ${chartType === 'pie' ? 'bg-ink text-white' : 'bg-gray-100 text-gray-600'}`}
           >
             Pie
           </button>
@@ -79,7 +78,7 @@ export default function VoteShareChart({ data, loading }: VoteShareChartProps) {
                   'Votes',
                 ]}
               />
-              <Bar dataKey="votes" fill="#1B3A5C" radius={[0, 4, 4, 0]} />
+              <Bar dataKey="votes" fill={chartPalette[0]} radius={[0, 4, 4, 0]} />
             </BarChart>
           </ResponsiveContainer>
         ) : (
@@ -96,7 +95,7 @@ export default function VoteShareChart({ data, loading }: VoteShareChartProps) {
                 labelLine={true}
               >
                 {topCandidates.map((_, index) => (
-                  <Cell key={index} fill={COLORS[index % COLORS.length]} />
+                  <Cell key={index} fill={chartPalette[index % chartPalette.length]} />
                 ))}
               </Pie>
               <Tooltip
