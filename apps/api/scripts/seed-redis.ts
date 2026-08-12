@@ -356,7 +356,8 @@ async function insertParseHistory(version: number) {
   const pgPool = new Pool({
     host: process.env.PGHOST || 'localhost',
     database: process.env.PGDATABASE || 'pprcv_local',
-    user: process.env.PGUSER || process.env.USER || 'postgres',
+    user: process.env.PGUSER || process.env.USER || process.env.USERNAME || 'postgres',
+    password: process.env.PGPASSWORD,
   });
 
   try {

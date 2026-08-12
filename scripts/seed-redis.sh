@@ -41,8 +41,8 @@ while kill -0 "$PID" 2>/dev/null; do
   ((i++))
 done
 
-wait "$PID"
-EXIT_CODE=$?
+EXIT_CODE=0
+wait "$PID" || EXIT_CODE=$?
 
 STEP_END=$(date +%s)
 DURATION=$((STEP_END - STEP_START))
