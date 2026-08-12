@@ -23,8 +23,9 @@ export function CascadingDropdown({
   ...selectProps
 }: CascadingDropdownProps) {
   // Unique id so the label's htmlFor matches the select (AGENTS.md).
-  // A consumer-supplied id wins; otherwise generate one.
-  const fieldId = selectProps.id ?? useId();
+  // Always call useId (Hooks rules) — a consumer-supplied id wins.
+  const generatedId = useId();
+  const fieldId = selectProps.id ?? generatedId;
 
   return (
     <div className="pb-3">

@@ -260,6 +260,95 @@ const pieData = topCandidates.map((candidate, index) => ({
 
 Place a real `<a href>` or `<Link>` inside the row for screen readers. Keep `onClick`/`onKeyDown` for full-row interaction but without `role="link"`.
 
+### React Hooks called conditionally
+
+**Detection:** A hook (e.g. `useId()`) is called inside a `??` / ternary / `if`, so the call order changes between renders
+
+**Fix — always call the hook, assign to a variable:**
+```tsx
+// ❌ Wrong — useId may not run, breaking hook order
+const fieldId = selectProps.id ?? useId();
+
+// ✅ Correct — hook always runs; consumer-supplied id wins afterwards
+const generatedId = useId();
+const fieldId = selectProps.id ?? generatedId;
+```
+
+### Component props not marked read-only
+
+**Detection:** `Mark the props of the component as read-only` — React component props are treated as immutable
+
+**Fix — wrap the props type in `Readonly<...>`:**
+```tsx
+// ❌ Wrong
+function RoleChip({ user }: { user: SafeUser }) { ... }
+
+// ✅ Correct
+function RoleChip({ user }: Readonly<{ user: SafeUser }>) { ... }
+```
+
+### Form label not associated with a control
+
+**Detection:** `A form label must be associated with a control` — `<label>` without `htmlFor` (and not wrapping a control)
+
+**Fix — either wire `htmlFor`/`id`, or use a `<span>` when it labels a non-form-control group (e.g. a row of filter buttons):**
+```tsx
+// ❌ Wrong — label for a button group, no control to associate
+<label>Validation Status</label>
+
+// ✅ Correct — it is a group heading, not a form label
+<span>Validation Status</span>
+```
+
+### Non-native interactive element with a click handler
+
+**Detection:** `Avoid non-native interactive elements` / `must have at least one keyboard listener` — a `<div>`/`<span>` with `onClick` has no keyboard access
+
+**Fix — use a native `<button>` (keyboard support comes for free):**
+```tsx
+// ❌ Wrong — div with onClick, no keyboard listener
+<div onClick={onClose} />
+
+// ✅ Correct — native button
+<button type="button" aria-label="Close menu" onClick={onClose} />
+```
+
+### Boolean flag parameter deciding behavior
+
+**Detection:** `Provide multiple methods instead of using "isDone" to determine which action to take`
+
+**Fix — split into distinct methods instead of passing a boolean:**
+```tsx
+// ❌ Wrong — boolean flag parameter
+function getChipClass(isDone: boolean) {
+  return isDone ? 'text-title' : 'border-border bg-surface text-legend';
+}
+
+// ✅ Correct — separate methods per state
+function getCapturedChipClass(): string { return 'text-title'; }
+function getUncapturedChipClass(): string { return 'border-border bg-surface text-legend'; }
+// call site: isDone ? getCapturedChipClass() : getUncapturedChipClass()
+```
+
+### Multiple `Array#push()` calls building one array
+
+**Detection:** `Do not call Array#push() multiple times`
+
+**Fix — build the array declaratively with spread of conditional items:**
+```tsx
+// ❌ Wrong
+const items: NavItem[] = [a, b];
+if (cond) items.push(c);
+if (cond2) items.push(d);
+
+// ✅ Correct
+const items: NavItem[] = [
+  a, b,
+  ...(cond ? [c] : []),
+  ...(cond2 ? [d] : []),
+];
+```
+
 ---
 
 ## Quality Gate Checklist
