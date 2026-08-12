@@ -96,6 +96,10 @@ cp apps/etl/.env.example apps/etl/.env          # macOS/Linux
 # copy apps\etl\.env.example apps\etl\.env       # Windows
 # Edit apps/etl/.env — set PGUSER to your system username
 
+# Windows: also configure the API .env for Postgres auth (see note below)
+# copy apps\api\.env.example apps\api\.env
+# Edit apps\api\.env — set PGUSER, PGPASSWORD
+
 # 3. Scaffold reference database
 python3 apps/etl/scripts/load_ref_data.py
 
@@ -121,9 +125,14 @@ bash scripts/run-aggregation-and-seed.sh \
 #   sample-csv/precincts.csv \
 #   apps/etl/output
 
+# Windows — bash wrapper doesn't work, run Python directly:
+# python apps/etl/scripts/run_aggregation.py sample-csv/results.csv sample-csv/precincts.csv apps/etl/output --sample 100000
+
 # 6. Start API + Frontend
 pnpm dev
 ```
+
+> **Windows note:** PostgreSQL on Windows requires password auth. Add `PGPASSWORD=your_password_here` to both `apps/etl/.env` and `apps/api/.env`. Without it, the API crashes on startup with `SASL: SCRAM-SERVER-FIRST-MESSAGE: client password must be a string`.
 
 Open http://localhost:3000/results in your browser.
 
