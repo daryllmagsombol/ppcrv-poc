@@ -1,6 +1,6 @@
 'use client';
 
-import { SelectHTMLAttributes } from 'react';
+import { SelectHTMLAttributes, useId } from 'react';
 
 interface Option {
   value: string;
@@ -22,13 +22,20 @@ export function CascadingDropdown({
   disabled,
   ...selectProps
 }: CascadingDropdownProps) {
+  // Unique id so the label's htmlFor matches the select (AGENTS.md).
+  // A consumer-supplied id wins; otherwise generate one.
+  const fieldId = selectProps.id ?? useId();
+
   return (
-    <div className="flex items-center gap-4 py-2">
-      <label className="w-36 text-sm font-semibold uppercase tracking-wide text-ink">
-        {label}:
+    <div className="pb-3">
+      {/* §3.3 type/label — Medium 14, muted body color */}
+      <label htmlFor={fieldId} className="mb-2 block text-sm font-medium text-body">
+        {label}
       </label>
+      {/* §5.3 select: white, radius 6, border-border ~80%, height 40 */}
       <select
-        className="flex-1 rounded border border-gray-300 bg-ballot px-3 py-2 font-mono text-sm text-ink disabled:opacity-50"
+        id={fieldId}
+        className="h-10 w-full rounded-input border border-border/80 bg-surface px-3 text-sm text-fieldValue disabled:opacity-50"
         disabled={disabled || loading}
         {...selectProps}
       >

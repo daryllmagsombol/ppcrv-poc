@@ -205,26 +205,26 @@ function ComparePageInner() {
   );
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8">
-      <h1 className="mb-8 font-display text-3xl font-bold text-ink">
+    <div className="mx-auto max-w-5xl px-4 py-8 md:px-32">
+      <h1 className="mb-8 text-4xl font-extrabold text-primary">
         Scan to Compare
       </h1>
 
       {precinctFromQuery && (
-        <p className="-mt-6 mb-6 font-mono text-sm text-gray-500">
-          Precinct: <span className="font-semibold text-ink">{precinctFromQuery}</span>
+        <p className="-mt-6 mb-6 font-mono text-sm text-body">
+          Precinct: <span className="font-semibold text-title">{precinctFromQuery}</span>
         </p>
       )}
 
       {stage === 'idle' && (
         <div className="flex flex-col items-center gap-6 py-12">
-          <p className="max-w-md text-center text-gray-600">
+          <p className="max-w-md text-center text-lg text-body">
             Scan QR codes from the VCM receipt to verify the printed results
             against the official election data in the database.
           </p>
           <button
             onClick={() => setStage('scanning')}
-            className="rounded-lg bg-ink px-8 py-3 font-semibold text-ballot transition hover:brightness-125"
+            className="rounded-card bg-primary border-2 border-primary px-8 py-3 text-xs font-semibold text-white transition hover:opacity-90"
           >
             Start Scanning
           </button>
@@ -252,7 +252,7 @@ function ComparePageInner() {
           {hasAnyQr && (
             <button
               onClick={handleDoneScanning}
-              className="rounded-lg bg-ink px-8 py-3 font-semibold text-ballot transition hover:brightness-125"
+              className="rounded-card bg-primary border-2 border-primary px-8 py-3 text-xs font-semibold text-white transition hover:opacity-90"
             >
               Compare Results
             </button>
@@ -261,7 +261,7 @@ function ComparePageInner() {
           {isComplete && hasAnyQr && (
             <button
               onClick={handleReset}
-              className="text-sm text-gray-500 underline hover:text-gray-700"
+              className="inline-flex min-h-[40px] items-center text-sm text-body underline hover:text-title"
             >
               Start Over
             </button>
@@ -271,8 +271,8 @@ function ComparePageInner() {
 
       {stage === 'comparing' && (
         <div role="status" className="flex flex-col items-center gap-4 py-12">
-          <div className="h-10 w-10 animate-spin rounded-full border-4 border-field border-t-ink" />
-          <p className="text-gray-600">
+          <div className="h-10 w-10 animate-spin rounded-full border-4 border-border border-t-primary" />
+          <p className="text-body">
             Comparing QR data against official results...
           </p>
         </div>
@@ -281,7 +281,7 @@ function ComparePageInner() {
       {stage === 'error' && (
         <div
           role="alert"
-          className="flex flex-col items-center gap-4 rounded-lg border border-red-200 bg-red-50 p-8"
+          className="flex flex-col items-center gap-4 rounded-card border border-red-200 bg-red-50 p-4 sm:p-8"
         >
           <p className="text-center text-red-700">{error}</p>
           {error.toLowerCase().includes('permission') && (
@@ -324,7 +324,7 @@ function ComparePageInner() {
           <div className="flex gap-4">
             <button
               onClick={handleReset}
-              className="rounded-lg bg-ink px-6 py-2 font-semibold text-ballot"
+              className="min-h-[40px] rounded-card bg-primary border-2 border-primary px-6 py-2 text-xs font-semibold text-white transition hover:opacity-90"
             >
               Try Again
             </button>
@@ -353,13 +353,13 @@ function ComparePageInner() {
           <div className="mt-8 flex flex-col items-center gap-3">
             <button
               onClick={() => router.push('/validate')}
-              className="text-sm font-semibold text-ink underline hover:opacity-70"
+              className="inline-flex min-h-[40px] items-center text-sm font-semibold text-primary underline hover:opacity-70"
             >
               ← Back to Precinct Validation
             </button>
             <button
               onClick={handleReset}
-              className="text-sm text-gray-500 underline hover:text-gray-700"
+              className="inline-flex min-h-[40px] items-center text-sm text-body underline hover:text-title"
             >
               Scan another receipt
             </button>
@@ -372,7 +372,7 @@ function ComparePageInner() {
         <>
           <div
             role="status"
-            className="flex flex-col items-center gap-4 rounded-lg border border-green-200 bg-green-50 p-8"
+            className="flex flex-col items-center gap-4 rounded-card border border-green-200 bg-green-50 p-4 sm:p-8"
           >
             <p className="text-lg font-semibold text-green-700">
               ✓ Scan record uploaded successfully
@@ -397,13 +397,13 @@ function ComparePageInner() {
           <div className="mt-8 flex flex-col items-center gap-3">
             <button
               onClick={() => router.push('/validate')}
-              className="text-sm font-semibold text-ink underline hover:opacity-70"
+              className="inline-flex min-h-[40px] items-center text-sm font-semibold text-primary underline hover:opacity-70"
             >
               ← Back to Precinct Validation
             </button>
             <button
               onClick={handleReset}
-              className="text-sm text-gray-500 underline hover:text-gray-700"
+              className="inline-flex min-h-[40px] items-center text-sm text-body underline hover:text-title"
             >
               Scan another receipt
             </button>

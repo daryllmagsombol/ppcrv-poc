@@ -18,7 +18,7 @@ export default function VoteShareChart({ data, loading }: VoteShareChartProps) {
 
   if (loading) {
     return (
-      <div className="flex h-64 flex-col items-center justify-center gap-2 text-sm text-gray-400">
+      <div className="flex h-64 flex-col items-center justify-center gap-2 text-sm text-legend">
         <svg className="h-5 w-5 animate-spin" viewBox="0 0 24 24" fill="none">
           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
@@ -30,7 +30,7 @@ export default function VoteShareChart({ data, loading }: VoteShareChartProps) {
 
   if (!data || data.candidates.length === 0) {
     return (
-      <div className="flex h-64 items-center justify-center text-sm text-gray-400">
+      <div className="flex h-64 items-center justify-center text-sm text-legend">
         Select a geography to view vote share
       </div>
     );
@@ -45,19 +45,19 @@ export default function VoteShareChart({ data, loading }: VoteShareChartProps) {
   return (
     <div>
       <div className="mb-3 flex items-center justify-between">
-        <span className="text-xs text-gray-500">
+        <span className="text-xs text-body">
           Total votes: {data.totalVotes.toLocaleString()}
         </span>
         <div className="flex gap-1">
           <button
             onClick={() => setChartType('bar')}
-            className={`rounded px-2 py-0.5 text-xs ${chartType === 'bar' ? 'bg-ink text-white' : 'bg-gray-100 text-gray-600'}`}
+            className={`min-h-[40px] rounded px-2 py-0.5 text-xs ${chartType === 'bar' ? 'bg-primary text-white' : 'bg-zebra text-body'}`}
           >
             Bar
           </button>
           <button
             onClick={() => setChartType('pie')}
-            className={`rounded px-2 py-0.5 text-xs ${chartType === 'pie' ? 'bg-ink text-white' : 'bg-gray-100 text-gray-600'}`}
+            className={`min-h-[40px] rounded px-2 py-0.5 text-xs ${chartType === 'pie' ? 'bg-primary text-white' : 'bg-zebra text-body'}`}
           >
             Pie
           </button>

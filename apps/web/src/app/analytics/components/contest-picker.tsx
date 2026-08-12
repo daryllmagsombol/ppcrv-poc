@@ -52,10 +52,10 @@ export default function ContestPicker({ contests, selectedContest, onSelectConte
           <button
             key={cat}
             onClick={() => setCategory(cat)}
-            className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+            className={`min-h-[40px] rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
               category === cat
-                ? 'bg-ink text-white'
-                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                ? 'border-primary bg-primary text-white'
+                : 'border-border/80 bg-surface text-primary hover:border-primary'
             }`}
           >
             {cat}
@@ -71,7 +71,7 @@ export default function ContestPicker({ contests, selectedContest, onSelectConte
         <select
           value={selectedContest}
           onChange={e => onSelectContest(e.target.value)}
-          className="block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm shadow-sm focus:border-ink focus:outline-none focus:ring-1 focus:ring-ink"
+          className="block h-10 w-full rounded-input border border-border/80 bg-surface px-3 text-sm text-fieldValue focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
         >
           {filteredContests.map(c => (
             <option key={c.code} value={c.code}>
@@ -82,8 +82,8 @@ export default function ContestPicker({ contests, selectedContest, onSelectConte
       </div>
 
       {/* Current selection */}
-      <p className="text-xs text-gray-500">
-        Showing: <span className="font-medium text-gray-700">{selectedName}</span>
+      <p className="text-xs text-body">
+        Showing: <span className="font-medium text-fieldValue">{selectedName}</span>
       </p>
     </div>
   );

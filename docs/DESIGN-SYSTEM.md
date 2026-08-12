@@ -10,7 +10,7 @@
 
 1. **One source of truth.** Every color, font, radius, shadow, and chart color is defined once in `apps/web/src/design-tokens/`. Tailwind config, components, and charts all import from it. Never hardcode a hex value.
 2. **Figma-parity.** Values below are extracted 1:1 from the Figma file. When the design changes, update tokens here first, then the Figma.
-3. **Semantic over literal.** Use `bg-surface` not `bg-white`, `text-muted` not `text-gray-500`. Literal utilities make refactors and theming impossible.
+3. **Semantic over literal.** Use `bg-surface` not `bg-white`, `text-body` not `text-gray-500`. Literal utilities make refactors and theming impossible.
 4. **No hardcoded colors.** Hex values in `apps/web/src/**` (outside `design-tokens/` and `globals.css`) are rejected by lint and CI.
 
 ---
@@ -28,7 +28,7 @@ apps/web/src/design-tokens/index.ts   ← Layer 1: PRIMITIVE tokens (typed objec
 ```
 
 - **Layer 1 — Primitives**: raw values from Figma (hex, px, weights). Single typed TS object.
-- **Layer 2 — Semantics**: `tailwind.config.ts` maps primitives into names with meaning (`surface`, `primary`, `muted`). Produces classes like `bg-surface`, `text-title`, `border-default`, `rounded-card`, `shadow-card`.
+- **Layer 2 — Semantics**: `tailwind.config.ts` maps primitives into names with meaning (`surface`, `primary`, `body`). Produces classes like `bg-surface`, `text-title`, `border-border`, `rounded-card`, `shadow-card`.
 - **Layer 3 — Components**: UI built from Layer 2 utilities + documented patterns in §5.
 
 > **Why TS module instead of CSS variables?** This app renders charts (recharts, inline SVG) that must read values at runtime — CSS/Tailwind config can't serve `fill={...}` on a `<Cell>`. A shared TS module serves both Tailwind classes and runtime consumers from the same object. CSS variables would be added only if dark-mode/runtime theming becomes a requirement.
@@ -193,7 +193,7 @@ Figma gaps and margins, mapped to Tailwind's spacing scale by value:
 > **Live as of Phase 1:** enforcement is wired into CI (`.github/workflows/On-push.yml` runs lint + the token check script on every push).
 
 1. **No raw hex in components.** `#[0-9A-Fa-f]{6}` is banned in `apps/web/src/**` outside `design-tokens/` and `globals.css` (ESLint `no-restricted-syntax` + `scripts/check-design-tokens.mjs` in CI).
-2. **Use semantic utilities** (`bg-surface`, `text-muted`, `border-default`, `rounded-card`, `shadow-card`) over Tailwind defaults where a semantic token exists.
+2. **Use semantic utilities** (`bg-surface`, `text-body`, `border-border`, `rounded-card`, `shadow-card`) over Tailwind defaults where a semantic token exists. Utility names derive from the token module keys (e.g. `border` → `border-border`, `fieldValue` → `text-fieldValue`) — verify against `design-tokens/index.ts` before use, since Tailwind silently drops unknown classes (no build error).
 3. **Charts import the palette**, never redeclare colors: `import { chartPalette } from '@/design-tokens'`.
 4. **Fonts** load via Open Sans; do not introduce new font families without updating tokens + this doc.
 5. All tokens documented here must exist in `design-tokens/index.ts` and vice versa (a check script keeps them in sync).
@@ -205,14 +205,14 @@ Figma gaps and margins, mapped to Tailwind's spacing scale by value:
 | Page | Status |
 |---|---|
 | Foundation (tokens, tailwind, fonts, check script) | ✅ Done (Phase 0) |
-| Results (`/results`) | Not started |
-| Login (`/login`) | Not started |
+| Results (`/results`) | ✅ Done (Phase 3) |
+| Login (`/login`) | ✅ Done (Phase 4) |
 | Shared header/nav | ✅ Done (Phase 2) |
-| Analytics (`/analytics`) | Not started |
-| Compare (`/compare`, QR scanner) | Not started |
-| Validate (`/validate`, `/validate/[precinctId]`) | Not started |
-| User Management (`/user-management`) | Not started |
-| Mobile layouts | Not started |
+| Analytics (`/analytics`) | ✅ Done (Phase 5) |
+| Compare (`/compare`, QR scanner) | ✅ Done (Phase 6) |
+| Validate (`/validate`, `/validate/[precinctId]`) | ✅ Done (Phase 7) |
+| User Management (`/user-management`) | ✅ Done (Phase 8) |
+| Mobile layouts | ✅ Done (Phase 9) |
 | Enforcement (ESLint + CI) | ✅ Done (Phase 1) |
 
 See the [implementation plan](superpowers/plans/2026-08-12-design-system-revamp-plan.md) for the phased rollout.

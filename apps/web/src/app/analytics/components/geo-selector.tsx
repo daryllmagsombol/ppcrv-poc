@@ -16,7 +16,7 @@ interface GeoSelectorProps {
 function Spinner() {
   return (
     <div className="flex items-center gap-2">
-      <svg className="h-4 w-4 animate-spin text-gray-400" viewBox="0 0 24 24" fill="none">
+      <svg className="h-4 w-4 animate-spin text-legend" viewBox="0 0 24 24" fill="none">
         <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
         <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
       </svg>
@@ -52,13 +52,13 @@ function SelectorItem({
   return (
     <button
       onClick={onClick}
-      className="flex w-full items-center gap-3 rounded-lg border border-gray-200 px-4 py-3 text-left transition-colors hover:border-ink hover:bg-blue-50 active:bg-blue-100"
+      className="flex w-full items-center gap-3 rounded-card border border-border/80 px-4 py-3 text-left transition-colors hover:border-primary hover:bg-primary/5 active:bg-primary/10"
     >
       <span
         className="h-10 w-1.5 shrink-0 rounded-full"
         style={{ backgroundColor: solid }}
       />
-      <span className="flex-1 text-sm font-medium text-gray-800">{name}</span>
+      <span className="flex-1 text-sm font-medium text-title">{name}</span>
       <span
         className="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums"
         style={{
@@ -74,14 +74,14 @@ function SelectorItem({
 
 function Loader() {
   return (
-    <div className="py-6 text-center text-sm text-gray-400">
+    <div className="py-6 text-center text-sm text-legend">
       <Spinner />
     </div>
   );
 }
 
 function Empty({ label }: { label: string }) {
-  return <p className="py-4 text-center text-sm text-gray-400">{label}</p>;
+  return <p className="py-4 text-center text-sm text-legend">{label}</p>;
 }
 
 export default function GeoSelector(props: GeoSelectorProps) {
@@ -91,7 +91,7 @@ export default function GeoSelector(props: GeoSelectorProps) {
   if (geoSelection.level === 'national') {
     return (
       <div className="space-y-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-body">
           Select a Region
         </h3>
         <div className="space-y-1.5">
@@ -117,7 +117,7 @@ export default function GeoSelector(props: GeoSelectorProps) {
   if (geoSelection.level === 'region') {
     return (
       <div className="space-y-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-body">
           Select a Province / District
         </h3>
         <div className="space-y-1.5">
@@ -143,7 +143,7 @@ export default function GeoSelector(props: GeoSelectorProps) {
   if (geoSelection.level === 'province') {
     return (
       <div className="space-y-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-body">
           Select a City / Municipality
         </h3>
         <div className="space-y-1.5">
