@@ -20,18 +20,17 @@ type NavItem = {
 // plus the admin-only User Management link required for the user-management
 // feature (preserved from the pre-Phase-2 NavAuth).
 function getNavItems(isVolunteer: boolean, isAdmin: boolean): NavItem[] {
-  const items: NavItem[] = [
+  return [
     { href: '/results', label: 'Results' },
     { href: '/analytics', label: 'Analytics' },
+    ...(isVolunteer
+      ? [
+          { href: '/validate', label: 'Validate' },
+          { href: '/compare', label: 'Compare' },
+        ]
+      : []),
+    ...(isAdmin ? [{ href: '/user-management', label: 'User Management' }] : []),
   ];
-  if (isVolunteer) {
-    items.push({ href: '/validate', label: 'Validate' });
-    items.push({ href: '/compare', label: 'Compare' });
-  }
-  if (isAdmin) {
-    items.push({ href: '/user-management', label: 'User Management' });
-  }
-  return items;
 }
 
 // Active tab: 3px underline in `title`, exact pathname match only (§5.1).
@@ -56,7 +55,7 @@ function LogoLink() {
   );
 }
 
-function RoleChip({ user }: { user: SafeUser }) {
+function RoleChip({ user }: Readonly<{ user: SafeUser }>) {
   return (
     <div className="flex items-center gap-1">
       <span className="font-bold text-sm text-primary">{user.username}</span>
@@ -65,7 +64,7 @@ function RoleChip({ user }: { user: SafeUser }) {
   );
 }
 
-function LogoutButton({ onClick }: { onClick: () => void }) {
+function LogoutButton({ onClick }: Readonly<{ onClick: () => void }>) {
   return (
     <button
       type="button"
@@ -90,10 +89,10 @@ function LoginLink() {
 function AuthControls({
   user,
   onLogout,
-}: {
+}: Readonly<{
   user: SafeUser | null | undefined;
   onLogout: () => void;
-}) {
+}>) {
   if (user) {
     return (
       <>
@@ -119,14 +118,14 @@ function MobileMenu({
   isVolunteer,
   isAdmin,
   onLogout,
-}: {
+}: Readonly<{
   open: boolean;
   onClose: () => void;
   user: SafeUser | null | undefined;
   isVolunteer: boolean;
   isAdmin: boolean;
   onLogout: () => void;
-}) {
+}>) {
   const pathname = usePathname();
   const items = getNavItems(isVolunteer, isAdmin);
 
@@ -147,10 +146,12 @@ function MobileMenu({
       aria-hidden={!open}
       inert={!open}
     >
-      {/* Scrim backdrop — click to close */}
-      <div
-        className={`absolute inset-0 bg-black/25 transition-opacity duration-200 ${open ? 'opacity-100' : 'opacity-0'}`}
+      {/* Scrim backdrop — click to close (native button so it's keyboard-accessible) */}
+      <button
+        type="button"
+        aria-label="Close menu"
         onClick={onClose}
+        className={`absolute inset-0 bg-black/25 transition-opacity duration-200 focus:outline-none ${open ? 'opacity-100' : 'opacity-0'}`}
       />
       {/* Panel slides in from the right */}
       <div

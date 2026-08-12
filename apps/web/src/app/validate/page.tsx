@@ -253,9 +253,11 @@ export default function ValidatePage() {
         </div>
 
         <div className="mt-3 border-t border-divider pt-3">
-          <label className="mb-1 block text-sm font-medium text-body">
+          {/* Group label for the filter chips — not a form control, so a span
+              (a <label> must be associated with a control per Web:S6853). */}
+          <span className="mb-1 block text-sm font-medium text-body">
             Validation Status
-          </label>
+          </span>
           <div className="flex flex-wrap gap-2">
             {[
               { value: '', label: 'All' },
