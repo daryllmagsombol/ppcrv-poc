@@ -6,6 +6,8 @@ cd "$ROOT"
 
 OVERALL_START=$(date +%s)
 
+TMPFILE=""
+
 format_duration() {
   local s=$1
   printf '%dm %ds' $((s / 60)) $((s % 60))
@@ -15,9 +17,8 @@ run_with_progress() {
   local label="$1"
   shift
 
-  local tmpfile
-  tmpfile=$(mktemp)
-  trap 'rm -f "$tmpfile"' EXIT
+  TMPFILE=$(mktemp)
+  trap 'rm -f "$TMPFILE"' EXIT
 
   echo ""
   echo "╔══════════════════════════════════════════════════════════════╗"
@@ -28,7 +29,7 @@ run_with_progress() {
   local step_start
   step_start=$(date +%s)
 
-  "$@" > "$tmpfile" 2>&1 &
+  "$@" > "$TMPFILE" 2>&1 &
   local pid=$!
 
   local spinner='-\|/'
@@ -41,8 +42,8 @@ run_with_progress() {
     ((i++))
   done
 
-  wait "$pid"
-  local exit_code=$?
+  local exit_code=0
+  wait "$pid" || exit_code=$?
 
   local step_end
   step_end=$(date +%s)
@@ -54,9 +55,9 @@ run_with_progress() {
     printf "\r  ✗  Failed  %s\n" "$(format_duration $duration)" >&2
   fi
 
-  cat "$tmpfile"
+  cat "$TMPFILE"
   trap - EXIT
-  rm -f "$tmpfile"
+  rm -f "$TMPFILE"
 
   if [ $exit_code -ne 0 ]; then
     return $exit_code
