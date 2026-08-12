@@ -202,6 +202,7 @@ Figma gaps and margins, mapped to Tailwind's spacing scale by value:
 
 | Page | Status |
 |---|---|
+| Foundation (tokens, tailwind, fonts, check script) | ✅ Done (Phase 0) |
 | Results (`/results`) | Not started |
 | Login (`/login`) | Not started |
 | Shared header/nav | Not started |
