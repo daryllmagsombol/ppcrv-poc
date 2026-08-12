@@ -238,7 +238,7 @@ infra/
         variables.tf
         outputs.tf
       alb/
-        main.tf           # public ALB, target group (port 3000, dereg 120s), listener 80 -> TG
+        main.tf           # public ALB, target group (port 3001, dereg 120s), listener 80 -> TG
         variables.tf
         outputs.tf
       fargate-api/
@@ -334,7 +334,7 @@ terraform {
 - `aws_route_table_association` ×4
 - **Security groups:**
   - `alb_sg` — ingress 80, 443 from `0.0.0.0/0`; egress all
-  - `api_sg` — ingress 3000 from `alb_sg` only; egress all
+  - `api_sg` — ingress 3001 from `alb_sg` only; egress all
   - `aurora_sg` — ingress 5432 from `api_sg` only; egress none
   - `redis_sg` — ingress 6379 from `api_sg` only; egress none
   - `reset_sg` — ingress none; egress all (ephemeral task, reaches Aurora + Redis + RDS API)
@@ -433,7 +433,7 @@ terraform {
 
 **Resources:**
 - `aws_lb` `ppcrv-prod` — internal = false, load_balancer_type = "application", subnets = public, security_groups = [alb_sg], access_logs to S3 (defer S3 bucket creation to A.2 — for now disable access logs or use a small dedicated bucket)
-- `aws_lb_target_group` `ppcrv-api-tg` — port 3000, protocol HTTP, vpc_id, targetType = "ip", `deregistration_delay = 120`, health check path `/healthz`, interval 30, healthy threshold 2, unhealthy threshold 3, timeout 5
+- `aws_lb_target_group` `ppcrv-api-tg` — port 3001, protocol HTTP, vpc_id, targetType = "ip", `deregistration_delay = 120`, health check path `/healthz`, interval 30, healthy threshold 2, unhealthy threshold 3, timeout 5
 - `aws_lb_listener` — port 80, protocol HTTP, default_action → forward to TG
 
 **Outputs:** `alb_dns_name`, `target_group_arn`.
@@ -460,7 +460,7 @@ terraform {
   - container_definitions (JSON):
     - name = "api"
     - image = `${var.ecr_api_uri}:${var.image_tag}`
-    - portMappings = [{ containerPort = 3000 }]
+    - portMappings = [{ containerPort = 3001 }]
     - environment = [
         { name = "NODE_ENV", value = "production" },
         { name = "PGDATABASE", value = "ppcrv" },
@@ -476,7 +476,7 @@ terraform {
         { name = "DEFAULT_ADMIN_PASSWORD", valueFrom = var.ssm_default_admin_pass_arn }
       ]
     - logConfiguration = { logDriver = "awslogs", options = { awslogs-group = "...", awslogs-region = "ap-southeast-1", awslogs-stream-prefix = "api" } }
-    - healthCheck = { command = ["CMD-SHELL","curl -f http://localhost:3000/healthz || exit 1"], interval = 30, timeout = 5, retries = 3 }
+    - healthCheck = { command = ["CMD-SHELL","curl -f http://localhost:3001/healthz || exit 1"], interval = 30, timeout = 5, retries = 3 }
 - `aws_ecs_service` `ppcrv-prod-api`:
   - cluster = ppcrv-prod
   - task_definition = the task def ARN
@@ -486,7 +486,7 @@ terraform {
   - `deployment_configuration` { maximum_percent = 200, minimum_healthy_percent = 100 }
   - `health_check_grace_period_seconds = 120`
   - network_configuration { subnets = private, security_groups = [api_sg], assign_public_ip = false }
-  - load_balancer { target_group_arn, container_name = "api", container_port = 3000 }
+  - load_balancer { target_group_arn, container_name = "api", container_port = 3001 }
   - `enable_execute_command = true` (for `aws ecs execute-command` debugging — disable in hardened prod later)
 
 **Outputs:** `ecs_cluster_name`, `task_definition_arn`, `service_name`.
@@ -494,7 +494,7 @@ terraform {
 - [ ] Write `modules/fargate-api/{main,variables,outputs}.tf`
 - [ ] `terraform validate` passes
 - [ ] Confirm the container_definitions JSON pinpoints the existing app's required env (cross-check with `apps/api/.env.example`: `REDIS_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `DEFAULT_ADMIN_USERNAME`, `DEFAULT_ADMIN_PASSWORD`; plus DB host/user/password which the app expects via `PGHOST/PGDATABASE/PGUSER/PGPASSWORD`)
-- [ ] Confirm `/healthz` endpoint exists in `apps/api` (search `main.ts` / controllers); if not, add a trivial one before the first Fargate deploy (ALB health check depends on it)
+- [ ] Note: the `/healthz` endpoint is created in Task 2.11 (before the Docker build) — the ALB health check depends on it
 
 ---
 
@@ -504,13 +504,22 @@ terraform {
 
 Multi-stage build:
 1. Builder stage: `node:20-bookworm-slim`, install pnpm@9, copy `package.json`/`pnpm-lock.yaml`/`pnpm-workspace.yaml` from repo root, copy `turbo.json`, `apps/api/package.json`, `apps/web/package.json` (turbo needs all workspace packages' manifests), run `pnpm install --frozen-lockfile`, run `pnpm --filter api build` (produces `apps/api/dist`)
-2. Runtime stage: `node:20-bookworm-slim`, copy `node_modules` for production deps + `apps/api/dist`, set `NODE_ENV=production`, `EXPOSE 3000`, `CMD ["node", "dist/main.js"]`
+2. Runtime stage: `node:20-bookworm-slim`, copy `node_modules` for production deps + `apps/api/dist`, set `NODE_ENV=production`, `EXPOSE 3001`, `CMD ["node", "dist/main.js"]`
 
-**Cross-check:** read `apps/api/package.json` for the start script + confirm `dist/main.js` is the correct entrypoint (NestJS convention). Confirm `apps/api/src/main.ts` listens on `process.env.PORT || 3000`.
+**Cross-check:** read `apps/api/package.json` for the start script + confirm `dist/main.js` is the correct entrypoint (NestJS convention). Confirm `apps/api/src/main.ts` listens on `process.env.PORT || 3001` (the app's default).
 
+**Prerequisite (app code change — do before Docker build):** Create the `/healthz` endpoint if it does not already exist in `apps/api`. The ALB target group health check + ECS container health check both depend on it. Implementation:
+- Create a `HealthController` (or add a route to an existing controller) with `@Get('healthz')` returning `{ status: "ok" }` and HTTP 200.
+- It must be **unauthenticated** (no JWT required) — add it to the JWT guard's public-route list or use a `@Public()` decorator if one exists. Without this, the ALB health check (which sends no cookie) will get 401 and constantly mark the target as unhealthy → the API never receives traffic.
+- Confirm the route is reachable: `curl http://localhost:3001/healthz` returns 200 (run the API locally with `pnpm --filter api dev` first to verify before containerizing).
+- This is the **only application code change expected in Phase A** (everything else — DB connection, env wiring, default admin seed — is already prod-ready in the existing source).
+
+- [ ] Verify whether `/healthz` already exists in `apps/api/src` (search controllers); if missing, create the `HealthController` with an unauthenticated `@Get('healthz')` route returning `{ status: "ok" }`
+- [ ] Confirm the new route is in the JWT auth guard's public allow-list (so ALB health checks without a cookie get 200, not 401)
+- [ ] Test locally: `cd apps/api && pnpm dev`, then `curl http://localhost:3001/healthz` → 200
 - [ ] Write `apps/api/Dockerfile`
 - [ ] Build locally: `docker build -f apps/api/Dockerfile -t ppcrv-api:test .` from repo root
-- [ ] Run: `docker run -p 3000:3000 -e JWT_SECRET=$(node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))") ppcrv-api:test` → `curl localhost:3000/healthz` returns 200
+- [ ] Run: `docker run -p 3001:3001 -e JWT_SECRET=$(node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))") ppcrv-api:test` → `curl localhost:3001/healthz` returns 200
 
 ---
 
@@ -980,7 +989,7 @@ Until then, B.0 + manual apply is the workflow.
 
 ## Open items to confirm at apply time (not blocking the plan, but to verify during execution)
 
-1. **`/healthz` endpoint in apps/api** — does it exist? Search `apps/api/src/main.ts` and controllers. If not, add a trivial `@Get('healthz')` returning `{ status: "ok" }` before the first Fargate deploy (ALB health check depends on it).
+1. **`/healthz` endpoint in apps/api** — handled explicitly in Task 2.11 as a prerequisite before the Docker build (create `HealthController` with unauthenticated `@Get('healthz')` returning `{ status: "ok" }`; add to JWT guard's public allow-list). No longer an "open" item — flagged here only for visibility.
 2. **Aurora PostgreSQL 16 exact version string** in ap-southeast-1 — confirm via `aws` MCP doc-search before pinning `engine_version`.
 3. **Redis engine version** — confirm `7.x` supported for `cache.t3.small` in ap-southeast-1.
 4. **ALB access logs** — need a small S3 bucket (deferred S3 creation to A.2); for Phase A either disable access logs or create a tiny dedicated bucket in `state-bootstrap`.
@@ -991,4 +1000,4 @@ Until then, B.0 + manual apply is the workflow.
 
 Use superpowers:subagent-driven-development. Tasks 1.1 → 1.4 (Part 1) are sequential and quick. Tasks 2.2 → 2.15 can be split across subagents by module (each module is independent given the variables/outputs contract), but the apply order in 2.16 must be run sequentially on the laptop. Verification 2.17 must pass before claiming "done".
 
-No application code changes are expected except the one open item: if `/healthz` doesn't exist, add it. All other app behavior (DB connection, env wiring, default admin seed) is already prod-ready in the existing source.
+The only application code change expected in Phase A is the `/healthz` endpoint (Task 2.11 prerequisite — create `HealthController` with an unauthenticated `@Get('healthz')` route). All other app behavior (DB connection, env wiring, default admin seed) is already prod-ready in the existing source.
