@@ -28,9 +28,9 @@ export default function PasswordField({
 
   return (
     <div>
-      <label htmlFor={id} className="block text-sm font-medium text-gray-700">
+      <label htmlFor={id} className="block text-sm font-medium text-body">
         {label}
-        {required && <span className="text-stamp"> *</span>}
+        {required && <span className="text-chart-2"> *</span>}
       </label>
       <div className="relative mt-1">
         <input
@@ -43,19 +43,19 @@ export default function PasswordField({
           autoFocus={autoFocus}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="block w-full rounded-md border border-gray-300 px-3 py-2 pr-10 text-sm focus:border-ink focus:outline-none focus:ring-1 focus:ring-ink"
+          className="block h-10 w-full rounded-input border border-border/80 bg-surface px-3 pr-10 text-sm text-fieldValue focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
         />
         <button
           type="button"
           onClick={() => setShow((s) => !s)}
           aria-label={show ? 'Hide password' : 'Show password'}
           tabIndex={-1}
-          className="absolute inset-y-0 right-0 flex items-center px-3 text-xs font-medium text-gray-500 hover:text-ink"
+          className="absolute inset-y-0 right-0 flex items-center px-3 text-xs font-medium text-body hover:text-primary"
         >
           {show ? 'Hide' : 'Show'}
         </button>
       </div>
-      {hint && <p className="mt-1 text-xs text-gray-500">{hint}</p>}
+      {hint && <p className="mt-1 text-xs text-body">{hint}</p>}
     </div>
   );
 }
