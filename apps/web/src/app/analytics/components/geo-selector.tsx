@@ -25,11 +25,18 @@ function Spinner() {
   );
 }
 
-function getColor(rate: number): string {
-  if (rate >= 80) return '#22c55e';
-  if (rate >= 50) return '#eab308';
-  if (rate >= 20) return '#f97316';
-  return '#ef4444';
+interface RateColor {
+  /** Solid swatch / text color (rgb() equivalents of Tailwind built-ins). */
+  solid: string;
+  /** Translucent badge background (~13%, matching the old 8-digit hex alpha). */
+  tinted: string;
+}
+
+function getRateColor(rate: number): RateColor {
+  if (rate >= 80) return { solid: 'rgb(34 197 94)', tinted: 'rgb(34 197 94 / 0.13)' }; // green-500
+  if (rate >= 50) return { solid: 'rgb(234 179 8)', tinted: 'rgb(234 179 8 / 0.13)' }; // yellow-500
+  if (rate >= 20) return { solid: 'rgb(249 115 22)', tinted: 'rgb(249 115 22 / 0.13)' }; // orange-500
+  return { solid: 'rgb(239 68 68)', tinted: 'rgb(239 68 68 / 0.13)' }; // red-500
 }
 
 function SelectorItem({
@@ -41,21 +48,22 @@ function SelectorItem({
   completionRate: number;
   onClick: () => void;
 }) {
+  const { solid, tinted } = getRateColor(completionRate);
   return (
     <button
       onClick={onClick}
-      className="flex w-full items-center gap-3 rounded-lg border border-gray-200 px-4 py-3 text-left transition-colors hover:border-[#1B3A5C] hover:bg-blue-50 active:bg-blue-100"
+      className="flex w-full items-center gap-3 rounded-lg border border-gray-200 px-4 py-3 text-left transition-colors hover:border-ink hover:bg-blue-50 active:bg-blue-100"
     >
       <span
         className="h-10 w-1.5 shrink-0 rounded-full"
-        style={{ backgroundColor: getColor(completionRate) }}
+        style={{ backgroundColor: solid }}
       />
       <span className="flex-1 text-sm font-medium text-gray-800">{name}</span>
       <span
         className="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums"
         style={{
-          backgroundColor: `${getColor(completionRate)}20`,
-          color: getColor(completionRate),
+          backgroundColor: tinted,
+          color: solid,
         }}
       >
         {completionRate}%

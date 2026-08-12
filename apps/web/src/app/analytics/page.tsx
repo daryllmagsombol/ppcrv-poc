@@ -25,31 +25,31 @@ export default function AnalyticsPage() {
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-8">
-      <h1 className="mb-6 font-serif text-2xl font-bold text-[#1B3A5C]">
+      <h1 className="mb-6 font-serif text-2xl font-bold text-ink">
         Election Analytics
       </h1>
 
       {/* Breadcrumb */}
       <div className="mb-4 flex items-center gap-2 text-sm text-gray-600">
-        <button onClick={goToNational} className="hover:text-[#1B3A5C] hover:underline">
+        <button onClick={goToNational} className="hover:text-ink hover:underline">
           National
         </button>
         {geoSelection.region && (
           <>
             <span>/</span>
-            <span className="font-medium text-[#1B3A5C]">{geoSelection.region}</span>
+            <span className="font-medium text-ink">{geoSelection.region}</span>
           </>
         )}
         {geoSelection.province && (
           <>
             <span>/</span>
-            <span className="font-medium text-[#1B3A5C]">{geoSelection.province}</span>
+            <span className="font-medium text-ink">{geoSelection.province}</span>
           </>
         )}
         {geoSelection.city && (
           <>
             <span>/</span>
-            <span className="font-medium text-[#1B3A5C]">{geoSelection.city}</span>
+            <span className="font-medium text-ink">{geoSelection.city}</span>
           </>
         )}
       </div>
@@ -65,7 +65,7 @@ export default function AnalyticsPage() {
         <div className="space-y-6">
           {/* Map View */}
           <div className="rounded-lg border border-gray-200 bg-white p-4">
-            <h2 className="mb-3 font-serif text-lg font-semibold text-[#1B3A5C]">Map View</h2>
+            <h2 className="mb-3 font-serif text-lg font-semibold text-ink">Map View</h2>
             <p className="mb-2 text-xs text-gray-400">
               Tap a region on the map to drill down, or use the list below.
             </p>
@@ -106,7 +106,7 @@ export default function AnalyticsPage() {
           {/* Vote Share Chart */}
           <div className="rounded-lg border border-gray-200 bg-white p-4">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="font-serif text-lg font-semibold text-[#1B3A5C]">
+              <h2 className="font-serif text-lg font-semibold text-ink">
                 Vote Share {voteShare?.contestName ? `- ${voteShare.contestName}` : ''}
               </h2>
             </div>
@@ -122,7 +122,7 @@ export default function AnalyticsPage() {
 
           {/* Undervote Panel */}
           <div className="rounded-lg border border-gray-200 bg-white p-4">
-            <h2 className="mb-3 font-serif text-lg font-semibold text-[#1B3A5C]">
+            <h2 className="mb-3 font-serif text-lg font-semibold text-ink">
               Under / Over Vote Analysis
             </h2>
             <UndervotePanel data={undervotes} loading={chartLoading} />

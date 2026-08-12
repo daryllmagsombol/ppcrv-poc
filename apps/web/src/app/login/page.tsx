@@ -71,7 +71,7 @@ function LoginForm() {
   return (
     <main className="mx-auto flex min-h-[calc(100vh-3.5rem)] max-w-md flex-col justify-center px-4 py-10">
       <div className="rounded-lg border border-gray-200 bg-white p-8 shadow-sm">
-        <h1 className="font-serif text-2xl font-bold text-[#1B3A5C]">Volunteer Login</h1>
+        <h1 className="font-serif text-2xl font-bold text-ink">Volunteer Login</h1>
         <p className="mt-1 text-sm text-gray-600">
           Sign in to validate precincts and compare VCM receipts.
         </p>
@@ -89,7 +89,7 @@ function LoginForm() {
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-[#1B3A5C] focus:outline-none focus:ring-1 focus:ring-[#1B3A5C]"
+              className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-ink focus:outline-none focus:ring-1 focus:ring-ink"
             />
           </div>
 
@@ -102,7 +102,7 @@ function LoginForm() {
           />
 
           {error && (
-            <p className="rounded-md bg-[#C41E3A]/10 px-3 py-2 text-sm text-[#C41E3A]" role="alert">
+            <p className="rounded-md bg-stamp/10 px-3 py-2 text-sm text-stamp" role="alert">
               {error}
             </p>
           )}
@@ -110,7 +110,7 @@ function LoginForm() {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-md bg-[#1B3A5C] px-4 py-2 text-sm font-semibold text-white hover:bg-[#16315A] disabled:opacity-60"
+            className="w-full rounded-md bg-ink px-4 py-2 text-sm font-semibold text-white hover:bg-title/90 disabled:opacity-60"
           >
             {submitting ? 'Signing in…' : 'Sign in'}
           </button>
@@ -118,7 +118,7 @@ function LoginForm() {
       </div>
 
       <p className="mt-6 text-center text-xs text-gray-500">
-        <Link href="/results" className="hover:text-[#1B3A5C]">
+        <Link href="/results" className="hover:text-ink">
           View public results →
         </Link>
       </p>

@@ -46,7 +46,7 @@ export default function UndervotePanel({ data, loading }: UndervotePanelProps) {
   return (
     <div>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <StatCard label="Total Votes Cast" value={formatNum(data.totalVotes)} color="text-[#1B3A5C]" />
+        <StatCard label="Total Votes Cast" value={formatNum(data.totalVotes)} color="text-ink" />
         <StatCard
           label="Undervotes"
           value={formatNum(data.totalUndervotes)}
