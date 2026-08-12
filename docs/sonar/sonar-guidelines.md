@@ -209,6 +209,32 @@ Choose key components that together uniquely identify the element. Common patter
 - Single unique field: `key={item.id}`
 - Composite: `` key={`${item.contest_code}-${item.candidate}`} ``
 
+**recharts gotcha:** A modified `<Cell key={index} .../>` inside `<Pie>` counts as **new code** on the branch — fixing the `fill` (e.g. swapping a hex literal for a token) re-attributes the old `key={index}` smell to the new code window and fails the quality gate. Prefer the recharts 3.x pattern below, which removes both the index key and the deprecated `Cell` component.
+
+### Deprecated recharts `Cell` component
+
+**Rule:** `typescript:S1874`
+
+**Detection:** Using `<Cell>` as a child of `<Pie>` (deprecated in recharts 3.x)
+
+**Fix — color sectors via per-data `fill`, no `Cell` at all:**
+```tsx
+// ❌ Wrong — Cell is deprecated AND key={index} triggers S6479
+<Pie data={topCandidates} dataKey="votes" ...>
+  {topCandidates.map((_, index) => (
+    <Cell key={index} fill={chartPalette[index % chartPalette.length]} />
+  ))}
+</Pie>
+
+// ✅ Correct — decorate each data entry with `fill`; recharts renders entry.fill
+const pieData = topCandidates.map((candidate, index) => ({
+  ...candidate,
+  fill: chartPalette[index % chartPalette.length],
+}));
+
+<Pie data={pieData} dataKey="votes" ... />
+```
+
 ### Avoid `role="link"` on non-anchor elements
 
 **Rule:** `Web:S6827`
@@ -249,5 +275,6 @@ Before pushing, verify:
 7. [ ] All `<label>` elements have `htmlFor` matching an `<input>` `id`
 8. [ ] No nested ternary operations in JSX — use helper functions
 9. [ ] No array index as React key — derive keys from data
-10. [ ] No `role="link"` on non-anchor elements — use `<a href>` or `<Link>`
-11. [ ] Use `globalThis` instead of `window` for browser globals
+10. [ ] No deprecated recharts `Cell` — color `<Pie>` slices via per-data `fill` instead
+11. [ ] No `role="link"` on non-anchor elements — use `<a href>` or `<Link>`
+12. [ ] Use `globalThis` instead of `window` for browser globals

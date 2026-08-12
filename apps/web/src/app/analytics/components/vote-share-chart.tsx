@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  PieChart, Pie, Cell, Legend,
+  PieChart, Pie,
 } from 'recharts';
 import { VoteShareResponse } from '../types';
 import { chartPalette } from '@/design-tokens';
@@ -37,6 +37,10 @@ export default function VoteShareChart({ data, loading }: VoteShareChartProps) {
   }
 
   const topCandidates = data.candidates.slice(0, 10);
+  const pieData = topCandidates.map((candidate, index) => ({
+    ...candidate,
+    fill: chartPalette[index % chartPalette.length],
+  }));
 
   return (
     <div>
@@ -85,7 +89,7 @@ export default function VoteShareChart({ data, loading }: VoteShareChartProps) {
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               <Pie
-                data={topCandidates}
+                data={pieData}
                 dataKey="votes"
                 nameKey="name"
                 cx="50%"
@@ -93,11 +97,7 @@ export default function VoteShareChart({ data, loading }: VoteShareChartProps) {
                 outerRadius={80}
                 label={({ name, percent }: any) => `${name} ${(percent * 100).toFixed(0)}%`}
                 labelLine={true}
-              >
-                {topCandidates.map((_, index) => (
-                  <Cell key={index} fill={chartPalette[index % chartPalette.length]} />
-                ))}
-              </Pie>
+              />
               <Tooltip
                 formatter={(value: any, _name: any, props: any) => [
                   `${typeof value === 'number' ? value.toLocaleString() : value} (${props.payload.percentage}%)`,
