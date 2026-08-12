@@ -34,7 +34,7 @@ export default function LoginPage() {
 
 function LoginFallback() {
   return (
-    <main className="mx-auto max-w-md px-4 py-10 text-sm text-gray-500">
+    <main className="mx-auto w-full px-4 py-10 text-sm text-body">
       Loading…
     </main>
   );
@@ -57,7 +57,7 @@ function LoginForm() {
       // may otherwise replay a stale middleware redirect (e.g. an earlier
       // /user-management → /login bounce cached while unauthenticated).
       const target = safeNext(searchParams.get('next'), user);
-      window.location.assign(target);
+      globalThis.location.assign(target);
     } catch (e: any) {
       if (e instanceof ApiError) {
         setError(e.message);
@@ -69,16 +69,16 @@ function LoginForm() {
   }
 
   return (
-    <main className="mx-auto flex min-h-[calc(100vh-3.5rem)] max-w-md flex-col justify-center px-4 py-10">
-      <div className="rounded-lg border border-gray-200 bg-white p-8 shadow-sm">
-        <h1 className="font-serif text-2xl font-bold text-ink">Volunteer Login</h1>
-        <p className="mt-1 text-sm text-gray-600">
+    <main className="flex min-h-[calc(100vh-76px)] w-full flex-col justify-center px-4 py-10">
+      <div className="mx-auto w-full max-w-[570px] rounded-card bg-surface p-4 shadow-card">
+        <h1 className="text-4xl font-extrabold text-primary">Volunteer Login</h1>
+        <p className="mt-1 text-lg text-body">
           Sign in to validate precincts and compare VCM receipts.
         </p>
 
         <form onSubmit={onSubmit} className="mt-6 space-y-4">
           <div>
-            <label htmlFor="username" className="block text-sm font-medium text-gray-700">
+            <label htmlFor="username" className="block text-sm font-medium text-body">
               Username
             </label>
             <input
@@ -89,7 +89,7 @@ function LoginForm() {
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-ink focus:outline-none focus:ring-1 focus:ring-ink"
+              className="mt-1 block h-10 w-full rounded-input border border-border/80 bg-surface px-3 text-sm text-fieldValue focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             />
           </div>
 
@@ -102,7 +102,7 @@ function LoginForm() {
           />
 
           {error && (
-            <p className="rounded-md bg-stamp/10 px-3 py-2 text-sm text-stamp" role="alert">
+            <p className="rounded-md bg-chart-2/10 px-3 py-2 text-sm text-chart-2" role="alert">
               {error}
             </p>
           )}
@@ -110,16 +110,17 @@ function LoginForm() {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-md bg-ink px-4 py-2 text-sm font-semibold text-white hover:bg-title/90 disabled:opacity-60"
+            className="min-h-[40px] w-full rounded-card border-2 border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-60"
           >
             {submitting ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
       </div>
 
-      <p className="mt-6 text-center text-xs text-gray-500">
-        <Link href="/results" className="hover:text-ink">
-          View public results →
+      <p className="mt-6 text-center text-xs text-body">
+        Want to see the public results?{' '}
+        <Link href="/results" className="text-primary hover:underline">
+          Click here
         </Link>
       </p>
     </main>

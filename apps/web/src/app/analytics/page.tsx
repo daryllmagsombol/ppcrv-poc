@@ -24,38 +24,38 @@ export default function AnalyticsPage() {
   }, [goToNational]);
 
   return (
-    <main className="mx-auto max-w-7xl px-4 py-8">
-      <h1 className="mb-6 font-serif text-2xl font-bold text-ink">
+    <main className="mx-auto max-w-7xl px-4 py-8 md:px-32">
+      <h1 className="mb-6 text-4xl font-extrabold text-primary">
         Election Analytics
       </h1>
 
-      {/* Breadcrumb */}
-      <div className="mb-4 flex items-center gap-2 text-sm text-gray-600">
-        <button onClick={goToNational} className="hover:text-ink hover:underline">
+      {/* Breadcrumb — flex-wrap so long geo names wrap instead of overflowing */}
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-body">
+        <button onClick={goToNational} className="hover:text-primary hover:underline">
           National
         </button>
         {geoSelection.region && (
           <>
             <span>/</span>
-            <span className="font-medium text-ink">{geoSelection.region}</span>
+            <span className="font-medium text-title">{geoSelection.region}</span>
           </>
         )}
         {geoSelection.province && (
           <>
             <span>/</span>
-            <span className="font-medium text-ink">{geoSelection.province}</span>
+            <span className="font-medium text-title">{geoSelection.province}</span>
           </>
         )}
         {geoSelection.city && (
           <>
             <span>/</span>
-            <span className="font-medium text-ink">{geoSelection.city}</span>
+            <span className="font-medium text-title">{geoSelection.city}</span>
           </>
         )}
       </div>
 
       {error && (
-        <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+        <div className="mb-4 rounded-card bg-red-50 p-3 text-sm text-red-700">
           {error}
         </div>
       )}
@@ -64,9 +64,9 @@ export default function AnalyticsPage() {
         {/* Left column: map + selector */}
         <div className="space-y-6">
           {/* Map View */}
-          <div className="rounded-lg border border-gray-200 bg-white p-4">
-            <h2 className="mb-3 font-serif text-lg font-semibold text-ink">Map View</h2>
-            <p className="mb-2 text-xs text-gray-400">
+          <div className="rounded-card bg-surface p-4 shadow-card">
+            <h2 className="mb-3 text-2xl font-bold text-title">Map View</h2>
+            <p className="mb-2 text-xs text-legend">
               Tap a region on the map to drill down, or use the list below.
             </p>
             <MapView
@@ -80,7 +80,7 @@ export default function AnalyticsPage() {
               onSelectCity={(reg, prv, city) => selectCity(reg, prv, city)}
               onBack={goToNational}
             />
-            <div className="mt-3 text-xs text-gray-500">
+            <div className="mt-3 text-xs text-body">
               {geoSelection.level === 'national' && `${regionStatuses.length} regions loaded`}
               {geoSelection.level === 'region' && `${provinceStatuses.length} provinces loaded`}
               {geoSelection.level === 'province' && `${cityStatuses.length} cities loaded`}
@@ -88,7 +88,7 @@ export default function AnalyticsPage() {
           </div>
 
           {/* Geography Selector (touch-friendly list) */}
-          <div className="rounded-lg border border-gray-200 bg-white p-4">
+          <div className="rounded-card bg-surface p-4 shadow-card">
             <GeoSelector
               loading={geoLoading}
               geoSelection={geoSelection}
@@ -104,9 +104,9 @@ export default function AnalyticsPage() {
 
         <div className="space-y-6">
           {/* Vote Share Chart */}
-          <div className="rounded-lg border border-gray-200 bg-white p-4">
+          <div className="rounded-card bg-surface p-4 shadow-card">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="font-serif text-lg font-semibold text-ink">
+              <h2 className="text-2xl font-bold text-title">
                 Vote Share {voteShare?.contestName ? `- ${voteShare.contestName}` : ''}
               </h2>
             </div>
@@ -121,8 +121,8 @@ export default function AnalyticsPage() {
           </div>
 
           {/* Undervote Panel */}
-          <div className="rounded-lg border border-gray-200 bg-white p-4">
-            <h2 className="mb-3 font-serif text-lg font-semibold text-ink">
+          <div className="rounded-card bg-surface p-4 shadow-card">
+            <h2 className="mb-3 text-2xl font-bold text-title">
               Under / Over Vote Analysis
             </h2>
             <UndervotePanel data={undervotes} loading={chartLoading} />

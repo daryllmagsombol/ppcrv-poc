@@ -249,7 +249,7 @@ export function QRScanner({
            parent page's px-4 horizontal padding (2 × 16px). */}
       <div className="relative w-full" ref={containerRef}>
         <div
-          className="qr-viewfinder overflow-hidden rounded-lg border-2 border-ink bg-black"
+          className="qr-viewfinder overflow-hidden rounded-card border-2 border-title bg-black"
           style={{
             width: 'min(calc(100vw - 32px), 448px)',
             height: 'min(calc(100vw - 32px), 448px)',
@@ -288,8 +288,8 @@ export function QRScanner({
 
         {/* Spinner overlay while camera is starting */}
         {scanning && !camera.ready && !camera.error && !detectedText && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center rounded-lg bg-black/50">
-            <div className="h-8 w-8 animate-spin rounded-full border-4 border-field border-t-ballot" />
+          <div className="absolute inset-0 z-20 flex items-center justify-center rounded-card bg-black/50">
+            <div className="h-8 w-8 animate-spin rounded-full border-4 border-border border-t-primary" />
           </div>
         )}
 
@@ -327,7 +327,7 @@ export function QRScanner({
             {showBack && (
               <button
                 onClick={onBack}
-                className="min-h-[44px] min-w-[44px] flex-1 rounded-lg border border-gray-400 px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-100"
+                className="min-h-[44px] min-w-[44px] flex-1 rounded-card border border-border px-3 py-2 text-sm text-title transition hover:bg-zebra"
                 type="button"
                 aria-label="Go back to previous QR slot"
               >
@@ -336,21 +336,21 @@ export function QRScanner({
             )}
             <button
               onClick={handleConfirm}
-              className="min-h-[44px] flex-[2] rounded-lg bg-green-700 px-5 py-2 text-sm font-semibold text-white transition hover:bg-green-800"
+              className="min-h-[44px] flex-[2] rounded-card bg-primary border-2 border-primary px-5 py-2 text-xs font-semibold text-white transition hover:opacity-90"
               type="button"
             >
               {confirmLabel || 'Confirm'}
             </button>
             <button
               onClick={handleRescan}
-              className="min-h-[44px] min-w-[44px] flex-1 rounded-lg border border-gray-400 px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-100"
+              className="min-h-[44px] min-w-[44px] flex-1 rounded-card border border-border px-3 py-2 text-sm text-title transition hover:bg-zebra"
               type="button"
             >
               Re-scan
             </button>
           </div>
         ) : scanning ? (
-          <p role="status" className="text-sm text-gray-500">
+          <p role="status" className="text-sm text-body">
             {!camera.ready && !camera.error && 'Starting camera...'}
             {camera.ready && 'Point camera at QR code on VCM receipt'}
           </p>

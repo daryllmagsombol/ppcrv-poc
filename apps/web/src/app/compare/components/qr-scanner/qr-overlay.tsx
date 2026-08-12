@@ -35,7 +35,7 @@ export function QrOverlay({ state, pointsRef, cameraSize, viewSize }: QrOverlayP
     let phase = 0;
     let lastState: OverlayState | null = null;
     // Cached DPR + canvas size — recomputed only when container resizes
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
     let cw = 0;
     let ch = 0;
     // Cached search-line gradient (only Y depends on phase — recompute lazily)
@@ -45,7 +45,7 @@ export function QrOverlay({ state, pointsRef, cameraSize, viewSize }: QrOverlayP
     let lastSignature = '';
 
     const resize = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
       const vs = viewSizeRef.current;
       cw = Math.max(1, Math.floor(vs.width * dpr));
       ch = Math.max(1, Math.floor(vs.height * dpr));

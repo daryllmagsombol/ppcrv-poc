@@ -91,11 +91,11 @@ export default function PrecinctDetailPage() {
 
   if (loading) {
     return (
-      <main className="mx-auto max-w-3xl px-4 py-8">
-        <Link href="/validate" className="mb-6 inline-block text-sm text-ink hover:underline">
+      <main className="mx-auto max-w-3xl px-4 py-8 md:px-32">
+        <Link href="/validate" className="mb-6 inline-flex min-h-[40px] items-center text-sm text-primary hover:underline">
           &larr; Back to Precinct Validation
         </Link>
-        <div className="rounded border border-gray-200 bg-ballot p-8 text-center text-sm text-gray-500">
+        <div className="rounded-card border border-border bg-surface p-4 text-center text-sm text-body sm:p-8">
           Loading precinct details...
         </div>
       </main>
@@ -104,11 +104,11 @@ export default function PrecinctDetailPage() {
 
   if (error) {
     return (
-      <main className="mx-auto max-w-3xl px-4 py-8">
-        <Link href="/validate" className="mb-6 inline-block text-sm text-ink hover:underline">
+      <main className="mx-auto max-w-3xl px-4 py-8 md:px-32">
+        <Link href="/validate" className="mb-6 inline-flex min-h-[40px] items-center text-sm text-primary hover:underline">
           &larr; Back to Precinct Validation
         </Link>
-        <div className="rounded border border-red-200 bg-red-50 p-6 text-center">
+        <div className="rounded-card border border-red-200 bg-red-50 p-4 text-center sm:p-6">
           <p className="font-semibold text-red-700">{error}</p>
         </div>
       </main>
@@ -120,24 +120,24 @@ export default function PrecinctDetailPage() {
   }
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-8">
-      <Link href="/validate" className="mb-6 inline-block text-sm text-ink hover:underline">
+    <main className="mx-auto max-w-3xl px-4 py-8 md:px-32">
+      <Link href="/validate" className="mb-6 inline-flex min-h-[40px] items-center text-sm text-primary hover:underline">
         &larr; Back to Precinct Validation
       </Link>
 
       <div className="mb-6">
-        <h1 className="font-serif text-2xl font-bold text-ink">
+        <h1 className="text-4xl font-extrabold text-primary">
           Precinct {data.precinct_id}
         </h1>
-        <p className="mt-1 text-sm text-gray-500">{geoBreadcrumb(data)}</p>
+        <p className="mt-1 text-lg text-body">{geoBreadcrumb(data)}</p>
       </div>
 
       {data.scan_records.length === 0 ? (
-        <div className="rounded border border-gray-200 bg-ballot p-8 text-center">
-          <p className="text-sm text-gray-500">Precinct not scanned yet</p>
+        <div className="rounded-card border border-border bg-surface p-4 text-center shadow-card sm:p-8">
+          <p className="text-sm text-body">Precinct not scanned yet</p>
           <Link
             href="/compare"
-            className="mt-4 inline-block rounded bg-ink px-4 py-2 text-sm font-semibold text-ballot hover:bg-title/90"
+            className="mt-4 inline-flex min-h-[40px] items-center rounded-card border-2 border-primary bg-primary px-4 py-2 text-xs font-semibold text-surface hover:opacity-90"
           >
             Go to Compare
           </Link>
@@ -147,14 +147,14 @@ export default function PrecinctDetailPage() {
           {data.scan_records.map((record, i) => (
             <div
               key={record.id}
-              className="rounded border border-gray-200 bg-ballot p-4"
+              className="rounded-card border border-border bg-surface p-4 shadow-card"
             >
-              <div className="mb-3 flex items-center justify-between">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <span className="text-sm font-semibold text-ink">
+                  <span className="text-sm font-semibold text-title">
                     Scan {i + 1} of {data.scan_records.length}
                   </span>
-                  <span className="ml-3 text-xs text-gray-500">
+                  <span className="ml-3 text-xs text-body">
                     {record.scanned_by ? `by ${record.scanned_by}` : 'Unknown'}
                     {' · '}
                     {formatDate(record.scanned_at)}
@@ -172,9 +172,10 @@ export default function PrecinctDetailPage() {
               </div>
 
               {record.has_discrepancy && record.discrepancy_details && record.discrepancy_details.length > 0 ? (
-                <table className="w-full text-sm">
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[560px] text-sm">
                   <thead>
-                    <tr className="border-b border-gray-200 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+                    <tr className="border-b border-divider text-left text-xs font-semibold uppercase tracking-wide text-body">
                       <th className="py-2 pr-2">Contest</th>
                       <th className="py-2 pr-2">Candidate</th>
                       <th className="py-2 pr-2 text-right">QR Votes</th>
@@ -186,8 +187,8 @@ export default function PrecinctDetailPage() {
                     {record.discrepancy_details.map((d) => {
                       const diff = d.qr_votes - d.db_votes;
                       return (
-                        <tr key={`${d.contest_code}-${d.candidate}`} className="border-b border-gray-100">
-                          <td className="py-1.5 pr-2 text-xs text-gray-600">{d.contest_name}</td>
+                        <tr key={`${d.contest_code}-${d.candidate}`} className="border-b border-divider">
+                          <td className="py-1.5 pr-2 text-xs text-body">{d.contest_name}</td>
                           <td className="py-1.5 pr-2 font-mono text-xs">{d.candidate}</td>
                           <td className="py-1.5 pr-2 text-right font-mono text-xs tabular-nums">
                             {d.qr_votes.toLocaleString()}
@@ -205,8 +206,9 @@ export default function PrecinctDetailPage() {
                     })}
                   </tbody>
                 </table>
+                </div>
               ) : (
-                <p className="text-xs text-gray-400">No discrepancy details recorded.</p>
+                <p className="text-xs text-legend">No discrepancy details recorded.</p>
               )}
             </div>
           ))}

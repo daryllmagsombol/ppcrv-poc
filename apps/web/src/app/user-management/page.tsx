@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, FormEvent } from 'react';
+import { useState, useEffect, useCallback, useId, FormEvent } from 'react';
 import {
   listUsers,
   createUser,
@@ -43,6 +43,7 @@ export default function UserManagementPage() {
   const [newPassword, setNewPassword] = useState('');
   const [resetError, setResetError] = useState<string | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
+  const roleSelectId = useId();
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -90,7 +91,7 @@ export default function UserManagementPage() {
   async function onToggleStatus(u: UserRow) {
     const nextActive = !u.is_active;
     if (
-      !window.confirm(
+      !globalThis.confirm(
         `${nextActive ? 'Activate' : 'Deactivate'} user “${u.username}”?` +
           (nextActive ? '' : ' They will be signed out immediately.'),
       )
@@ -101,7 +102,7 @@ export default function UserManagementPage() {
       await toggleUserStatus(u.id, nextActive);
       await loadUsers();
     } catch (e: any) {
-      window.alert(e instanceof ApiError ? e.message : 'Update failed.');
+      globalThis.alert(e instanceof ApiError ? e.message : 'Update failed.');
     }
   }
 
@@ -118,7 +119,7 @@ export default function UserManagementPage() {
       await resetPassword(resetTarget.id, newPassword);
       setResetTarget(null);
       setNewPassword('');
-      window.alert('Password reset. The user will need to log in again.');
+      globalThis.alert('Password reset. The user will need to log in again.');
       await loadUsers();
     } catch (e: any) {
       setResetError(e instanceof ApiError ? e.message : 'Reset failed.');
@@ -128,10 +129,10 @@ export default function UserManagementPage() {
   }
 
   return (
-    <main className="mx-auto max-w-7xl px-4 py-8">
+    <main className="mx-auto max-w-7xl px-4 py-8 md:px-32">
       <header className="mb-6">
-        <h1 className="font-serif text-2xl font-bold text-ink">User Management</h1>
-        <p className="mt-1 text-sm text-gray-600">
+        <h1 className="text-4xl font-extrabold text-primary">User Management</h1>
+        <p className="mt-1 text-sm text-body">
           Add volunteers, reset forgotten passwords, and activate or deactivate accounts.
           {me && (
             <>
@@ -142,8 +143,8 @@ export default function UserManagementPage() {
       </header>
 
       {/* Add volunteer card */}
-      <section className="mb-8 rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
-        <h2 className="font-serif text-lg font-semibold text-ink">Add User</h2>
+      <section className="mb-8 rounded-card border border-border bg-surface p-4 shadow-card sm:p-6">
+        <h2 className="text-2xl font-bold text-primary">Add User</h2>
         <form onSubmit={onAdd} className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field
             label="Username"
@@ -178,13 +179,14 @@ export default function UserManagementPage() {
             hint="Optional"
           />
           <div>
-            <label className="block text-sm font-medium text-gray-700">Role</label>
+            <label htmlFor={roleSelectId} className="block text-sm font-medium text-body">Role</label>
             <select
+              id={roleSelectId}
               value={form.role}
               onChange={(e) =>
                 setForm({ ...form, role: e.target.value as WebUserRole })
               }
-              className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-ink focus:outline-none"
+              className="mt-1 block h-10 w-full rounded-input border border-border/80 bg-surface px-3 text-sm text-fieldValue focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             >
               <option value={WebUserRole.VOLUNTEER}>Volunteer</option>
               <option value={WebUserRole.ADMIN}>Admin</option>
@@ -202,12 +204,12 @@ export default function UserManagementPage() {
           </div>
 
           {formError && (
-            <p className="sm:col-span-2 rounded-md bg-stamp/10 px-3 py-2 text-sm text-stamp">
+            <p className="sm:col-span-2 rounded-md bg-chart-2/10 px-3 py-2 text-sm text-chart-2">
               {formError}
             </p>
           )}
           {formOk && (
-            <p className="sm:col-span-2 rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+            <p className="sm:col-span-2 rounded-md bg-chart-1/10 px-3 py-2 text-sm text-chart-1">
               {formOk}
             </p>
           )}
@@ -216,7 +218,7 @@ export default function UserManagementPage() {
             <button
               type="submit"
               disabled={formBusy}
-              className="rounded-md bg-ink px-4 py-2 text-sm font-semibold text-white hover:bg-title/90 disabled:opacity-60"
+              className="min-h-[40px] rounded-card border-2 border-primary bg-primary px-4 py-2 text-xs font-semibold text-surface hover:opacity-90 disabled:opacity-60"
             >
               {formBusy ? 'Creating…' : 'Create User'}
             </button>
@@ -225,60 +227,60 @@ export default function UserManagementPage() {
       </section>
 
       {/* Users table */}
-      <section className="rounded-lg border border-gray-200 bg-white shadow-sm">
-        <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
-          <h2 className="font-serif text-lg font-semibold text-ink">
+      <section className="overflow-hidden rounded-card border border-border bg-surface shadow-card">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-divider px-4 py-4 sm:px-6">
+          <h2 className="text-2xl font-bold text-primary">
             Registered Users
           </h2>
-          <span className="text-sm text-gray-500">
+          <span className="text-sm text-body">
             {loading ? 'Loading…' : `${rows.length} of ${total} shown`}
           </span>
         </div>
 
         {listError && (
-          <p className="px-4 py-3 text-sm text-stamp">{listError}</p>
+          <p className="px-4 py-3 text-sm text-chart-2">{listError}</p>
         )}
 
         <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200 text-sm">
-            <thead className="bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
-              <tr>
-                <th className="px-4 py-2 font-semibold">Name</th>
-                <th className="px-4 py-2 font-semibold">Username</th>
-                <th className="px-4 py-2 font-semibold">Email</th>
-                <th className="px-4 py-2 font-semibold">Role</th>
-                <th className="px-4 py-2 font-semibold">Status</th>
-                <th className="px-4 py-2 font-semibold">Last Login</th>
-                <th className="px-4 py-2 font-semibold">Actions</th>
+          <table className="w-full min-w-[1000px] text-sm">
+            <thead>
+              <tr className="bg-primary text-left text-base font-medium text-surface">
+                <th className="px-6 py-6">Name</th>
+                <th className="px-6 py-6">Username</th>
+                <th className="px-6 py-6">Email</th>
+                <th className="px-6 py-6">Role</th>
+                <th className="px-6 py-6">Status</th>
+                <th className="px-6 py-6">Last Login</th>
+                <th className="px-6 py-6">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100">
+            <tbody>
               {rows.map((u) => (
-                <tr key={u.id} className={u.is_active ? '' : 'bg-gray-50 text-gray-400'}>
-                  <td className="px-4 py-2">
+                <tr key={u.id} className={rowClass(u)}>
+                  <td className="px-6 py-6 text-base font-semibold text-title">
                     {u.first_name} {u.middle_initial ? `${u.middle_initial} ` : ''}{u.last_name}
                   </td>
-                  <td className="px-4 py-2 font-mono">{u.username}</td>
-                  <td className="px-4 py-2">{u.email}</td>
-                  <td className="px-4 py-2">
+                  <td className="px-6 py-6 font-mono text-base text-body">{u.username}</td>
+                  <td className="px-6 py-6 text-base text-body">{u.email}</td>
+                  <td className="px-6 py-6">
                     <Badge tone={u.role === WebUserRole.ADMIN ? 'admin' : 'volunteer'}>
                       {u.role}
                     </Badge>
                   </td>
-                  <td className="px-4 py-2">
+                  <td className="px-6 py-6">
                     <Badge tone={u.is_active ? 'active' : 'inactive'}>
                       {u.is_active ? 'Active' : 'Inactive'}
                     </Badge>
                   </td>
-                  <td className="px-4 py-2">
+                  <td className="px-6 py-6 text-base tabular-nums text-body">
                     {u.last_login_at
                       ? new Date(u.last_login_at).toLocaleString()
                       : '—'}
                   </td>
-                  <td className="px-4 py-2 space-x-2 whitespace-nowrap">
+                  <td className="px-6 py-6 space-x-2 whitespace-nowrap">
                     <button
                       onClick={() => onToggleStatus(u)}
-                      className="rounded border border-gray-300 px-2 py-1 text-xs hover:bg-gray-100"
+                      className="min-h-[40px] rounded-input border border-border bg-surface px-2 py-1 text-xs font-semibold text-primary hover:bg-zebra"
                     >
                       {u.is_active ? 'Deactivate' : 'Activate'}
                     </button>
@@ -288,7 +290,7 @@ export default function UserManagementPage() {
                         setNewPassword('');
                         setResetError(null);
                       }}
-                      className="rounded border border-gray-300 px-2 py-1 text-xs hover:bg-gray-100"
+                      className="min-h-[40px] rounded-input border border-border bg-surface px-2 py-1 text-xs font-semibold text-primary hover:bg-zebra"
                     >
                       Reset Password
                     </button>
@@ -297,7 +299,7 @@ export default function UserManagementPage() {
               ))}
               {!loading && rows.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-4 py-6 text-center text-gray-500">
+                  <td colSpan={7} className="px-6 py-6 text-center text-base text-body">
                     No users found.
                   </td>
                 </tr>
@@ -307,19 +309,19 @@ export default function UserManagementPage() {
         </div>
 
         {total > limit && (
-          <div className="flex items-center justify-between border-t border-gray-200 px-4 py-3 text-sm">
+          <div className="flex items-center justify-between border-t border-divider px-4 py-4 text-sm sm:px-6">
             <button
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               disabled={page <= 1}
-              className="rounded border border-gray-300 px-3 py-1 disabled:opacity-50"
+              className="min-h-[40px] rounded-input border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-primary hover:bg-zebra disabled:opacity-50"
             >
               Previous
             </button>
-            <span>Page {page}</span>
+            <span className="text-sm text-body">Page {page}</span>
             <button
               onClick={() => setPage((p) => p + 1)}
               disabled={rows.length < limit}
-              className="rounded border border-gray-300 px-3 py-1 disabled:opacity-50"
+              className="min-h-[40px] rounded-input border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-primary hover:bg-zebra disabled:opacity-50"
             >
               Next
             </button>
@@ -327,14 +329,14 @@ export default function UserManagementPage() {
         )}
       </section>
 
-      {/* Reset-password modal */}
+      {/* Reset-password modal — scrollable when content exceeds a small viewport */}
       {resetTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
-          <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
-            <h3 className="font-serif text-lg font-semibold text-ink">
+        <div className="fixed inset-0 z-50 flex overflow-y-auto bg-scrim px-4 py-6">
+          <div className="m-auto w-full max-w-md rounded-card bg-surface p-4 shadow-card sm:p-6">
+            <h3 className="text-2xl font-bold text-primary">
               Reset password for {resetTarget.username}
             </h3>
-            <p className="mt-1 text-sm text-gray-600">
+            <p className="mt-1 text-sm text-body">
               The user will be signed out everywhere and must log in with the new password.
             </p>
             <form onSubmit={onResetPassword} className="mt-4 space-y-3">
@@ -347,22 +349,22 @@ export default function UserManagementPage() {
                 hint="Minimum 12 characters."
               />
               {resetError && (
-                <p className="rounded-md bg-stamp/10 px-3 py-2 text-sm text-stamp">
+                <p className="rounded-md bg-chart-2/10 px-3 py-2 text-sm text-chart-2">
                   {resetError}
                 </p>
               )}
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setResetTarget(null)}
-                  className="rounded border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-100"
+                  className="min-h-[40px] rounded-card border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-body hover:bg-zebra"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={resetBusy}
-                  className="rounded bg-ink px-3 py-1.5 text-sm font-semibold text-white hover:bg-title/90 disabled:opacity-60"
+                  className="min-h-[40px] rounded-card border-2 border-primary bg-primary px-4 py-2 text-xs font-semibold text-surface hover:opacity-90 disabled:opacity-60"
                 >
                   {resetBusy ? 'Resetting…' : 'Reset Password'}
                 </button>
@@ -373,6 +375,13 @@ export default function UserManagementPage() {
       )}
     </main>
   );
+}
+
+// §5.4 rows: alternating surface/zebra with a divider bottom; inactive
+// accounts are de-emphasized (zebra bg + muted text).
+function rowClass(u: UserRow): string {
+  if (!u.is_active) return 'border-b border-divider bg-zebra text-body';
+  return 'border-b border-divider even:bg-zebra hover:bg-zebra';
 }
 
 function Field({
@@ -390,20 +399,22 @@ function Field({
   required?: boolean;
   hint?: string;
 }) {
+  const id = useId();
   return (
     <div>
-      <label className="block text-sm font-medium text-gray-700">
+      <label htmlFor={id} className="block text-sm font-medium text-body">
         {label}
-        {required && <span className="text-stamp"> *</span>}
+        {required && <span className="text-chart-2"> *</span>}
       </label>
       <input
+        id={id}
         type={type}
         value={value}
         required={required}
         onChange={(e) => onChange(e.target.value)}
-        className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-ink focus:outline-none focus:ring-1 focus:ring-ink"
+        className="mt-1 block h-10 w-full rounded-input border border-border/80 bg-surface px-3 text-sm text-fieldValue focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
       />
-      {hint && <p className="mt-1 text-xs text-gray-500">{hint}</p>}
+      {hint && <p className="mt-1 text-xs text-body">{hint}</p>}
     </div>
   );
 }
@@ -416,10 +427,10 @@ function Badge({
   children: React.ReactNode;
 }) {
   const map: Record<string, string> = {
-    admin: 'bg-ink/10 text-ink',
-    volunteer: 'bg-emerald-50 text-emerald-700',
-    active: 'bg-emerald-50 text-emerald-700',
-    inactive: 'bg-stamp/10 text-stamp',
+    admin: 'bg-primary/10 text-primary',
+    volunteer: 'bg-zebra text-body',
+    active: 'bg-chart-1/10 text-chart-1',
+    inactive: 'bg-zebra text-body',
   };
   return (
     <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${map[tone]}`}>

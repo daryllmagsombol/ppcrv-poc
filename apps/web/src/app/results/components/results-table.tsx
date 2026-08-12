@@ -25,38 +25,46 @@ interface ResultsTableProps {
 function ContestTable({ contest }: { contest: ContestGroup }) {
   return (
     <div className="mb-8">
-      <div className="mb-2 flex items-baseline gap-3">
-        <h2 className="font-serif text-lg font-bold text-ink">
+      <div className="mb-3 flex items-center gap-3">
+        {/* §3.3 type/section-title — Bold 32, colored primary */}
+        <h2 className="text-3xl font-bold text-primary">
           {contest.name}
         </h2>
-        <span className="rounded bg-field px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-ink">
+        <span className="rounded-card border border-divider bg-surface px-2 py-0.5 text-xs font-semibold text-body">
           {contest.category}
         </span>
       </div>
-      <table className="w-full border-t-2 border-b-2 border-ink">
-        <thead>
-          <tr className="text-left text-xs font-semibold uppercase tracking-widest text-ink">
-            <th className="px-4 py-3">Rank</th>
-            <th className="px-4 py-3">Candidate</th>
-            <th className="px-4 py-3">Party</th>
-            <th className="px-4 py-3 text-right">Votes</th>
-            <th className="px-4 py-3 text-right">%</th>
-          </tr>
-        </thead>
-        <tbody>
-          {contest.candidates.map((c) => (
-            // m8: Use unique key (code + rank + name) instead of rank-only
-            <tr key={`${contest.code}-${c.rank}-${c.name}`} className="even:bg-field">
-              <td className="px-4 py-2 font-mono text-sm">{c.rank}</td>
-              <td className="px-4 py-2 font-sans text-sm font-medium text-ink">{c.name}</td>
-              <td className="px-4 py-2 font-mono text-xs text-gray-600">{c.party}</td>
-              <td className="px-4 py-2 text-right font-mono text-sm tabular-nums">{c.votes.toLocaleString()}</td>
-              <td className="px-4 py-2 text-right font-mono text-sm tabular-nums">{c.percentage}%</td>
+      {/* §5.4 results table: card container, primary header band (radius 8 top-only).
+           overflow-x-auto lets the 5-column table scroll horizontally on mobile. */}
+      <div className="overflow-x-auto rounded-card border border-border bg-surface shadow-card">
+        <table className="w-full min-w-[600px]">
+          <thead>
+            <tr className="bg-primary text-left text-base font-medium text-surface">
+              <th className="px-6 py-6">Rank</th>
+              <th className="px-6 py-6">Candidate</th>
+              <th className="px-6 py-6">Party</th>
+              <th className="px-6 py-6 text-right">Votes</th>
+              <th className="px-6 py-6 text-right">%</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-      <div className="mt-1 text-right text-xs text-gray-500">
+          </thead>
+          <tbody>
+            {contest.candidates.map((c) => (
+              // m8: Use unique key (code + rank + name) instead of rank-only
+              <tr
+                key={`${contest.code}-${c.rank}-${c.name}`}
+                className="border-b border-divider even:bg-zebra"
+              >
+                <td className="px-6 py-6 text-base tabular-nums text-body">{c.rank}</td>
+                <td className="px-6 py-6 text-base font-semibold text-title">{c.name}</td>
+                <td className="px-6 py-6 text-base text-body">{c.party}</td>
+                <td className="px-6 py-6 text-right text-base tabular-nums text-body">{c.votes.toLocaleString()}</td>
+                <td className="px-6 py-6 text-right text-base tabular-nums text-body">{c.percentage}%</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-2 text-right text-xs text-body">
         Total votes: {contest.totalVotes.toLocaleString()}
       </div>
     </div>
@@ -68,8 +76,8 @@ export function ResultsTable({ contests, loading }: ResultsTableProps) {
   if (loading && contests.length > 0) {
     return (
       <div className="relative mt-6">
-        <div className="absolute inset-0 z-10 flex items-start justify-center bg-white/60 pt-12">
-          <div className="rounded bg-ink px-4 py-2 text-sm font-semibold text-ballot shadow">
+        <div className="absolute inset-0 z-10 flex items-start justify-center bg-surface/60 pt-12">
+          <div className="rounded-card bg-primary px-4 py-2 text-xs font-semibold text-surface shadow-card">
             Updating results...
           </div>
         </div>
@@ -84,7 +92,7 @@ export function ResultsTable({ contests, loading }: ResultsTableProps) {
 
   if (loading) {
     return (
-      <div className="mt-6 rounded border border-gray-200 bg-ballot p-8 text-center text-sm text-gray-500">
+      <div className="mt-6 rounded-card border border-border bg-surface p-4 text-center text-sm text-body shadow-card sm:p-8">
         Loading results...
       </div>
     );
@@ -92,7 +100,7 @@ export function ResultsTable({ contests, loading }: ResultsTableProps) {
 
   if (contests.length === 0) {
     return (
-      <div className="mt-6 rounded border border-gray-200 bg-ballot p-8 text-center text-sm text-gray-500">
+      <div className="mt-6 rounded-card border border-border bg-surface p-4 text-center text-sm text-body shadow-card sm:p-8">
         Select a contest to view results.
       </div>
     );

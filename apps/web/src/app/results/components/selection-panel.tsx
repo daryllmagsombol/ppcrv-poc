@@ -221,10 +221,11 @@ export function SelectionPanel({ onSelectionChange }: SelectionPanelProps) {
   }, [fetchContests]);
 
   return (
-    <div className="rounded border border-gray-200 bg-ballot">
+    // §5 card: white surface, radius 8, shadow/card
+    <div className="overflow-hidden rounded-card border border-border bg-surface shadow-card">
       <button
         onClick={() => setCollapsed(!collapsed)}
-        className="flex w-full items-center justify-between bg-ink px-4 py-3 text-sm font-semibold uppercase tracking-wider text-ballot"
+        className="flex w-full items-center justify-between bg-surface px-4 py-3 text-sm font-semibold text-title sm:px-6"
       >
         <span>SELECTION</span>
         {/* m6: Use Tailwind classes instead of inline style */}
@@ -233,7 +234,7 @@ export function SelectionPanel({ onSelectionChange }: SelectionPanelProps) {
         </span>
       </button>
       {!collapsed && (
-        <div className="px-4 py-2">
+        <div className="border-t border-divider px-4 py-4 sm:px-6">
           <CascadingDropdown
             label="REGION"
             options={regions.map(r => ({ value: r, label: r }))}
@@ -327,18 +328,20 @@ export function SelectionPanel({ onSelectionChange }: SelectionPanelProps) {
               placeholder={loadingContests ? 'Loading...' : 'Select Contest'}
             />
           )}
-          <div className="mt-3 flex justify-end gap-2 border-t border-gray-200 pt-3">
+          <div className="mt-4 flex justify-end gap-3 border-t border-divider pt-4">
+            {/* §5.2 CTA secondary variant: surface bg, primary text/border */}
             <button
               type="button"
               onClick={handleClear}
-              className="rounded border border-gray-400 px-3 py-1.5 text-sm font-semibold uppercase tracking-wider text-ink transition-colors hover:bg-gray-200 disabled:opacity-50"
+              className="min-h-[40px] rounded-card border-2 border-primary bg-surface px-3 py-1.5 text-xs font-semibold text-primary hover:opacity-90 disabled:opacity-50"
             >
               Clear
             </button>
+            {/* §5.2 CTA: primary bg, radius 8, padding 6/12, caption text */}
             <button
               type="button"
               onClick={handleSearch}
-              className="rounded bg-ink px-3 py-1.5 text-sm font-semibold uppercase tracking-wider text-ballot transition-colors hover:opacity-90 disabled:opacity-50"
+              className="min-h-[40px] rounded-card border-2 border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-surface hover:opacity-90 disabled:opacity-50"
             >
               Search
             </button>

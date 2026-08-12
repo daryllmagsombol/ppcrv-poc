@@ -66,26 +66,33 @@ export default function ResultsPage() {
   }, []);
 
   return (
-    <main className="mx-auto max-w-5xl px-4 py-8">
-      <h1 className="mb-2 font-serif text-2xl font-bold text-ink">
+    // §6 layout: desktop page margins 128 (`px-32`), mobile `px-4`
+    <main className="mx-auto w-full max-w-[1440px] px-4 py-8 md:px-32">
+      {/* §3.3 type/page-title — Open Sans ExtraBold 40/54, colored primary */}
+      <h1 className="text-4xl font-extrabold text-primary">
         Election Results
       </h1>
 
       {lastUpdated && (
-        <p className="mb-6 text-sm text-gray-500">
-          Last Updated: {lastUpdated}
+        <p className="mt-1 text-base text-body">
+          Data last updated: {lastUpdated}
         </p>
       )}
 
-      <SelectionPanel onSelectionChange={handleSelectionChange} />
+      {/* §6 two-column layout: selection sidebar + results table */}
+      <div className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
+        <SelectionPanel onSelectionChange={handleSelectionChange} />
 
-      {results?.filters && <BreadcrumbNav filters={results.filters} />}
+        <div>
+          {results?.filters && <BreadcrumbNav filters={results.filters} />}
 
-      {/* m3: Keep stale results visible while loading (no flash) */}
-      <ResultsTable
-        contests={results?.contests || []}
-        loading={loading}
-      />
+          {/* m3: Keep stale results visible while loading (no flash) */}
+          <ResultsTable
+            contests={results?.contests || []}
+            loading={loading}
+          />
+        </div>
+      </div>
     </main>
   );
 }

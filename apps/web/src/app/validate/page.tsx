@@ -157,32 +157,34 @@ export default function ValidatePage() {
   }
 
   return (
-    <main className="mx-auto max-w-5xl px-4 py-8">
-      <h1 className="mb-6 font-serif text-2xl font-bold text-ink">
+    <main className="mx-auto max-w-5xl px-4 py-8 md:px-32">
+      <h1 className="mb-6 text-4xl font-extrabold text-primary">
         Precinct Validation
       </h1>
 
-      <div className="mb-6 rounded border border-gray-200 bg-ballot p-4">
+      <div className="mb-6 rounded-card border border-border bg-surface p-4 shadow-card">
         <div className="mb-3">
-          <label htmlFor="search-precinct" className="block text-xs font-semibold uppercase tracking-wide text-ink mb-1">
+          <label htmlFor="search-precinct" className="mb-1 block text-sm font-medium text-body">
             Search Precinct ID
           </label>
           <input
             id="search-precinct"
             type="text"
-            className="w-full rounded border border-gray-300 bg-ballot px-3 py-2 font-mono text-sm text-ink placeholder-gray-400"
+            className="w-full h-10 rounded-input border border-border/80 bg-surface px-3 font-mono text-sm text-fieldValue placeholder:text-body"
             placeholder="Type a precinct ID..."
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
           />
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        {/* Two-column on ≥sm, stacked on mobile */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-ink mb-1">
+            <label htmlFor="region-select" className="mb-1 block text-sm font-medium text-body">
               Region
             </label>
             <select
-              className="w-full rounded border border-gray-300 bg-ballot px-3 py-2 font-mono text-sm text-ink disabled:opacity-50"
+              id="region-select"
+              className="w-full h-10 rounded-input border border-border/80 bg-surface px-3 font-mono text-sm text-fieldValue disabled:opacity-50"
               value={selectedRegion}
               onChange={(e) => {
                 setSelectedRegion(e.target.value);
@@ -197,11 +199,12 @@ export default function ValidatePage() {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-ink mb-1">
+            <label htmlFor="province-select" className="mb-1 block text-sm font-medium text-body">
               Province
             </label>
             <select
-              className="w-full rounded border border-gray-300 bg-ballot px-3 py-2 font-mono text-sm text-ink disabled:opacity-50"
+              id="province-select"
+              className="w-full h-10 rounded-input border border-border/80 bg-surface px-3 font-mono text-sm text-fieldValue disabled:opacity-50"
               value={selectedProvince}
               onChange={(e) => {
                 setSelectedProvince(e.target.value);
@@ -215,11 +218,12 @@ export default function ValidatePage() {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-ink mb-1">
+            <label htmlFor="municipality-select" className="mb-1 block text-sm font-medium text-body">
               Municipality
             </label>
             <select
-              className="w-full rounded border border-gray-300 bg-ballot px-3 py-2 font-mono text-sm text-ink disabled:opacity-50"
+              id="municipality-select"
+              className="w-full h-10 rounded-input border border-border/80 bg-surface px-3 font-mono text-sm text-fieldValue disabled:opacity-50"
               value={selectedMunicipality}
               onChange={(e) => {
                 setSelectedMunicipality(e.target.value);
@@ -232,11 +236,12 @@ export default function ValidatePage() {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-ink mb-1">
+            <label htmlFor="barangay-select" className="mb-1 block text-sm font-medium text-body">
               Barangay
             </label>
             <select
-              className="w-full rounded border border-gray-300 bg-ballot px-3 py-2 font-mono text-sm text-ink disabled:opacity-50"
+              id="barangay-select"
+              className="w-full h-10 rounded-input border border-border/80 bg-surface px-3 font-mono text-sm text-fieldValue disabled:opacity-50"
               value={selectedBarangay}
               onChange={(e) => setSelectedBarangay(e.target.value)}
               disabled={!selectedMunicipality || loading.barangays}
@@ -247,11 +252,11 @@ export default function ValidatePage() {
           </div>
         </div>
 
-        <div className="mt-3 border-t border-gray-200 pt-3">
-          <label className="block text-xs font-semibold uppercase tracking-wide text-ink mb-1">
+        <div className="mt-3 border-t border-divider pt-3">
+          <label className="mb-1 block text-sm font-medium text-body">
             Validation Status
           </label>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {[
               { value: '', label: 'All' },
               { value: 'No', label: 'Not Scanned' },
@@ -261,10 +266,10 @@ export default function ValidatePage() {
               <button
                 key={opt.value}
                 onClick={() => setValidatedFilter(opt.value)}
-                className={`rounded px-3 py-1 text-xs font-semibold uppercase tracking-wide transition-colors ${
+                className={`min-h-[40px] rounded-input border px-3 py-1 text-xs font-semibold uppercase tracking-wide transition-colors ${
                   validatedFilter === opt.value
-                    ? 'bg-ink text-ballot'
-                    : 'bg-field text-ink hover:bg-stone-300'
+                    ? 'border-primary bg-primary text-surface'
+                    : 'border-border bg-surface text-primary hover:bg-zebra'
                 }`}
               >
                 {opt.label}
@@ -275,7 +280,7 @@ export default function ValidatePage() {
       </div>
 
       {data && (
-        <div className="mb-3 text-sm text-gray-500">
+        <div className="mb-3 text-sm text-body">
           Showing {(data.page - 1) * data.limit + 1}–{Math.min(data.page * data.limit, data.total)} of {data.total.toLocaleString()} precincts
           {data.totalPages > 1 && (
             <span className="ml-2">(Page {data.page} of {data.totalPages})</span>
@@ -285,30 +290,32 @@ export default function ValidatePage() {
 
       <div className="relative">
         {loadingData && data && (
-          <div className="absolute inset-0 z-10 flex items-start justify-center bg-white/60 pt-12">
-            <div className="rounded bg-ink px-4 py-2 text-sm font-semibold text-ballot shadow">
+          <div className="absolute inset-0 z-10 flex items-start justify-center bg-surface/60 pt-12">
+            <div className="rounded bg-title px-4 py-2 text-sm font-semibold text-surface shadow-card">
               Updating...
             </div>
           </div>
         )}
 
         {loadingData && !data && (
-          <div className="rounded border border-gray-200 bg-ballot p-8 text-center text-sm text-gray-500">
+          <div className="rounded-card border border-border bg-surface p-4 text-center text-sm text-body sm:p-8">
             Loading precincts...
           </div>
         )}
 
         {data && data.rows.length === 0 && !loadingData && (
-          <div className="rounded border border-gray-200 bg-ballot p-8 text-center text-sm text-gray-500">
+          <div className="rounded-card border border-border bg-surface p-4 text-center text-sm text-body sm:p-8">
             No precincts found matching the selected filters.
           </div>
         )}
 
         {data && data.rows.length > 0 && (
           <div className={loadingData ? 'opacity-50' : ''}>
-            <table className="w-full border-t-2 border-b-2 border-ink">
+            {/* 9-column table scrolls horizontally on mobile */}
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[960px] border-t-2 border-b-2 border-title">
               <thead>
-                <tr className="text-left text-xs font-semibold uppercase tracking-widest text-ink">
+                <tr className="text-left text-xs font-semibold uppercase tracking-widest text-title">
                   <th className="px-3 py-3">Precinct ID</th>
                   <th className="px-3 py-3">Region</th>
                   <th className="px-3 py-3">Province</th>
@@ -324,7 +331,7 @@ export default function ValidatePage() {
                 {data.rows.map((row, i) => (
                   <tr
                     key={row.acm_id}
-                    className={`${i % 2 === 0 ? '' : 'bg-field'} cursor-pointer transition-colors hover:bg-stone-300`}
+                    className={`${i % 2 === 0 ? 'bg-surface' : 'bg-zebra'} cursor-pointer transition-colors hover:bg-zebra`}
                     tabIndex={0}
                     onClick={() => { globalThis.location.href = `/validate/${encodeURIComponent(row.acm_id)}`; }}
                     onKeyDown={(e) => { if (e.key === 'Enter') globalThis.location.href = `/validate/${encodeURIComponent(row.acm_id)}`; }}
@@ -332,7 +339,7 @@ export default function ValidatePage() {
                     <td className="px-3 py-2 font-mono text-sm">
                       <Link
                         href={`/validate/${encodeURIComponent(row.acm_id)}`}
-                        className="text-ink hover:underline"
+                        className="text-primary hover:underline"
                       >
                         {row.acm_id}
                       </Link>
@@ -353,6 +360,7 @@ export default function ValidatePage() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         )}
       </div>
@@ -362,17 +370,17 @@ export default function ValidatePage() {
           <button
             onClick={() => setPage(p => Math.max(1, p - 1))}
             disabled={page <= 1 || loadingData}
-            className="rounded bg-ink px-4 py-2 text-sm font-semibold text-ballot disabled:opacity-50"
+            className="min-h-[40px] rounded-card border-2 border-primary bg-primary px-4 py-2 text-xs font-semibold text-surface hover:opacity-90 disabled:opacity-50"
           >
             Previous
           </button>
-          <span className="font-mono text-sm text-ink">
+          <span className="font-mono text-sm text-title">
             Page {page} of {totalPages}
           </span>
           <button
             onClick={() => setPage(p => Math.min(totalPages, p + 1))}
             disabled={page >= totalPages || loadingData}
-            className="rounded bg-ink px-4 py-2 text-sm font-semibold text-ballot disabled:opacity-50"
+            className="min-h-[40px] rounded-card border-2 border-primary bg-primary px-4 py-2 text-xs font-semibold text-surface hover:opacity-90 disabled:opacity-50"
           >
             Next
           </button>

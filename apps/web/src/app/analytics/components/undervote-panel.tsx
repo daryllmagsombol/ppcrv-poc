@@ -17,7 +17,7 @@ function formatNum(n: number): string {
 export default function UndervotePanel({ data, loading }: UndervotePanelProps) {
   if (loading) {
     return (
-      <div className="flex h-32 flex-col items-center justify-center gap-2 text-sm text-gray-400">
+      <div className="flex h-32 flex-col items-center justify-center gap-2 text-sm text-legend">
         <svg className="h-5 w-5 animate-spin" viewBox="0 0 24 24" fill="none">
           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
@@ -29,7 +29,7 @@ export default function UndervotePanel({ data, loading }: UndervotePanelProps) {
 
   if (!data) {
     return (
-      <div className="flex h-32 items-center justify-center text-sm text-gray-400">
+      <div className="flex h-32 items-center justify-center text-sm text-legend">
         Select a geography to view undervote analysis
       </div>
     );
@@ -46,7 +46,7 @@ export default function UndervotePanel({ data, loading }: UndervotePanelProps) {
   return (
     <div>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <StatCard label="Total Votes Cast" value={formatNum(data.totalVotes)} color="text-ink" />
+        <StatCard label="Total Votes Cast" value={formatNum(data.totalVotes)} color="text-title" />
         <StatCard
           label="Undervotes"
           value={formatNum(data.totalUndervotes)}
@@ -57,9 +57,9 @@ export default function UndervotePanel({ data, loading }: UndervotePanelProps) {
         <StatCard
           label="Overvotes"
           value={formatNum(data.totalOvervotes)}
-          color={isOvervoteHigh ? 'text-red-600' : 'text-gray-600'}
+          color={isOvervoteHigh ? 'text-red-600' : 'text-body'}
           sub={`${data.overvoteRate}%${isOvervoteHigh ? ' ⚠' : ''}`}
-          subColor={isOvervoteHigh ? 'text-red-500' : 'text-gray-400'}
+          subColor={isOvervoteHigh ? 'text-red-500' : 'text-legend'}
         />
         <StatCard label="Vote Efficiency" value={efficiency} color="text-green-600" />
         <StatCard label="Combined Rate" value={`${combinedRate}%`} color="text-purple-600" />
@@ -88,11 +88,11 @@ function StatCard({
   subColor?: string;
 }) {
   return (
-    <div className="rounded-lg bg-gray-50 px-2 py-3 text-center">
+    <div className="rounded-card bg-zebra px-2 py-3 text-center">
       <div className={`text-lg font-bold leading-tight ${color}`}>{value}</div>
-      <div className="mt-0.5 text-[11px] leading-tight text-gray-500">{label}</div>
+      <div className="mt-0.5 text-[11px] leading-tight text-body">{label}</div>
       {sub && (
-        <div className={`mt-0.5 text-[11px] font-medium ${subColor || 'text-gray-400'}`}>{sub}</div>
+        <div className={`mt-0.5 text-[11px] font-medium ${subColor || 'text-legend'}`}>{sub}</div>
       )}
     </div>
   );

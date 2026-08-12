@@ -2,24 +2,38 @@ interface BreadcrumbNavProps {
   filters: Record<string, string>;
 }
 
+interface Crumb {
+  key: string;
+  label: string;
+}
+
 export function BreadcrumbNav({ filters }: BreadcrumbNavProps) {
-  const crumbs: string[] = [];
+  const crumbs: Crumb[] = [];
 
-  if (filters.region) crumbs.push(filters.region);
-  if (filters.province) crumbs.push(filters.province);
-  if (filters.municipality) crumbs.push(filters.municipality);
-  if (filters.barangay) crumbs.push(filters.barangay);
-  if (filters.votingCenter) crumbs.push(filters.votingCenter);
+  // Keys derived from the filter field names so breadcrumbs stay unique even
+  // when two geographic levels share a name (AGENTS.md: no index keys).
+  const crumbFields = [
+    'region',
+    'province',
+    'municipality',
+    'barangay',
+    'votingCenter',
+  ] as const;
 
-  if (crumbs.length === 0) crumbs.push('National');
+  for (const field of crumbFields) {
+    const value = filters[field];
+    if (value) crumbs.push({ key: field, label: value });
+  }
+
+  if (crumbs.length === 0) crumbs.push({ key: 'national', label: 'National' });
 
   return (
-    <nav className="mb-4 text-sm text-gray-500">
+    <nav className="mb-4 text-sm text-body">
       {crumbs.map((crumb, i) => (
-        <span key={i}>
+        <span key={crumb.key}>
           {i > 0 && <span className="mx-2">›</span>}
-          <span className={i === crumbs.length - 1 ? 'font-semibold text-ink' : ''}>
-            {crumb}
+          <span className={i === crumbs.length - 1 ? 'font-semibold text-title' : ''}>
+            {crumb.label}
           </span>
         </span>
       ))}
