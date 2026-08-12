@@ -20,3 +20,6 @@ output.txt
 .DS_Store
 *.swp
 *.s
+
+# AI
+.serena/
