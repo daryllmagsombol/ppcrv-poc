@@ -523,6 +523,34 @@ Multi-stage build:
 
 ---
 
+### Task 2.11b: Add `NEXT_PUBLIC_API_URL` env var support to web app (small code change, unblocks local UI dev against AWS API)
+
+**Why this is a Phase A task, not Slice 2:** this is a small, reversible code change that makes local UI development against the AWS-hosted API possible. Without it, devs can only test the UI against a local API (`pnpm --filter api dev` + `pnpm --filter web dev` in separate terminals). With it, a developer can run just the web app locally and point it at the AWS ALB by setting `NEXT_PUBLIC_API_URL=http://<ALB-DNS>` in `apps/web/.env.local`. This unblocks UI testing long before Slice 2 lands.
+
+**Background:** the web app currently uses hardcoded `/api` relative paths (verified: `getApiBase()` in `apps/web/src/lib/api.ts:64-66` returns `'/api'`; `getApiUrl()` in 5 page files returns `'/api'`; inline consts in `apps/web/src/app/analytics/hooks/use-analytics.ts:6-7` use `/api/analytics` and `/api/contests`; `apps/web/src/app/validate/[precinctId]/page.tsx:68` uses `/api/scan/precinct/...`). These assume the API is on the same origin. There is no `NEXT_PUBLIC_*` env var today.
+
+**Files to modify:**
+- `apps/web/src/lib/api.ts` — `getApiBase()` returns `process.env.NEXT_PUBLIC_API_URL || '/api'`
+- `apps/web/src/app/results/page.tsx` — `getApiUrl()` returns `process.env.NEXT_PUBLIC_API_URL || '/api'`
+- `apps/web/src/app/validate/page.tsx` — same
+- `apps/web/src/app/compare/page.tsx` — same
+- `apps/web/src/app/results/components/selection-panel.tsx` — same
+- `apps/web/src/app/analytics/hooks/use-analytics.ts` — inline consts: `const API = process.env.NEXT_PUBLIC_API_URL ? process.env.NEXT_PUBLIC_API_URL + '/analytics' : '/api/analytics'` (similar for `CONTESTS_API`)
+- `apps/web/src/app/validate/[precinctId]/page.tsx:68` — this **server-side fetch** uses `/api/scan/precinct/...` directly. For server components, `NEXT_PUBLIC_*` env vars work at build time. Pattern: `const API = process.env.NEXT_PUBLIC_API_URL || ''` then `fetch(`${API}/api/scan/precinct/...`)`. Test carefully — server components need absolute URLs when the env var is set.
+- `apps/web/.env.example` — document `NEXT_PUBLIC_API_URL=http://localhost:3001` (dev default) + comment that production uses the default `/api` (same-origin, set by CloudFront two-origin pattern in Slice 2)
+
+**Note on server-side fetches:** `NEXT_PUBLIC_*` env vars are inlined at build time, so setting the env var before `next build` bakes it in. For local dev (`next dev`), it reads at request time. Test both paths.
+
+**Verification:**
+- [ ] `cd apps/web && NEXT_PUBLIC_API_URL=http://localhost:3001 pnpm dev` (or set in `.env.local`) → UI loads, fetches hit the local API
+- [ ] Without the env var → defaults to `/api`, same-origin behavior preserved (no regression)
+- [ ] Run web app locally with `NEXT_PUBLIC_API_URL=http://<ALB-DNS>` once Phase A API is live → UI loads, fetches hit the AWS-hosted API, login works end-to-end
+- [ ] `cd apps/web && npx tsc --noEmit` passes
+
+**This is the second of two app code changes in Phase A** (the first is `/healthz` in Task 2.11). All other app behavior is already prod-ready.
+
+---
+
 ### Task 2.12: Stub Dockerfiles for `apps/etl` and `apps/web`
 
 Build for Phase A.2 but ECR repos are ready so the IaC references them.
@@ -672,7 +700,7 @@ A.2 is sliced into independent tranches pulled in on-demand, not done in one big
 | Tranche | Items | Trigger condition |
 |---|---|---|
 | **A.2 slice 1: HTTPS / domain** | ACM cert (Terraform-managed) + ALB HTTPS listener (Terraform-managed) + GoDaddy DNS records (manual, one-time) | Before opening access to non-dev users. Real users should not hit a plain-HTTP ALB DNS — this slice is the most likely first A.2 trigger. |
-| **A.2 slice 2: UI hosting** | S3 static UI hosting (web app) + CloudFront + WAF | When the web app (`apps/web`) should go live alongside the API. Often combined with slice 1. |
+| **A.2 slice 2: UI hosting** | CloudFront two-origin pattern (S3 static UI + ALB API behind one domain) + WAF | When the web app (`apps/web`) should go live alongside the API. Often combined with slice 1. |
 | **A.2 slice 3: ETL pipeline** | ETL Fargate task + Lambda S3-upload trigger (LPUSH to Redis queue) + SNS + SQS (durable DLQ + alerts) + Athena + Redis rebuild script | When CSV upload/processing is needed (the upload → trigger → ETL → Redis metrics flow from docs/v3). |
 | **A.2 slice 4: HA / hardening** | Redis multi-AZ (replication group, auto-failover) + CloudWatch alarms (CPU, 5xx, Redis evictions, Aurora connections) + Secrets Manager auto-rotation + S3 access logs for ALB + TLS for Redis (`rediss://` + `transit_encryption_enabled = true`) + DB schema migration framework | When traffic/SLA demands true HA, or before destructive schema changes are introduced. |
 
@@ -716,8 +744,34 @@ You do **not** need (with Pattern A):
 
 **Cost:** ACM certs are free; the only cost is the ALB's existing LCU (already in Phase A). Pattern A adds $0 to the AWS bill.
 
-**Slice 2 — UI hosting:**
-- S3 static UI hosting (web app) + CloudFront + WAF
+**Slice 2 — UI hosting (CloudFront two-origin pattern, preserves same-origin):**
+
+**Architecture:** CloudFront as the single public entry point with **two origins + two cache behaviors**:
+- **Origin 1:** S3 bucket hosting the Next.js static export (`output: "export"` in `next.config.js`)
+- **Origin 2:** the Phase A ALB (API)
+- **Cache behavior `path pattern /api/*`** → Origin 2 (ALB), caching disabled, all HTTP methods allowed, forward all headers (so the JWT cookie reaches the API)
+- **Default cache behavior `*`** → Origin 1 (S3), long TTL for static assets
+
+**Why this design:** the web app uses hardcoded `/api` relative paths (verified: `getApiBase()` in `apps/web/src/lib/api.ts:64-66` returns `'/api'`; `getApiUrl()` in 5 page files returns `'/api'`). These assume the API is on the **same origin** as the web app. CloudFront's two-origin pattern serves UI + API from one domain, so the existing hardcoded `/api` paths work with **zero web app code changes**.
+
+**What this rules out:**
+- Pure S3 static hosting without CloudFront path routing (UI origin ≠ API origin → `/api` fetches 404)
+- Next.js server-side proxy (requires a Node.js process, not static export)
+- CORS + cross-origin API (would need `NEXT_PUBLIC_API_URL` env + CORS config on the API + SameSite cookie adjustments)
+
+**Cookie security (no change needed):** the JWT cookie's `secure` flag is driven by `NODE_ENV === 'production'` (`apps/api/src/modules/auth/auth.service.ts:27`). Phase A already sets `NODE_ENV=production`, so the cookie is already `Secure=true` from day one. When Slice 2 adds CloudFront HTTPS, cookies work without any code change.
+
+**Terraform additions (new module `modules/cloudfront-s3-web/`):**
+- `aws_s3_bucket` for static UI (public-read or OAC — Origin Access Control recommended)
+- `aws_cloudfront_origin_access_control` for S3
+- `aws_cloudfront_distribution` with two origins (S3 + ALB) + two cache behaviors (`/api/*` → ALB, `*` → S3)
+- `aws_cloudfront_cache_policy` for API (caching disabled, all headers forwarded)
+- `aws_waf_web_acl` attached to CloudFront (DDoS + rate limiting)
+- Update the ALB to be **internal** (not public) — CloudFront becomes the only public entry point. (Optional — ALB can stay public during transition.)
+
+**Web app build:** `apps/web/Dockerfile` is no longer needed for Slice 2 (Phase A.2 uses S3 static export, not a container). Repurpose the Phase A `apps/web` stub as "only if we deploy web to Fargate as an interim" — the mainline Slice 2 path builds `next build && next export` and `aws s3 sync .next/out` to the bucket.
+
+**Cost:** S3 + CloudFront for the UI ≈ $1–3/mo at expected traffic (replacing the ~$10/mo a second Fargate task would cost). CloudFront's 1 TB/year free tier likely covers the whole 3-month traffic.
 
 **Slice 3 — ETL pipeline:**
 - ETL Fargate task (the `apps/etl` Dockerfile stub exists; ECR repo ready)
@@ -1000,4 +1054,4 @@ Until then, B.0 + manual apply is the workflow.
 
 Use superpowers:subagent-driven-development. Tasks 1.1 → 1.4 (Part 1) are sequential and quick. Tasks 2.2 → 2.15 can be split across subagents by module (each module is independent given the variables/outputs contract), but the apply order in 2.16 must be run sequentially on the laptop. Verification 2.17 must pass before claiming "done".
 
-The only application code change expected in Phase A is the `/healthz` endpoint (Task 2.11 prerequisite — create `HealthController` with an unauthenticated `@Get('healthz')` route). All other app behavior (DB connection, env wiring, default admin seed) is already prod-ready in the existing source.
+Two application code changes are expected in Phase A: (1) the `/healthz` endpoint (Task 2.11 prerequisite — create `HealthController` with an unauthenticated `@Get('healthz')` route), and (2) `NEXT_PUBLIC_API_URL` env var support in the web app (Task 2.11b — unblocks local UI dev against the AWS-hosted API). All other app behavior (DB connection, env wiring, default admin seed) is already prod-ready in the existing source.
