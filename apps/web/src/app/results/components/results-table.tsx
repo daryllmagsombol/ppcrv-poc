@@ -24,7 +24,9 @@ interface ResultsTableProps {
 
 function ContestTable({ contest }: { contest: ContestGroup }) {
   return (
-    <div className="mb-8">
+    // content-visibility skips layout/paint of off-screen tables, keeping the
+    // loading re-render of large contest lists cheap.
+    <div className="mb-8 [content-visibility:auto] [contain-intrinsic-size:auto_480px]">
       <div className="mb-3 flex items-center gap-3">
         {/* §3.3 type/section-title — Bold 32, colored primary */}
         <h2 className="text-3xl font-bold text-primary">
@@ -35,16 +37,17 @@ function ContestTable({ contest }: { contest: ContestGroup }) {
         </span>
       </div>
       {/* §5.4 results table: card container, primary header band (radius 8 top-only).
-           overflow-x-auto lets the 5-column table scroll horizontally on mobile. */}
-      <div className="overflow-x-auto rounded-card border border-border bg-surface shadow-card">
-        <table className="w-full min-w-[600px]">
+           Horizontal scroll only when the 5-column table genuinely can't fit —
+           overscroll containment keeps wheel/gesture scroll from being trapped. */}
+      <div className="overflow-x-auto overscroll-x-contain rounded-card border border-border bg-surface shadow-card">
+        <table className="w-full min-w-[600px] lg:min-w-0">
           <thead>
             <tr className="bg-primary text-left text-base font-medium text-surface">
-              <th className="px-6 py-6">Rank</th>
-              <th className="px-6 py-6">Candidate</th>
-              <th className="px-6 py-6">Party</th>
-              <th className="px-6 py-6 text-right">Votes</th>
-              <th className="px-6 py-6 text-right">%</th>
+              <th className="px-4 py-4 sm:px-6 sm:py-6">Rank</th>
+              <th className="px-4 py-4 sm:px-6 sm:py-6">Candidate</th>
+              <th className="px-4 py-4 sm:px-6 sm:py-6">Party</th>
+              <th className="px-4 py-4 text-right sm:px-6 sm:py-6">Votes</th>
+              <th className="px-4 py-4 text-right sm:px-6 sm:py-6">%</th>
             </tr>
           </thead>
           <tbody>
@@ -54,11 +57,11 @@ function ContestTable({ contest }: { contest: ContestGroup }) {
                 key={`${contest.code}-${c.rank}-${c.name}`}
                 className="border-b border-divider even:bg-zebra"
               >
-                <td className="px-6 py-6 text-base tabular-nums text-body">{c.rank}</td>
-                <td className="px-6 py-6 text-base font-semibold text-title">{c.name}</td>
-                <td className="px-6 py-6 text-base text-body">{c.party}</td>
-                <td className="px-6 py-6 text-right text-base tabular-nums text-body">{c.votes.toLocaleString()}</td>
-                <td className="px-6 py-6 text-right text-base tabular-nums text-body">{c.percentage}%</td>
+                <td className="px-4 py-4 text-base tabular-nums text-body sm:px-6 sm:py-6">{c.rank}</td>
+                <td className="px-4 py-4 text-base font-semibold text-title sm:px-6 sm:py-6">{c.name}</td>
+                <td className="px-4 py-4 text-base text-body sm:px-6 sm:py-6">{c.party}</td>
+                <td className="px-4 py-4 text-right text-base tabular-nums text-body sm:px-6 sm:py-6">{c.votes.toLocaleString()}</td>
+                <td className="px-4 py-4 text-right text-base tabular-nums text-body sm:px-6 sm:py-6">{c.percentage}%</td>
               </tr>
             ))}
           </tbody>

@@ -66,8 +66,9 @@ export default function ResultsPage() {
   }, []);
 
   return (
-    // §6 layout: desktop page margins 128 (`px-32`), mobile `px-4`
-    <main className="mx-auto w-full max-w-[1440px] px-4 py-8 md:px-32">
+    // §6 layout: desktop page margins 128 (xl, the 1440px reference),
+    // progressive margins below so the layout never crushes mid-width
+    <main className="mx-auto w-full max-w-[1440px] px-4 py-8 md:px-8 lg:px-16 xl:px-32">
       {/* §3.3 type/page-title — Open Sans ExtraBold 40/54, colored primary */}
       <h1 className="text-4xl font-extrabold text-primary">
         Election Results
