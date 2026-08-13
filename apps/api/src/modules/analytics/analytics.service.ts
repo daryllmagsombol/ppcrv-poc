@@ -1,6 +1,6 @@
 import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
-import { execFileSync } from 'child_process';
-import * as path from 'path';
+import { execFileSync } from 'node:child_process';
+import * as path from 'node:path';
 import { RedisService } from '../redis/redis.service';
 
 // --- Public response types (unchanged) ---
@@ -57,6 +57,13 @@ function buildGeoLevel(params: { reg?: string; prv?: string; mun?: string }): st
   return 'nat';
 }
 
+function buildDuckdbLevel(params: { reg?: string; prv?: string; mun?: string }): string {
+  if (params.mun) return 'municipality';
+  if (params.prv) return 'province';
+  if (params.reg) return 'region';
+  return 'national';
+}
+
 function buildGeoKey(level: string, params: { reg?: string; prv?: string; mun?: string }): string {
   switch (level) {
     case 'nat': return '';
@@ -95,7 +102,7 @@ function duckdbGeographyStatus(
     ) sub
     GROUP BY ${selectCol}
     ORDER BY ${selectCol}
-  `.trim().replace(/\s+/g, ' ');
+  `.trim().replaceAll(/\s+/g, ' ');
 
   let rows: any[];
   try {
@@ -118,14 +125,14 @@ function duckdbVoteShare(
   parquetBase: string,
   params: { contest?: string; reg?: string; prv?: string; mun?: string },
 ): VoteShareResponse {
-  const level = params.mun ? 'municipality' : params.prv ? 'province' : params.reg ? 'region' : 'national';
+  const level = buildDuckdbLevel(params);
   const glob = `${parquetBase}/${level}/**/*.parquet`;
 
   const where: string[] = [];
-  if (params.contest) where.push(`LPAD(CAST(contest_code AS VARCHAR), 8, '0') = '${params.contest.replace(/'/g, "''")}'`);
-  if (params.reg) where.push(`reg_name = '${params.reg.replace(/'/g, "''")}'`);
-  if (params.prv) where.push(`prv_name = '${params.prv.replace(/'/g, "''")}'`);
-  if (params.mun) where.push(`mun_name = '${params.mun.replace(/'/g, "''")}'`);
+  if (params.contest) where.push(`LPAD(CAST(contest_code AS VARCHAR), 8, '0') = '${params.contest.replaceAll(/'/g, "''")}'`);
+  if (params.reg) where.push(`reg_name = '${params.reg.replaceAll(/'/g, "''")}'`);
+  if (params.prv) where.push(`prv_name = '${params.prv.replaceAll(/'/g, "''")}'`);
+  if (params.mun) where.push(`mun_name = '${params.mun.replaceAll(/'/g, "''")}'`);
 
   const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
   const sql = `
@@ -134,7 +141,7 @@ function duckdbVoteShare(
     ${whereClause}
     GROUP BY candidate_name, party_code
     ORDER BY votes DESC
-  `.trim().replace(/\s+/g, ' ');
+  `.trim().replaceAll(/\s+/g, ' ');
 
   let rows: any[];
   try {
@@ -158,14 +165,14 @@ function duckdbUndervotes(
   parquetBase: string,
   params: { contest?: string; reg?: string; prv?: string; mun?: string },
 ): UndervoteResponse {
-  const level = params.mun ? 'municipality' : params.prv ? 'province' : params.reg ? 'region' : 'national';
+  const level = buildDuckdbLevel(params);
   const glob = `${parquetBase}/${level}/**/*.parquet`;
 
   const where: string[] = [];
-  if (params.contest) where.push(`LPAD(CAST(contest_code AS VARCHAR), 8, '0') = '${params.contest.replace(/'/g, "''")}'`);
-  if (params.reg) where.push(`reg_name = '${params.reg.replace(/'/g, "''")}'`);
-  if (params.prv) where.push(`prv_name = '${params.prv.replace(/'/g, "''")}'`);
-  if (params.mun) where.push(`mun_name = '${params.mun.replace(/'/g, "''")}'`);
+  if (params.contest) where.push(`LPAD(CAST(contest_code AS VARCHAR), 8, '0') = '${params.contest.replaceAll(/'/g, "''")}'`);
+  if (params.reg) where.push(`reg_name = '${params.reg.replaceAll(/'/g, "''")}'`);
+  if (params.prv) where.push(`prv_name = '${params.prv.replaceAll(/'/g, "''")}'`);
+  if (params.mun) where.push(`mun_name = '${params.mun.replaceAll(/'/g, "''")}'`);
 
   const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
   const sql = `
@@ -174,7 +181,7 @@ function duckdbUndervotes(
            MIN(total_over_votes) as total_over_votes
     FROM '${glob}'
     ${whereClause}
-  `.trim().replace(/\s+/g, ' ');
+  `.trim().replaceAll(/\s+/g, ' ');
 
   let rows: any[];
   try {
@@ -234,7 +241,7 @@ export class AnalyticsService implements OnModuleInit {
       const data = await this.redis.hgetallGeoStatus(`analytics:geo:province:${region}`);
       return Object.entries(data).map(([name, d]) => ({ ...d, name }));
     }
-    const where = `WHERE reg_name = '${region.replace(/'/g, "''")}'`;
+    const where = `WHERE reg_name = '${region.replaceAll(/'/g, "''")}'`;
     return duckdbGeographyStatus(this.parquetBase, where, 'prv_name');
   }
 
@@ -243,7 +250,7 @@ export class AnalyticsService implements OnModuleInit {
       const data = await this.redis.hgetallGeoStatus(`analytics:geo:city:${region}:${province}`);
       return Object.entries(data).map(([name, d]) => ({ ...d, name }));
     }
-    const where = `WHERE reg_name = '${region.replace(/'/g, "''")}' AND prv_name = '${province.replace(/'/g, "''")}'`;
+    const where = `WHERE reg_name = '${region.replaceAll(/'/g, "''")}' AND prv_name = '${province.replaceAll(/'/g, "''")}'`;
     return duckdbGeographyStatus(this.parquetBase, where, 'mun_name');
   }
 

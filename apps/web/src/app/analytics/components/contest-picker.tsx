@@ -11,7 +11,7 @@ interface ContestPickerProps {
 
 const CATEGORY_ORDER = ['Senator', 'Party List', 'Governor', 'Vice Governor', 'Mayor', 'Vice Mayor', 'House of Reps', 'Provincial Board', 'Councilor', 'BARMM Parliament', 'BARMM Party Rep'];
 
-export default function ContestPicker({ contests, selectedContest, onSelectContest }: ContestPickerProps) {
+export default function ContestPicker({ contests, selectedContest, onSelectContest }: Readonly<ContestPickerProps>) {
   const [category, setCategory] = useState('Senator');
 
   const filteredContests = useMemo(() => {

@@ -17,9 +17,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({
   children,
-}: {
-  children: React.ReactNode;
-}) {
+}: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en-PH" className={openSans.variable}>
       <body className="bg-surface text-title font-sans antialiased">

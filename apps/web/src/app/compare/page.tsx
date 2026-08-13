@@ -39,7 +39,9 @@ function classifyQr(raw: string): string | null {
   const text = raw.trim();
 
   // Metadata QR — comma-separated with stats block
-  if (/^\d+,\d{8,},[0-9A-Fa-f]+,[0-9A-Fa-f]+,RV=/i.test(text)) return 'Metadata';
+  // (case-insensitive flag makes a-f redundant alongside A-F — Sonar: no
+  // duplicate characters in a character class)
+  if (/^\d+,\d{8,},[0-9A-F]+,[0-9A-F]+,RV=/i.test(text)) return 'Metadata';
 
   // Extract category from VCM format
   const lines = text.split('\n');
@@ -49,7 +51,8 @@ function classifyQr(raw: string): string | null {
     category = lines[0].trim();
   } else {
     // Format B: category before "contest_code:" pattern
-    const colonMatch = text.match(/\s(\d+:[0-9|=|]+)$/);
+    // (regex.exec() instead of .match() — Sonar; `|` deduped out of the class)
+    const colonMatch = /\s(\d+:[0-9|=]+)$/.exec(text);
     if (colonMatch) {
       const colonIndex = text.lastIndexOf(colonMatch[0]);
       category = text.slice(0, colonIndex).trim();
@@ -118,11 +121,7 @@ function ComparePageInner() {
     if (!pendingText) return;
 
     const cat = classifyQr(pendingText);
-    if (!cat) {
-      const updated = new Map(qrData);
-      updated.set(`Unknown-${Date.now()}`, pendingText);
-      setQrData(updated);
-    } else {
+    if (cat) {
       if (qrData.has(cat)) return;
       const updated = new Map(qrData);
       updated.set(cat, pendingText);
@@ -131,6 +130,10 @@ function ComparePageInner() {
       if (['NATIONAL', 'PARTY LIST', 'Metadata'].every(c => updated.has(c) || qrData.has(c))) {
         setAllScanned(true);
       }
+    } else {
+      const updated = new Map(qrData);
+      updated.set(`Unknown-${Date.now()}`, pendingText);
+      setQrData(updated);
     }
     setPendingText(null);
   }, [pendingText, qrData]);
@@ -270,12 +273,12 @@ function ComparePageInner() {
       )}
 
       {stage === 'comparing' && (
-        <div role="status" className="flex flex-col items-center gap-4 py-12">
+        <output className="flex flex-col items-center gap-4 py-12">
           <div className="h-10 w-10 animate-spin rounded-full border-4 border-border border-t-primary" />
           <p className="text-body">
             Comparing QR data against official results...
           </p>
-        </div>
+        </output>
       )}
 
       {stage === 'error' && (
@@ -370,10 +373,7 @@ function ComparePageInner() {
       {/* Uploaded confirmation */}
       {stage === 'uploaded' && comparison && uploadStatus && (
         <>
-          <div
-            role="status"
-            className="flex flex-col items-center gap-4 rounded-card border border-green-200 bg-green-50 p-4 sm:p-8"
-          >
+          <output className="flex flex-col items-center gap-4 rounded-card border border-green-200 bg-green-50 p-4 sm:p-8">
             <p className="text-lg font-semibold text-green-700">
               ✓ Scan record uploaded successfully
             </p>
@@ -393,7 +393,7 @@ function ComparePageInner() {
                 Both scans recorded — validation complete.
               </p>
             )}
-          </div>
+          </output>
           <div className="mt-8 flex flex-col items-center gap-3">
             <button
               onClick={() => router.push('/validate')}

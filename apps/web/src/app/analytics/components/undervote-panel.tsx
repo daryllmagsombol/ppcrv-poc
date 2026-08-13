@@ -14,7 +14,7 @@ function formatNum(n: number): string {
   return n.toLocaleString();
 }
 
-export default function UndervotePanel({ data, loading }: UndervotePanelProps) {
+export default function UndervotePanel({ data, loading }: Readonly<UndervotePanelProps>) {
   if (loading) {
     return (
       <div className="flex h-32 flex-col items-center justify-center gap-2 text-sm text-legend">
@@ -80,13 +80,13 @@ function StatCard({
   color,
   sub,
   subColor,
-}: {
+}: Readonly<{
   label: string;
   value: string;
   color: string;
   sub?: string;
   subColor?: string;
-}) {
+}>) {
   return (
     <div className="rounded-card bg-zebra px-2 py-3 text-center">
       <div className={`text-lg font-bold leading-tight ${color}`}>{value}</div>

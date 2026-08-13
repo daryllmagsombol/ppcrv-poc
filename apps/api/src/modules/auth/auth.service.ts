@@ -1,16 +1,14 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { Pool, QueryResult } from 'pg';
+import { Pool } from 'pg';
 import {
   AuthUser,
   SafeUser,
   JwtPayload,
-  UserRole,
   toSafeUser,
   TOKEN_COOKIE,
   SESSION_COOKIE,
   MAX_FAILED_ATTEMPTS,
-  FAILED_WINDOW_MS,
   LOCKOUT_MS,
 } from './auth.types';
 import { PasswordHasher } from './password-hasher';
@@ -36,7 +34,7 @@ const COOKIE_OPTS = {
 
 @Injectable()
 export class AuthService {
-  private pool: Pool;
+  private readonly pool: Pool;
 
   constructor(
     private readonly jwtService: JwtService,
@@ -127,7 +125,7 @@ export class AuthService {
 
     const payload: JwtPayload = {
       sub: user.id,
-      role: user.role as UserRole,
+      role: user.role,
       tv: user.token_version,
     };
     const token = await this.jwtService.signAsync(payload);
@@ -145,7 +143,7 @@ export class AuthService {
       const payload = await this.jwtService.verifyAsync<JwtPayload>(token);
       if (!payload || typeof payload.sub !== 'number') return null;
       const user = await this.findById(payload.sub);
-      if (!user || !user.is_active) return null;
+      if (!user?.is_active) return null;
       if (user.token_version !== payload.tv) return null; // revoked
       return toSafeUser(user);
     } catch {

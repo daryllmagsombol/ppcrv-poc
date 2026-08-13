@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useId, FormEvent } from 'react';
+import { useState, useEffect, useCallback, useId } from 'react';
 import {
   listUsers,
   createUser,
@@ -67,7 +67,7 @@ export default function UserManagementPage() {
     loadUsers();
   }, [loadUsers]);
 
-  async function onAdd(e: FormEvent) {
+  async function onAdd(e: React.SyntheticEvent<HTMLFormElement>) {
     e.preventDefault();
     setFormError(null);
     setFormOk(null);
@@ -106,7 +106,7 @@ export default function UserManagementPage() {
     }
   }
 
-  async function onResetPassword(e: FormEvent) {
+  async function onResetPassword(e: React.SyntheticEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!resetTarget) return;
     if (newPassword.length < 12) {
@@ -391,14 +391,14 @@ function Field({
   type = 'text',
   required = false,
   hint,
-}: {
+}: Readonly<{
   label: string;
   value: string;
   onChange: (v: string) => void;
   type?: string;
   required?: boolean;
   hint?: string;
-}) {
+}>) {
   const id = useId();
   return (
     <div>
@@ -422,10 +422,10 @@ function Field({
 function Badge({
   tone,
   children,
-}: {
+}: Readonly<{
   tone: 'admin' | 'volunteer' | 'active' | 'inactive';
   children: React.ReactNode;
-}) {
+}>) {
   const map: Record<string, string> = {
     admin: 'bg-primary/10 text-primary',
     volunteer: 'bg-zebra text-body',

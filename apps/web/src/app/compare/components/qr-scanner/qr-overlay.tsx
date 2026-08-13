@@ -13,7 +13,7 @@ export interface QrOverlayProps {
   viewSize: Size;
 }
 
-export function QrOverlay({ state, pointsRef, cameraSize, viewSize }: QrOverlayProps) {
+export function QrOverlay({ state, pointsRef, cameraSize, viewSize }: Readonly<QrOverlayProps>) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Mirror props into refs so a single rAF loop can read fresh values without
@@ -71,7 +71,7 @@ export function QrOverlay({ state, pointsRef, cameraSize, viewSize }: QrOverlayP
       // handled by signature comparison below).
       // tracking: redraw only if state or corner points changed
       let sig = s;
-      if (points && points.length === 4) {
+      if (points?.length === 4) {
         // Round to 1px to ignore sub-pixel jitter
         sig += `|${Math.round(points[0].x)},${Math.round(points[0].y)},${Math.round(points[1].x)},${Math.round(points[1].y)},${Math.round(points[2].x)},${Math.round(points[2].y)},${Math.round(points[3].x)},${Math.round(points[3].y)}`;
       }
@@ -118,12 +118,12 @@ export function QrOverlay({ state, pointsRef, cameraSize, viewSize }: QrOverlayP
 
       if (s !== lastState) lastState = s;
 
-      if (s === 'tracking' && points && points.length === 4) {
+      if (s === 'tracking' && points?.length === 4) {
         drawTrackingQuad(ctx, points, cameraSizeRef.current, vs, dpr);
         return;
       }
 
-      if (s === 'acquiring' && points && points.length === 4) {
+      if (s === 'acquiring' && points?.length === 4) {
         drawAcquiringQuad(ctx, points, cameraSizeRef.current, vs, dpr);
         return;
       }
@@ -164,7 +164,6 @@ export function QrOverlay({ state, pointsRef, cameraSize, viewSize }: QrOverlayP
   return (
     <canvas
       ref={canvasRef}
-      aria-hidden="true"
       style={{
         position: 'absolute',
         inset: 0,

@@ -22,7 +22,7 @@ export default function PasswordField({
   hint,
   minLength,
   autoFocus,
-}: PasswordFieldProps) {
+}: Readonly<PasswordFieldProps>) {
   const [show, setShow] = useState(false);
   const id = useId();
 

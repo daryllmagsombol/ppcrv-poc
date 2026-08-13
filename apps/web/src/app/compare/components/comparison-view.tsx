@@ -79,10 +79,10 @@ function isDiscrepant(
 function ContestTable({
   contest,
   discrepancies,
-}: {
+}: Readonly<{
   contest: ContestResult;
   discrepancies: Discrepancy[];
-}) {
+}>) {
   return (
     <div className="mb-6">
       <div className="mb-2 flex items-center gap-2">
@@ -151,7 +151,7 @@ export function ComparisonView({
   warning,
   onUpload,
   uploading,
-}: ComparisonViewProps) {
+}: Readonly<ComparisonViewProps>) {
   // Merge all contest codes from both sides for synced display
   const allContestCodes = new Set<string>();
   qr_parsed.forEach(c => allContestCodes.add(c.contest_code));

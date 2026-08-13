@@ -43,11 +43,11 @@ function SelectorItem({
   name,
   completionRate,
   onClick,
-}: {
+}: Readonly<{
   name: string;
   completionRate: number;
   onClick: () => void;
-}) {
+}>) {
   const { solid, tinted } = getRateColor(completionRate);
   return (
     <button
@@ -80,11 +80,38 @@ function Loader() {
   );
 }
 
-function Empty({ label }: { label: string }) {
+function Empty({ label }: Readonly<{ label: string }>) {
   return <p className="py-4 text-center text-sm text-legend">{label}</p>;
 }
 
-export default function GeoSelector(props: GeoSelectorProps) {
+function SelectorList({
+  loading,
+  items,
+  emptyLabel,
+  onSelect,
+}: Readonly<{
+  loading: boolean;
+  items: { name: string; completionRate: number }[];
+  emptyLabel: string;
+  onSelect: (name: string) => void;
+}>) {
+  if (loading) return <Loader />;
+  if (items.length === 0) return <Empty label={emptyLabel} />;
+  return (
+    <div className="space-y-1.5">
+      {items.map(r => (
+        <SelectorItem
+          key={r.name}
+          name={r.name}
+          completionRate={r.completionRate}
+          onClick={() => onSelect(r.name)}
+        />
+      ))}
+    </div>
+  );
+}
+
+export default function GeoSelector(props: Readonly<GeoSelectorProps>) {
   const { loading, geoSelection, regionStatuses, provinceStatuses, cityStatuses } = props;
   const { onSelectRegion, onSelectProvince, onSelectCity } = props;
 
@@ -94,22 +121,12 @@ export default function GeoSelector(props: GeoSelectorProps) {
         <h3 className="text-xs font-semibold uppercase tracking-wider text-body">
           Select a Region
         </h3>
-        <div className="space-y-1.5">
-          {loading ? (
-            <Loader />
-          ) : regionStatuses.length === 0 ? (
-            <Empty label="No regions loaded" />
-          ) : (
-            regionStatuses.map(r => (
-              <SelectorItem
-                key={r.name}
-                name={r.name}
-                completionRate={r.completionRate}
-                onClick={() => onSelectRegion(r.name)}
-              />
-            ))
-          )}
-        </div>
+        <SelectorList
+          loading={loading}
+          items={regionStatuses}
+          emptyLabel="No regions loaded"
+          onSelect={onSelectRegion}
+        />
       </div>
     );
   }
@@ -120,22 +137,14 @@ export default function GeoSelector(props: GeoSelectorProps) {
         <h3 className="text-xs font-semibold uppercase tracking-wider text-body">
           Select a Province / District
         </h3>
-        <div className="space-y-1.5">
-          {loading ? (
-            <Loader />
-          ) : provinceStatuses.length === 0 ? (
-            <Empty label="No provinces loaded" />
-          ) : (
-            provinceStatuses.map(r => (
-              <SelectorItem
-                key={r.name}
-                name={r.name}
-                completionRate={r.completionRate}
-                onClick={() => geoSelection.region && onSelectProvince(geoSelection.region, r.name)}
-              />
-            ))
-          )}
-        </div>
+        <SelectorList
+          loading={loading}
+          items={provinceStatuses}
+          emptyLabel="No provinces loaded"
+          onSelect={name =>
+            geoSelection.region && onSelectProvince(geoSelection.region, name)
+          }
+        />
       </div>
     );
   }
@@ -146,26 +155,16 @@ export default function GeoSelector(props: GeoSelectorProps) {
         <h3 className="text-xs font-semibold uppercase tracking-wider text-body">
           Select a City / Municipality
         </h3>
-        <div className="space-y-1.5">
-          {loading ? (
-            <Loader />
-          ) : cityStatuses.length === 0 ? (
-            <Empty label="No cities loaded" />
-          ) : (
-            cityStatuses.map(r => (
-              <SelectorItem
-                key={r.name}
-                name={r.name}
-                completionRate={r.completionRate}
-                onClick={() =>
-                  geoSelection.region &&
-                  geoSelection.province &&
-                  onSelectCity(geoSelection.region, geoSelection.province, r.name)
-                }
-              />
-            ))
-          )}
-        </div>
+        <SelectorList
+          loading={loading}
+          items={cityStatuses}
+          emptyLabel="No cities loaded"
+          onSelect={name =>
+            geoSelection.region &&
+            geoSelection.province &&
+            onSelectCity(geoSelection.region, geoSelection.province, name)
+          }
+        />
       </div>
     );
   }

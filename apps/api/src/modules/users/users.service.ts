@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS user_audit_log (
 @Injectable()
 export class UsersService implements OnModuleInit {
   private readonly logger = new Logger(UsersService.name);
-  private pool: Pool;
+  private readonly pool: Pool;
 
   constructor(private readonly hasher: PasswordHasher) {
     this.pool = new Pool({
@@ -106,14 +106,14 @@ export class UsersService implements OnModuleInit {
   // ---------- read ----------
 
   async listUsers(query: ListUsersDto) {
-    const page = parseInt(query.page || '1', 10);
-    const limit = parseInt(query.limit || '50', 10);
+    const page = Number.parseInt(query.page || '1', 10);
+    const limit = Number.parseInt(query.limit || '50', 10);
     const offset = (page - 1) * limit;
 
     const countRes = await this.pool.query(
       `SELECT COUNT(*) FROM users`,
     );
-    const total = parseInt(countRes.rows[0].count, 10);
+    const total = Number.parseInt(countRes.rows[0].count, 10);
 
     const dataRes = await this.pool.query(
       `SELECT id, username, email, first_name, last_name, middle_initial,

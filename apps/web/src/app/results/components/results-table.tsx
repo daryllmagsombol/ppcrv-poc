@@ -22,7 +22,7 @@ interface ResultsTableProps {
   loading?: boolean;
 }
 
-function ContestTable({ contest }: { contest: ContestGroup }) {
+function ContestTable({ contest }: Readonly<{ contest: ContestGroup }>) {
   return (
     // content-visibility skips layout/paint of off-screen tables, keeping the
     // loading re-render of large contest lists cheap.
@@ -74,7 +74,7 @@ function ContestTable({ contest }: { contest: ContestGroup }) {
   );
 }
 
-export function ResultsTable({ contests, loading }: ResultsTableProps) {
+export function ResultsTable({ contests, loading }: Readonly<ResultsTableProps>) {
   // m4: Loading overlay instead of replacing the table (no layout jump)
   if (loading && contests.length > 0) {
     return (
