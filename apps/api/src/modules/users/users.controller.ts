@@ -55,8 +55,8 @@ export class UsersController {
     @Body() dto: ResetPasswordDto,
     @Req() req: AuthedRequest,
   ) {
-    const targetId = parseInt(id, 10);
-    if (isNaN(targetId)) throw new BadRequestException('Invalid user id');
+    const targetId = Number.parseInt(id, 10);
+    if (Number.isNaN(targetId)) throw new BadRequestException('Invalid user id');
     const actor = (req.user as any)?.id;
     const result = await this.usersService.resetPassword(targetId, dto);
     await this.usersService.appendAudit(actor, 'RESET_PASSWORD', targetId);
@@ -70,8 +70,8 @@ export class UsersController {
     @Body() dto: ToggleStatusDto,
     @Req() req: AuthedRequest,
   ) {
-    const targetId = parseInt(id, 10);
-    if (isNaN(targetId)) throw new BadRequestException('Invalid user id');
+    const targetId = Number.parseInt(id, 10);
+    if (Number.isNaN(targetId)) throw new BadRequestException('Invalid user id');
     const actor = (req.user as any)?.id;
     const result = await this.usersService.toggleStatus(targetId, dto);
     await this.usersService.appendAudit(

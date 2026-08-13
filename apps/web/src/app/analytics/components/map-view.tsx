@@ -50,7 +50,7 @@ function getStyle(rate: number, isSelected: boolean) {
 function MapContent({
   loading, geoSelection, regionStatuses, provinceStatuses, cityStatuses,
   onSelectRegion, onSelectProvince, onSelectCity,
-}: Omit<MapViewProps, 'onBack'>) {
+}: Readonly<Omit<MapViewProps, 'onBack'>>) {
   const map = useMap();
   const [geoJsonData, setGeoJsonData] = useState<any>(null);
   const [geoKey, setGeoKey] = useState(0);
@@ -71,12 +71,12 @@ function MapContent({
 
   useEffect(() => {
     if (geoSelection.level === 'national') {
-      map.setView([12.8797, 121.7740], 6);
+      map.setView([12.8797, 121.774], 6);
     }
   }, [geoSelection.level, map]);
 
   // Show fallback list when GeoJSON is not available or has no features
-  if (!geoJsonData || !geoJsonData.features?.length) {
+  if (!geoJsonData?.features?.length) {
     if (loading) {
       return (
         <div className="flex h-80 items-center justify-center text-sm text-legend">
@@ -161,8 +161,9 @@ function MapContent({
                      feature?.properties?.ADM3_EN ||
                      '';
         const rate = statusMap.get(name);
+        const rateLabel = rate === undefined ? 'No data' : `${rate}%`;
 
-        layer.bindTooltip(`${name}: ${rate !== undefined ? `${rate}%` : 'No data'}`, {
+        layer.bindTooltip(`${name}: ${rateLabel}`, {
           sticky: true,
         });
 
@@ -182,11 +183,11 @@ function MapContent({
   );
 }
 
-export default function MapView(props: MapViewProps) {
+export default function MapView(props: Readonly<MapViewProps>) {
   return (
     <div className="h-80 overflow-hidden rounded-card">
       <MapContainer
-        center={[12.8797, 121.7740]}
+        center={[12.8797, 121.774]}
         zoom={6}
         className="h-full w-full"
         zoomControl={true}

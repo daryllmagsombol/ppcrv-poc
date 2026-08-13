@@ -7,7 +7,7 @@ interface Crumb {
   label: string;
 }
 
-export function BreadcrumbNav({ filters }: BreadcrumbNavProps) {
+export function BreadcrumbNav({ filters }: Readonly<BreadcrumbNavProps>) {
   const crumbs: Crumb[] = [];
 
   // Keys derived from the filter field names so breadcrumbs stay unique even

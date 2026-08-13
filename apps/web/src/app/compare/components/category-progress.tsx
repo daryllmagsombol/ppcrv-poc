@@ -41,12 +41,20 @@ function getUncapturedChipStyle(): React.CSSProperties | undefined {
   return undefined;
 }
 
+// Two independent labels per state instead of a nested ternary chain (Sonar):
+// the "all captured" banner and the plain count line each early-return.
 function getProgressLabel(allCaptured: boolean, totalCount: number): string {
-  const countLabel = `${totalCount} QR code${totalCount === 1 ? '' : 's'} captured`;
-  return allCaptured ? `✓ All QR codes captured (${totalCount})` : countLabel;
+  if (allCaptured) {
+    return `✓ All QR codes captured (${totalCount})`;
+  }
+  const pluralSuffix = totalCount === 1 ? '' : 's';
+  return `${totalCount} QR code${pluralSuffix} captured`;
 }
 
-export function CategoryProgress({ captured, totalCount }: CategoryProgressProps) {
+export function CategoryProgress({
+  captured,
+  totalCount,
+}: Readonly<CategoryProgressProps>) {
   const allCaptured = KNOWN_CATEGORIES.every(c => captured.has(c));
 
   return (

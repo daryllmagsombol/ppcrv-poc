@@ -29,7 +29,7 @@ const CATEGORY_ORDER = [
   'Provincial Board','Mayor','Vice Mayor','Councilor','BARMM Party Rep','BARMM Parliament',
 ];
 
-export function SelectionPanel({ onSelectionChange }: SelectionPanelProps) {
+export function SelectionPanel({ onSelectionChange }: Readonly<SelectionPanelProps>) {
   const [regions, setRegions] = useState<string[]>([]);
   const [provinces, setProvinces] = useState<string[]>([]);
   const [municipalities, setMunicipalities] = useState<string[]>([]);

@@ -13,7 +13,7 @@ interface VoteShareChartProps {
   loading: boolean;
 }
 
-export default function VoteShareChart({ data, loading }: VoteShareChartProps) {
+export default function VoteShareChart({ data, loading }: Readonly<VoteShareChartProps>) {
   const [chartType, setChartType] = useState<'bar' | 'pie'>('bar');
 
   if (loading) {

@@ -4,7 +4,7 @@ import { PrecinctQueryDto } from './dto/precinct-query.dto';
 
 @Injectable()
 export class PrecinctService {
-  private pool: Pool;
+  private readonly pool: Pool;
 
   constructor() {
     this.pool = new Pool({
@@ -53,10 +53,10 @@ export class PrecinctService {
       `SELECT COUNT(*) FROM ref_precincts ${where}`,
       params,
     );
-    const total = parseInt(countResult.rows[0].count, 10);
+    const total = Number.parseInt(countResult.rows[0].count, 10);
 
-    const page = parseInt(query.page || '1', 10);
-    const limit = parseInt(query.limit || '50', 10);
+    const page = Number.parseInt(query.page || '1', 10);
+    const limit = Number.parseInt(query.limit || '50', 10);
     const offset = (page - 1) * limit;
 
     const dataResult = await this.pool.query(

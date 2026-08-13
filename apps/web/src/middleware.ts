@@ -17,7 +17,7 @@ function readSession(req: NextRequest): SessionPayload | null {
     // atob is a global in both Edge and Node runtimes; payload is ASCII JSON.
     const json = atob(raw);
     const parsed = JSON.parse(json) as SessionPayload;
-    return parsed && parsed.loggedIn === true ? parsed : null;
+    return parsed?.loggedIn === true ? parsed : null;
   } catch {
     return null;
   }

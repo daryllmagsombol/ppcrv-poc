@@ -19,8 +19,8 @@ export class ScanController {
 
   @Get('history')
   async history(@Query('limit') limit?: string) {
-    const parsed = limit ? parseInt(limit, 10) : 50;
-    const safeLimit = isNaN(parsed) || parsed < 1 ? 50 : parsed;
+    const parsed = limit ? Number.parseInt(limit, 10) : 50;
+    const safeLimit = Number.isNaN(parsed) || parsed < 1 ? 50 : parsed;
     return this.scanService.getHistory(safeLimit);
   }
 

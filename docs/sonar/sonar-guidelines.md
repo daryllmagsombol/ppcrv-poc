@@ -150,6 +150,248 @@ import { execFile } from 'node:child_process';
 
 All Node.js built-in modules should use the `node:` prefix: `node:fs`, `node:path`, `node:child_process`, `node:util`, `node:crypto`, etc.
 
+### `isNaN` should be `Number.isNaN`
+
+**Detection:** Use of global `isNaN()` instead of `Number.isNaN()`
+
+**Fix:**
+```typescript
+// ❌ Wrong
+const safeLimit = isNaN(parsed) ? 50 : parsed;
+
+// ✅ Correct
+const safeLimit = Number.isNaN(parsed) ? 50 : parsed;
+```
+
+`isNaN()` coerces its argument; `Number.isNaN()` does not. When the value is already a `number` (e.g. the result of `parseInt`/`parseFloat`), they behave identically.
+
+### `parseFloat` should be `Number.parseFloat`
+
+**Detection:** Use of global `parseFloat()` instead of `Number.parseFloat()`
+
+**Fix:**
+```typescript
+// ❌ Wrong
+const val = parseFloat(pair.slice(eqIdx + 1).trim());
+
+// ✅ Correct
+const val = Number.parseFloat(pair.slice(eqIdx + 1).trim());
+```
+
+### Prefer `String#replaceAll()` over `String#replace()`
+
+**Detection:** `String#replace()` called with a string argument or a global regex (`/.../g`) where every occurrence is intended to be replaced
+
+**Fix:**
+```typescript
+// ❌ Wrong — global regex, all occurrences replaced
+name.replace(/'/g, "''");
+first.replace('foo', 'bar'); // only replaces the FIRST occurrence — hidden bug if all were intended
+
+// ✅ Correct
+name.replaceAll("'", "''");
+first.replaceAll('foo', 'bar');
+```
+
+Only convert when all occurrences are intended: a `g`-flagged regex or a string argument that can appear at most once (or where replacing every occurrence is desired).
+
+### Use `RegExp.exec()` instead of `String#match()`
+
+**Detection:** `Use the 'RegExp.exec()' method instead` — calling `.match()` with a non-global regex
+
+**Fix:**
+```typescript
+// ❌ Wrong
+const match = text.match(/^(\d+):(.+)$/);
+
+// ✅ Correct — same first-match result (or null)
+const match = /^(\d+):(.+)$/.exec(text);
+```
+
+### Remove duplicate characters in regex character classes
+
+**Detection:** `Remove duplicates in this character class` — a character appears more than once inside `[...]`
+
+**Fix:**
+```typescript
+// ❌ Wrong — `|` appears twice
+const re = /\s(\d+:[0-9|=|]+)$/;
+
+// ✅ Correct
+const re = /\s(\d+:[0-9|=]+)$/;
+```
+
+### Remove unused imports
+
+**Detection:** `Remove this unused import of 'X'` — an imported binding is never used
+
+**Fix:**
+```typescript
+// ❌ Wrong
+import Link from 'next/link';
+import { Metadata } from 'next';
+
+// ✅ Correct
+import { Metadata } from 'next';
+```
+
+### Useless empty object spread
+
+**Detection:** `The empty object is useless` — spreading `{}` (or a `|| {}` fallback feeding a spread) contributes nothing
+
+**Fix — drop the empty object / fallback; object spread already ignores `undefined`:**
+```typescript
+// ❌ Wrong
+const init = { method: 'POST', ...(opts.headers || {}) };
+
+// ✅ Correct
+const init = { method: 'POST', ...opts.headers };
+```
+
+### `export {}` without specifiers
+
+**Detection:** `export statement without specifiers is not allowed` — a bare `export {};` (or `export * from './x'`) that exports nothing meaningful
+
+**Fix — remove the empty export (a module with no exports needs no marker), or use explicit named re-exports for barrel files:**
+```typescript
+// ❌ Wrong — empty export placeholder
+export {};
+
+// ✅ Correct — remove it entirely (comments alone keep the file self-documenting)
+
+// ❌ Wrong — star re-export
+export * from './types';
+
+// ✅ Correct — explicit named re-exports
+export { SafeUser, LoginResponse } from './types';
+```
+
+### Don't use a zero fraction in a number
+
+**Detection:** `Don't use a zero fraction in the number` — a numeric literal whose fractional part ends in zeros (e.g. `121.7740`, `1.0`, `.5`)
+
+**Fix — drop the trailing/leading zeros; the value is unchanged:**
+```typescript
+// ❌ Wrong
+const lon = 121.7740;
+const half = .5;
+
+// ✅ Correct
+const lon = 121.774;
+const half = 0.5;
+```
+
+### Prefer optional chain over explicit null checks
+
+**Detection:** `Prefer using an optional chain expression instead` — explicit `x && x.y` guards or `!x || !x.y` checks where a `?.` is clearer
+
+**Fix:**
+```typescript
+// ❌ Wrong
+if (!geoJsonData || !geoJsonData.features.length) { ... }
+
+// ✅ Correct — same truthiness for null/undefined/empty
+if (!geoJsonData?.features?.length) { ... }
+```
+
+### No nested template literals
+
+**Detection:** `Refactor this code to not use nested template literals` — a template literal interpolated inside another template literal
+
+**Fix — extract the inner expression into a variable:**
+```tsx
+// ❌ Wrong
+layer.bindTooltip(`${name}: ${rate !== undefined ? `${rate}%` : 'No data'}`, { sticky: true });
+
+// ✅ Correct
+const rateLabel = rate === undefined ? 'No data' : `${rate}%`;
+layer.bindTooltip(`${name}: ${rateLabel}`, { sticky: true });
+```
+
+### Unexpected negated condition
+
+**Detection:** `Unexpected negated condition` — a `!==`/negated guard where the positive form reads clearer
+
+**Fix — invert so the positive branch comes first:**
+```tsx
+// ❌ Wrong
+rate !== undefined ? `${rate}%` : 'No data'
+
+// ✅ Correct
+rate === undefined ? 'No data' : `${rate}%`
+```
+
+### Useless catch clause
+
+**Detection:** `Add logic to this catch clause or eliminate it and rethrow the exception automatically` — `catch (err) { throw err; }` adds nothing
+
+**Fix — drop the catch block entirely; errors still propagate (keep `try`/`finally` for cleanup):**
+```typescript
+// ❌ Wrong
+try {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`API error: ${res.status}`);
+  return await res.json();
+} catch (err) {
+  throw err;
+} finally {
+  setLoading(false);
+}
+
+// ✅ Correct
+try {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`API error: ${res.status}`);
+  return await res.json();
+} finally {
+  setLoading(false);
+}
+```
+
+### Reduce Cognitive Complexity
+
+**Detection:** `Refactor this function to reduce its Cognitive Complexity from N to the M allowed` — too many nested branches/ternaries. Each nested construct costs `1 + nesting level` (e.g. an `if` inside a `for` inside an `if` is worth 3), so deep loops/conditionals blow past the limit fast.
+
+**Fix — extract branches into named helper components/functions:**
+```tsx
+// ❌ Wrong — nested ternary inside each branch pushes complexity over the limit
+{loading ? <Loader /> : items.length === 0 ? <Empty /> : items.map(...)}
+
+// ✅ Correct — a helper returns the right element via sequential ifs
+function SelectorList({ loading, items, emptyLabel, onSelect }) {
+  if (loading) return <Loader />;
+  if (items.length === 0) return <Empty label={emptyLabel} />;
+  return items.map(item => <Item key={item.name} {...item} onClick={() => onSelect(item.name)} />);
+}
+```
+
+**Service/method version** — the same idea applies to backend methods with nested loops:
+```typescript
+// ❌ Wrong — nested loops + ifs + else-ifs inside one method (CC > 15)
+private findDiscrepancies(qr, db) {
+  for (const qrContest of qr) {
+    if (...) continue;
+    for (const qrCandidate of qrContest.candidates) {
+      if (...) continue;
+      if (!dbCandidate) { ... } else if (votes differ) { ... }
+    }
+  }
+  // second loop...
+}
+
+// ✅ Correct — one private method per concern; each stays flat
+private findDiscrepancies(qr, db): Discrepancy[] {
+  return [
+    ...this.findQrToDbDiscrepancies(qr, db),
+    ...this.findDbToQrDiscrepancies(db, qr),
+  ];
+}
+private findQrToDbDiscrepancies(qr, db): Discrepancy[] { /* one loop, one if */ }
+private findQrContestDiscrepancies(qrContest, dbContest): Discrepancy[] { /* candidate loop */ }
+```
+
+Extract to the point where each method has at most one loop and a shallow `if`/`else` — never two nested loops with branches.
+
 ---
 
 ## Code Smells (React/JSX)
@@ -158,17 +400,23 @@ All Node.js built-in modules should use the `node:` prefix: `node:fs`, `node:pat
 
 **Rule:** `Web:S6853`
 
-**Detection:** `<label>` element without `htmlFor` attribute, or `<input>` without matching `id`
+**Detection:** `A form label must be associated with a control` — `<label>` element without `htmlFor` attribute, or `<input>` without matching `id`
 
-**Fix:**
+**Fix — either wire `htmlFor`/`id`, or use a `<span>` when it labels a non-form-control group (e.g. a row of filter buttons):**
 ```tsx
-// ❌ Wrong
+// ❌ Wrong — label with no control to associate
 <label>Search</label>
 <input type="text" />
 
-// ✅ Correct
+// ✅ Correct — wire htmlFor + matching id
 <label htmlFor="search-field">Search</label>
 <input id="search-field" type="text" />
+
+// ❌ Wrong — label for a button group, no control to associate
+<label>Validation Status</label>
+
+// ✅ Correct — it is a group heading, not a form label
+<span>Validation Status</span>
 ```
 
 ### Nested ternary operations
@@ -285,19 +533,6 @@ function RoleChip({ user }: { user: SafeUser }) { ... }
 
 // ✅ Correct
 function RoleChip({ user }: Readonly<{ user: SafeUser }>) { ... }
-```
-
-### Form label not associated with a control
-
-**Detection:** `A form label must be associated with a control` — `<label>` without `htmlFor` (and not wrapping a control)
-
-**Fix — either wire `htmlFor`/`id`, or use a `<span>` when it labels a non-form-control group (e.g. a row of filter buttons):**
-```tsx
-// ❌ Wrong — label for a button group, no control to associate
-<label>Validation Status</label>
-
-// ✅ Correct — it is a group heading, not a form label
-<span>Validation Status</span>
 ```
 
 ### Non-native interactive element with a click handler

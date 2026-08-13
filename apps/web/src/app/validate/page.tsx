@@ -305,7 +305,7 @@ export default function ValidatePage() {
           </div>
         )}
 
-        {data && data.rows.length === 0 && !loadingData && (
+        {data?.rows.length === 0 && !loadingData && (
           <div className="rounded-card border border-border bg-surface p-4 text-center text-sm text-body sm:p-8">
             No precincts found matching the selected filters.
           </div>

@@ -48,7 +48,7 @@ export function QRScanner({
   onReject,
   onBack,
   showBack,
-}: QRScannerProps) {
+}: Readonly<QRScannerProps>) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [viewSize, setViewSize] = useState<Size>({ width: 0, height: 0 });
@@ -79,20 +79,49 @@ export function QRScanner({
   // re-creating the onDecode callback (which would invalidate the rAF loop).
   const setTrackingRef = useRef<((tracking: boolean) => void) | null>(null);
 
+  /** First detect in idle/searching: capture the QR and notify the parent. */
+  function handleDecodeIdleOrSearching(result: DetectedQr | null) {
+    if (result?.text && !detectedRef.current) {
+      detectedRef.current = true;
+      expectedTextRef.current = result.text;
+      pointsRef.current = result.cornerPoints;
+      overlay.acquire(result.cornerPoints);
+      hapticPulse();
+      onScan(result.text);
+      // Tell the decoder to drop to tracking-mode (lower decode cost)
+      setTrackingRef.current?.(true);
+    }
+  }
+
+  /** Tracking: keep the quad fresh while the same QR stays in view. */
+  function handleDecodeTracking(result: DetectedQr | null) {
+    const ok = result?.text && expectedTextRef.current === result.text;
+    if (ok) {
+      pointsRef.current = result.cornerPoints;
+      clearLostTimer();
+    } else {
+      lostTimerRef.current ??= setTimeout(() => {
+        lostTimerRef.current = null;
+        overlay.reacquire();
+      }, LOST_TIMEOUT_MS);
+    }
+  }
+
+  /** Reacquire: resume tracking once the QR is stable again. */
+  function handleDecodeReacquire(result: DetectedQr | null) {
+    const ok = result?.text && expectedTextRef.current === result.text;
+    if (ok) {
+      pointsRef.current = result.cornerPoints;
+      clearLostTimer();
+      overlay.trackAgain();
+    }
+  }
+
   const onDecode = useCallback(
     (result: DetectedQr | null) => {
       const state = overlay.state;
       if (state === 'idle' || state === 'searching') {
-        if (result?.text && !detectedRef.current) {
-          detectedRef.current = true;
-          expectedTextRef.current = result.text;
-          pointsRef.current = result.cornerPoints;
-          overlay.acquire(result.cornerPoints);
-          hapticPulse();
-          onScan(result.text);
-          // Tell the decoder to drop to tracking-mode (lower decode cost)
-          setTrackingRef.current?.(true);
-        }
+        handleDecodeIdleOrSearching(result);
         return;
       }
       if (state === 'acquiring') {
@@ -100,28 +129,11 @@ export function QRScanner({
         return;
       }
       if (state === 'tracking') {
-        const ok = result?.text && expectedTextRef.current === result.text;
-        if (ok) {
-          pointsRef.current = result!.cornerPoints;
-          clearLostTimer();
-        } else {
-          if (!lostTimerRef.current) {
-            lostTimerRef.current = setTimeout(() => {
-              lostTimerRef.current = null;
-              overlay.reacquire();
-            }, LOST_TIMEOUT_MS);
-          }
-        }
+        handleDecodeTracking(result);
         return;
       }
       if (state === 'reacquire') {
-        const ok = result?.text && expectedTextRef.current === result.text;
-        if (ok) {
-          pointsRef.current = result!.cornerPoints;
-          clearLostTimer();
-          overlay.trackAgain();
-        }
-        return;
+        handleDecodeReacquire(result);
       }
     },
     [overlay, onScan, clearLostTimer],
@@ -241,6 +253,51 @@ export function QRScanner({
 
   const detectedAndTracking = Boolean(detectedText);
 
+  /** Status hint shown below the viewfinder while scanning (before detection). */
+  function renderStatusMessage(): string | null {
+    if (!camera.ready && !camera.error) return 'Starting camera...';
+    if (camera.ready) return 'Point camera at QR code on VCM receipt';
+    return null;
+  }
+
+  /** Fixed-height slot below the viewfinder — swaps content without layout jump. */
+  function renderBottomSlot(): React.ReactNode {
+    if (detectedAndTracking) {
+      return (
+        <div className="flex w-full items-center justify-center gap-2">
+          {showBack && (
+            <button
+              onClick={onBack}
+              className="min-h-[44px] min-w-[44px] flex-1 rounded-card border border-border px-3 py-2 text-sm text-title transition hover:bg-zebra"
+              type="button"
+              aria-label="Go back to previous QR slot"
+            >
+              ← Back
+            </button>
+          )}
+          <button
+            onClick={handleConfirm}
+            className="min-h-[44px] flex-[2] rounded-card bg-primary border-2 border-primary px-5 py-2 text-xs font-semibold text-white transition hover:opacity-90"
+            type="button"
+          >
+            {confirmLabel || 'Confirm'}
+          </button>
+          <button
+            onClick={handleRescan}
+            className="min-h-[44px] min-w-[44px] flex-1 rounded-card border border-border px-3 py-2 text-sm text-title transition hover:bg-zebra"
+            type="button"
+          >
+            Re-scan
+          </button>
+        </div>
+      );
+    }
+    if (scanning) {
+      return <output className="text-sm text-body">{renderStatusMessage()}</output>;
+    }
+    return null;
+  }
+
   return (
     <div className="flex w-full max-w-md flex-col items-center gap-3 mx-auto">
       {/* Viewfinder + overlay layers — fixed square size, never changes between states.
@@ -322,39 +379,7 @@ export function QRScanner({
       {/* Permanent fixed-height slot — content swaps inside, outer height
            never changes between states (prevents layout jump on detection). */}
       <div className="flex w-full min-h-[72px] items-start justify-center pt-2">
-        {detectedAndTracking ? (
-          <div className="flex w-full items-center justify-center gap-2">
-            {showBack && (
-              <button
-                onClick={onBack}
-                className="min-h-[44px] min-w-[44px] flex-1 rounded-card border border-border px-3 py-2 text-sm text-title transition hover:bg-zebra"
-                type="button"
-                aria-label="Go back to previous QR slot"
-              >
-                ← Back
-              </button>
-            )}
-            <button
-              onClick={handleConfirm}
-              className="min-h-[44px] flex-[2] rounded-card bg-primary border-2 border-primary px-5 py-2 text-xs font-semibold text-white transition hover:opacity-90"
-              type="button"
-            >
-              {confirmLabel || 'Confirm'}
-            </button>
-            <button
-              onClick={handleRescan}
-              className="min-h-[44px] min-w-[44px] flex-1 rounded-card border border-border px-3 py-2 text-sm text-title transition hover:bg-zebra"
-              type="button"
-            >
-              Re-scan
-            </button>
-          </div>
-        ) : scanning ? (
-          <p role="status" className="text-sm text-body">
-            {!camera.ready && !camera.error && 'Starting camera...'}
-            {camera.ready && 'Point camera at QR code on VCM receipt'}
-          </p>
-        ) : null}
+        {renderBottomSlot()}
       </div>
     </div>
   );

@@ -24,7 +24,7 @@ export function useAnalytics() {
     fetch(CONTESTS_API)
       .then(r => r.json())
       .then((list: ContestItem[]) => setContests(list))
-      .catch(() => {});
+      .catch((err) => console.error('Failed to load contests', err));
   }, []);
 
   const fetchGeo = useCallback(async (url: string) => {
@@ -34,8 +34,6 @@ export function useAnalytics() {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`API error: ${res.status}`);
       return await res.json();
-    } catch (err) {
-      throw err;
     } finally {
       setGeoLoading(false);
     }
@@ -48,8 +46,6 @@ export function useAnalytics() {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`API error: ${res.status}`);
       return await res.json();
-    } catch (err) {
-      throw err;
     } finally {
       setChartLoading(false);
     }

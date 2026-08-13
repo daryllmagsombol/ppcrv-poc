@@ -21,7 +21,7 @@ export function CascadingDropdown({
   placeholder = `Select ${label}`,
   disabled,
   ...selectProps
-}: CascadingDropdownProps) {
+}: Readonly<CascadingDropdownProps>) {
   // Unique id so the label's htmlFor matches the select (AGENTS.md).
   // Always call useId (Hooks rules) — a consumer-supplied id wins.
   const generatedId = useId();

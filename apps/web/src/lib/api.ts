@@ -66,19 +66,19 @@ export function getApiBase(): string {
 }
 
 function shouldRedirectToLogin(path: string): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof globalThis.window === 'undefined') return false;
   if (path === '/auth/me' || path === '/auth/login') return false;
-  if (window.location.pathname === '/login') return false;
+  if (globalThis.location.pathname === '/login') return false;
   return true;
 }
 
 export function clearSessionCookie(): void {
-  if (typeof window === 'undefined') return;
+  if (typeof globalThis.window === 'undefined') return;
   document.cookie = 'pprcv_session=; max-age=0; path=/';
 }
 
 export function hasSessionCookie(): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof globalThis.window === 'undefined') return false;
   return document.cookie.split(';').some((c) => c.trim().startsWith('pprcv_session='));
 }
 
@@ -90,7 +90,7 @@ export async function apiJson<T>(
     credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
-      ...(opts.headers || {}),
+      ...opts.headers,
     },
     ...opts,
   });
@@ -108,9 +108,9 @@ export async function apiJson<T>(
   if (!res.ok) {
     if (res.status === 401 && shouldRedirectToLogin(path)) {
       clearSessionCookie();
-      const loginUrl = new URL('/login', window.location.origin);
-      loginUrl.searchParams.set('next', window.location.pathname + window.location.search);
-      window.location.assign(loginUrl.toString());
+      const loginUrl = new URL('/login', globalThis.location.origin);
+      loginUrl.searchParams.set('next', globalThis.location.pathname + globalThis.location.search);
+      globalThis.location.assign(loginUrl.toString());
       throw new ApiError('Session expired', 401);
     }
 

@@ -15,7 +15,7 @@ interface ContestParams {
 @Injectable()
 export class ResultsCacheService {
   private readonly logger = new Logger(ResultsCacheService.name);
-  private inflight = new Map<string, Promise<unknown>>();
+  private readonly inflight = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly results: ResultsService,
