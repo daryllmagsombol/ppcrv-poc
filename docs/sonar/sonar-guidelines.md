@@ -115,6 +115,23 @@ globalThis.location.href = '/some-path';
 
 `globalThis` is the standard way to access the global object across all environments (browser, Node.js, workers).
 
+### Compare with `undefined` directly instead of using `typeof`
+
+**Rule:** `typescript:S6606`
+
+**Detection:** `typeof globalThis.window === 'undefined'` guards
+
+**Fix:** Prefer the direct comparison when the target is a *property access* (safe because accessing a missing property never throws, it yields `undefined`):
+```ts
+// ❌ Wrong — typeof guard
+if (typeof globalThis.window === 'undefined') return;
+
+// ✅ Correct — direct comparison (property access on always-present globalThis)
+if (globalThis.window === undefined) return;
+```
+
+**Caveat:** keep `typeof` when the expression could throw if undeclared — e.g. a bare identifier `typeof window === 'undefined'` would throw a `ReferenceError` if evaluated directly; only bare globals need `typeof`. Also do not touch `typeof X === 'function'` type guards (different rule, different purpose).
+
 ### Class member should be `readonly`
 
 **Rule:** `typescript:S2933`
@@ -194,6 +211,28 @@ first.replaceAll('foo', 'bar');
 ```
 
 Only convert when all occurrences are intended: a `g`-flagged regex or a string argument that can appear at most once (or where replacing every occurrence is desired).
+
+### Prefer top-level await (CommonJS constraint)
+
+**Rule:** `Prefer top-level await over using a promise chain`
+
+**Constraint:** `apps/api` compiles to CommonJS (`module: commonjs`), so top-level await is a **TS1378 compile error** — it cannot be used.
+
+**Fix:** keep `bootstrap().catch(...)` for startup error handling and add a `// NOSONAR` comment with a justification on the same line as the flagged expression:
+
+```typescript
+// Top-level await is unavailable here: apps/api compiles to CommonJS (module:commonjs),
+// where TLA is a TS1378 compile error. Keep bootstrap().catch() so startup failures are
+// logged and the process exits non-zero. NOSONAR documents why TLA is intentionally not used.
+bootstrap().catch((error) => { // NOSONAR: top-level await requires ESM (module:commonjs); .catch keeps startup errors visible
+  console.error('Failed to start API:', error);
+  process.exit(1);
+});
+```
+
+The `// NOSONAR` comment must be on the **same line** as the flagged expression, otherwise Sonar does not recognize it.
+
+**Revisit when migrating to ESM:** if the package is ever switched to `"type": "module"` (and the tsconfig to `module: esnext`), remove the `NOSONAR` and use top-level await instead.
 
 ### Use `RegExp.exec()` instead of `String#match()`
 
