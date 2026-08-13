@@ -113,7 +113,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
   // --- Results Cache ---
 
-  async getCachedResult(key: string): Promise<unknown | null> {
+  async getCachedResult(key: string): Promise<unknown> {
     const c = await this.ensureClient();
     if (!c) return null;
     const raw = await c.get(key);

@@ -66,19 +66,19 @@ export function getApiBase(): string {
 }
 
 function shouldRedirectToLogin(path: string): boolean {
-  if (typeof globalThis.window === 'undefined') return false;
+  if (globalThis.window === undefined) return false;
   if (path === '/auth/me' || path === '/auth/login') return false;
   if (globalThis.location.pathname === '/login') return false;
   return true;
 }
 
 export function clearSessionCookie(): void {
-  if (typeof globalThis.window === 'undefined') return;
+  if (globalThis.window === undefined) return;
   document.cookie = 'pprcv_session=; max-age=0; path=/';
 }
 
 export function hasSessionCookie(): boolean {
-  if (typeof globalThis.window === 'undefined') return false;
+  if (globalThis.window === undefined) return false;
   return document.cookie.split(';').some((c) => c.trim().startsWith('pprcv_session='));
 }
 

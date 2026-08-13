@@ -19,7 +19,7 @@ interface NativeBarcodeDetector {
 type BarcodeDetectorConstructor = new (options?: { formats?: string[] }) => NativeBarcodeDetector;
 
 function getCtor(): BarcodeDetectorConstructor | undefined {
-  if (typeof globalThis.window === 'undefined') return undefined;
+  if (globalThis.window === undefined) return undefined;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return (globalThis as any).BarcodeDetector as BarcodeDetectorConstructor | undefined;
 }
@@ -31,7 +31,7 @@ export class BarcodeDetectorDecoder implements QrDecoder {
 
   isSupported(): boolean {
     if (this.supported !== null) return this.supported;
-    if (typeof globalThis.window === 'undefined') {
+    if (globalThis.window === undefined) {
       this.supported = false;
       return false;
     }

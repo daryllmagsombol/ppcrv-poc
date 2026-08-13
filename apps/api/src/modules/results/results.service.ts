@@ -42,7 +42,7 @@ function cleanContestCode(code: string): number {
 
 /** Escape single quotes for DuckDB SQL string literals. */
 function esc(val: string): string {
-  return val.replaceAll(/'/g, "''");
+  return val.replaceAll("'", "''");
 }
 
 const VALID_LEVELS = new Set<string>(['national', 'region', 'province', 'municipality', 'barangay', 'precinct']);
