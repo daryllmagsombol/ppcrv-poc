@@ -736,6 +736,31 @@ A.2 is sliced into independent tranches pulled in on-demand, not done in one big
 
 **Web app build:** Slice 1's mainline build path is `next build && next export` → `aws s3 sync .next/out` to the bucket (static export, no container). The `apps/web/Dockerfile` stub from Task 2.12 is **not used** in Slice 1's mainline — it exists only as an interim option for deploying the web app to Fargate (skipped if Slice 1 goes live first, which is the default).
 
+**Web update runbook (Slice 1 mainline — manual laptop procedure, ~2-5 min per update):**
+
+Every UI change is deployed with the same 3 commands. No Terraform, no Docker, no ECR — the infrastructure (S3 bucket + CloudFront distribution) is already in place from Slice 1's initial apply; a UI-only update never touches it.
+
+1. **Build the static export** (this step bakes in any `NEXT_PUBLIC_*` env vars — export inlines them at build time):
+   ```bash
+   cd apps/web && next build && next export   # produces .next/out
+   ```
+2. **Sync to the UI bucket** (S3 bucket name from the Slice 1 Terraform outputs, e.g. `ppcrv-ui-<account>-ap-southeast-1`):
+   ```bash
+   aws s3 sync .next/out s3://<ui-bucket>/ --delete   # --delete mirrors the local tree (removes stale files)
+   ```
+3. **Purge the CloudFront edge cache** (the default `*` cache behavior has a long TTL — without an invalidation, stale assets survive for the TTL):
+   ```bash
+   aws cloudfront create-invalidation --distribution-id <distribution-id> --paths "/*"
+   ```
+
+**Verification after every update:** `curl -I https://dxxxxx.cloudfront.net/` → 200, and a hard-refresh of the UI in the browser (or a private window) confirms the new build.
+
+**Web rollback:** re-run steps 1-3 against the previously-released commit: `git stash`/`git checkout <last-good-sha>` → rebuild + resync + invalidate (all three steps again — `--delete` makes the sync idempotent against the old tree). Roughly the same 2-5 minutes; the old build is not preserved in S3 as a version, so keep the last-good commit reachable in git.
+
+**Interaction with API updates:** CloudFront's `/api/*` behavior forwards straight to the ALB, so an API change needs no web redeploy and a UI change needs no API redeploy. When both change, run the two procedures independently in any order. (API update procedure: build → push new SHA → bump `image_tag` in tfvars → `terraform apply`, per the Phase A update runbook in Section 2.16.)
+
+**Note for task planning:** this runbook becomes a checklist task inside Slice 1's task list (write the runbook as `docs/runbooks/web-update.md`, keep the live bucket name + distribution ID there — both are Terraform outputs, never hardcode them in the plan).
+
 **Upgrade path to Slice 2 (custom domain):** when GoDaddy access is obtained, request one ACM cert in `us-east-1` for the custom domain, attach it to this same CloudFront distribution's `viewer_certificate` block, and add a GoDaddy CNAME pointing the custom domain at `dxxxxx.cloudfront.net`. The `*.cloudfront.net` domain remains as a fallback. See Slice 2 below.
 
 **Cost:** S3 + CloudFront for the UI ≈ $1–3/mo at expected traffic (replacing the ~$10/mo a second Fargate task would cost). CloudFront's 1 TB/year free tier likely covers the whole 3-month traffic. No ACM cert cost (CloudFront's default cert is free).
