@@ -49,10 +49,10 @@ function getStatusText(status: string): string {
 function getStatusTextClass(status: string): string {
   if (status === 'Yes') return 'text-green-700';
   if (status === 'Partial') return 'text-amber-700';
-  return 'text-alert'; // #DC2627 exactly, via the alert token
+  return 'text-alert'; // exactly the alert token value
 }
 
-// Pill colors for the mobile cards (red-100 == #FEE2E2 per design).
+// Pill colors for the mobile cards (red-100 == the design's red pill bg).
 function getStatusPillClass(status: string): string {
   if (status === 'Yes') return 'bg-green-100 text-green-700';
   if (status === 'Partial') return 'bg-amber-100 text-amber-700';
@@ -87,7 +87,7 @@ function getPageItems(current: number, total: number): PageItem[] {
 }
 
 /* ------------------------------------------------------------------ */
-/* Small icons (chevron 14×14 #64748B; pagination arrows)              */
+/* Small icons (chevron 14×14 in body color; pagination arrows)          */
 /* ------------------------------------------------------------------ */
 
 function ChevronIcon() {
