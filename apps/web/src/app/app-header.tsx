@@ -60,9 +60,9 @@ function LogoLink() {
 function RoleChip({ user }: Readonly<{ user: SafeUser }>) {
   return (
     <div className="flex items-center gap-1">
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <path d="M9.00004 10C11.3012 10 13.1667 8.13452 13.1667 5.83333C13.1667 3.53214 11.3012 1.66666 9.00004 1.66666C6.69885 1.66666 4.83337 3.53214 4.83337 5.83333C4.83337 8.13452 6.69885 10 9.00004 10Z" stroke="#0284C7" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-        <path d="M16.1583 18.3333C16.1583 15.1083 12.95 12.5 9.00001 12.5C5.05001 12.5 1.84167 15.1083 1.84167 18.3333" stroke="#0284C7" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+      <svg className="text-primary" width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M9.00004 10C11.3012 10 13.1667 8.13452 13.1667 5.83333C13.1667 3.53214 11.3012 1.66666 9.00004 1.66666C6.69885 1.66666 4.83337 3.53214 4.83337 5.83333C4.83337 8.13452 6.69885 10 9.00004 10Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+        <path d="M16.1583 18.3333C16.1583 15.1083 12.95 12.5 9.00001 12.5C5.05001 12.5 1.84167 15.1083 1.84167 18.3333" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
       </svg>
 
       <span className="font-bold text-sm text-primary">{user.username}</span>
@@ -276,7 +276,7 @@ export default function AppHeader() {
 
   return (
     <>
-      <div className="flex h-[76px] items-center gap-8 px-4 md:px-32">
+      <div className="flex h-[76px] items-center gap-8 px-4 md:px-16">
         <LogoLink />
         {/* Center: nav links (§5.1) */}
         <nav className="hidden h-full items-center gap-6 md:flex" aria-label="Primary">
@@ -303,36 +303,12 @@ export default function AppHeader() {
           aria-label="Open menu"
           aria-expanded={menuOpen}
           aria-controls="mobile-menu"
-          className="ml-auto text-title md:hidden"
+          className="ml-auto text-primary md:hidden"
         >
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <line
-              x1="3"
-              y1="6"
-              x2="21"
-              y2="6"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-            <line
-              x1="3"
-              y1="12"
-              x2="21"
-              y2="12"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-            <line
-              x1="3"
-              y1="18"
-              x2="21"
-              y2="18"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M18.75 8.75001H1.25C0.559648 8.75001 0 9.30966 0 10C0 10.6904 0.559648 11.25 1.25 11.25H18.75C19.4404 11.25 20 10.6904 20 10C20 9.30966 19.4404 8.75001 18.75 8.75001Z" fill="currentColor"/>
+            <path d="M1.25 5.41669H18.75C19.4404 5.41669 20 4.85704 20 4.16669C20 3.47634 19.4404 2.91669 18.75 2.91669H1.25C0.559648 2.91669 0 3.47634 0 4.16669C0 4.85704 0.559648 5.41669 1.25 5.41669Z" fill="currentColor"/>
+            <path d="M18.75 14.5833H1.25C0.559648 14.5833 0 15.143 0 15.8333C0 16.5237 0.559648 17.0833 1.25 17.0833H18.75C19.4404 17.0833 20 16.5237 20 15.8333C20 15.143 19.4404 14.5833 18.75 14.5833Z" fill="currentColor"/>
           </svg>
         </button>
       </div>
