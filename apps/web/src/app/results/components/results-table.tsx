@@ -28,13 +28,16 @@ interface ResultsTableProps {
 const ROWS_PER_PAGE = 10;
 
 /** Title-case an ALL-CAPS string: "SENATOR OF PHILIPPINES" → "Senator of the Philippines"
- *  Lowercases articles/prepositions (of, the, and, etc.) unless they start the string. */
+ *  Lowercases articles/prepositions (of, the, and, etc.) unless they start the
+ *  string, and inserts "the" before "Philippines" (design copy). */
 function titleCase(s: string): string {
   const small = new Set(['of', 'the', 'and', 'for', 'in', 'on', 'to', 'a', 'an']);
-  return s
+  const words = s
     .toLowerCase()
     .split(' ')
-    .map((w, i) => (i > 0 && small.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)))
+    .map((w, i) => (i > 0 && small.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)));
+  return words
+    .map((w) => (w === 'Philippines' ? 'the Philippines' : w))
     .join(' ');
 }
 

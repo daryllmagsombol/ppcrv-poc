@@ -33,12 +33,18 @@ function getNavItems(isVolunteer: boolean, isAdmin: boolean): NavItem[] {
   ];
 }
 
-// Active tab: 3px underline in `title`, exact pathname match only (§5.1).
-// Inactive links keep the same 3px transparent border so the layout doesn't shift.
-function getNavLinkClass(href: string, pathname: string): string {
+// Active tab: 3px underline at the bottom edge of the nav bar, exact pathname
+// match only (§5.1). Inactive links keep the same 3px transparent border so
+// the layout doesn't shift. Desktop nav items stretch to the full header
+// height so the border sits flush with the header bottom; the mobile menu
+// uses a plain bottom border under each stacked link.
+function getNavLinkClass(href: string, pathname: string, mobile = false): string {
   const isActive = pathname === href;
   const underlineColor = isActive ? 'border-title' : 'border-transparent';
-  return `font-semibold text-base text-title border-b-[3px] pb-1 ${underlineColor}`;
+  if (mobile) {
+    return `font-semibold text-base text-title border-b-[3px] border-transparent pb-1 ${underlineColor}`;
+  }
+  return `h-full flex items-center font-semibold text-base text-title border-b-[3px] border-transparent ${underlineColor}`;
 }
 
 // Logo block: actual PPCRV logo mark (§5.1) + Arial Black wordmark.
@@ -270,7 +276,7 @@ function MobileMenu({
             <Link
               key={item.href}
               href={item.href}
-              className={getNavLinkClass(item.href, pathname)}
+              className={getNavLinkClass(item.href, pathname, true)}
             >
               {item.label}
             </Link>
@@ -385,8 +391,9 @@ export default function AppHeader() {
       <div className="hidden h-[76px] items-center gap-8 px-32 md:flex">
         <LogoLink />
 
-        {/* Center: nav links (§5.1) */}
-        <nav className="flex items-center gap-6" aria-label="Primary">
+        {/* Center: nav links — stretch full header height so the active
+             underline sits flush on the bottom edge (§5.1) */}
+        <nav className="flex h-full items-stretch gap-6" aria-label="Primary">
           {getNavItems(isVolunteer, isAdmin).map((item) => (
             <Link
               key={item.href}
