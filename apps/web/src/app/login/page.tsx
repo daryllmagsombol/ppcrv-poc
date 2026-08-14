@@ -24,6 +24,25 @@ function safeNext(next: string | null, user: SafeUser): string {
   return roleHome(user.role);
 }
 
+// Small right-pointing chevron next to "Click here" (§5.6 public-results row).
+function CornerArrowIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      fill="none"
+      aria-hidden="true"
+      className="stroke-current"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4.5 2.5L9.5 6 4.5 9.5" />
+    </svg>
+  );
+}
+
 export default function LoginPage() {
   return (
     <Suspense fallback={<LoginFallback />}>
@@ -69,16 +88,22 @@ function LoginForm() {
   }
 
   return (
-    <main className="flex min-h-[calc(100vh-76px)] w-full flex-col justify-center px-4 py-10">
-      <div className="mx-auto w-full max-w-[570px] rounded-card bg-surface p-4 shadow-card">
-        <h1 className="text-4xl font-extrabold text-primary">Volunteer Login</h1>
-        <p className="mt-1 text-lg text-body">
-          Sign in to validate precincts and compare VCM receipts.
-        </p>
+    <main className="flex w-full flex-col px-4 pb-10 pt-[80px] md:pt-[80px]">
+      <h1 className="text-center text-[40px] font-extrabold leading-[54px] text-primary">
+        Volunteer Login
+      </h1>
+      <p className="mt-6 text-center text-lg font-medium text-title">
+        Sign in to validate precincts and compare VCM receipts.
+      </p>
 
-        <form onSubmit={onSubmit} className="mt-6 space-y-4">
+      {/* Card: 570px, 8px radius, 0.5px border, card shadow, 24px padding */}
+      <div className="mx-auto mt-6 w-full max-w-[570px] rounded-card border-[0.5px] border-border bg-surface p-6 shadow-card">
+        <form onSubmit={onSubmit} className="flex flex-col gap-6">
           <div>
-            <label htmlFor="username" className="block text-sm font-medium text-body">
+            <label
+              htmlFor="username"
+              className="block text-base font-semibold text-fieldValue"
+            >
               Username
             </label>
             <input
@@ -89,12 +114,15 @@ function LoginForm() {
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="mt-1 block h-10 w-full rounded-input border border-border/80 bg-surface px-3 text-sm text-fieldValue focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              placeholder="Enter your username"
+              className="mt-2 block h-10 w-full rounded-input border-[0.5px] border-border bg-surface px-3 text-sm text-fieldValue placeholder:text-body focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             />
           </div>
 
           <PasswordField
             label="Password"
+            labelClassName="block text-base font-semibold text-fieldValue"
+            placeholder="Enter your password"
             value={password}
             onChange={setPassword}
             autoComplete="current-password"
@@ -110,19 +138,27 @@ function LoginForm() {
           <button
             type="submit"
             disabled={submitting}
-            className="min-h-[40px] w-full rounded-card border-2 border-primary bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-60"
+            className="flex h-10 w-full items-center justify-center rounded-card border-2 border-primary bg-primary px-3 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
           >
             {submitting ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
       </div>
 
-      <p className="mt-6 text-center text-xs text-body">
-        Want to see the public results?{' '}
-        <Link href="/results" className="text-primary hover:underline">
-          Click here
-        </Link>
-      </p>
+      {/* Divider + public-results row (design: 24px below card) */}
+      <div className="mx-auto mt-6 w-full max-w-[570px]">
+        <div className="border-t border-divider" />
+        <p className="mt-6 flex items-center justify-center gap-1 text-base font-medium text-fieldValue">
+          Want to see the public results?
+          <Link
+            href="/results"
+            className="flex items-center gap-1 font-semibold text-primary hover:underline"
+          >
+            Click here
+            <CornerArrowIcon />
+          </Link>
+        </p>
+      </div>
     </main>
   );
 }

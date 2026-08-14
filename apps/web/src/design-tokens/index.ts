@@ -20,6 +20,24 @@ export const colors = {
   zebra: '#F7F7F7', // alternate table rows
   divider: '#DADADA', // table row dividers
   scrim: 'rgb(0 0 0 / 25%)', // mobile overlay backdrop
+  // KPI / stat-card semantic colors
+  soft: '#979797', // secondary stat-card labels, "regions loaded"
+  statBg: '#F9FAFB', // stat-card background
+  overvote: '#DB7E17', // Under Votes value/trend
+  efficiency: '#24A651', // Vote Efficiency value
+  combined: '#9334EB', // Combined Rate value
+  alert: '#DC2627', // Over Votes value, "Not Validated" status
+  successBg: '#E8F7EB', // "(100%)" coverage pill background
+  successText: '#22C55F', // "(100%)" coverage pill text
+  // Chart support
+  darkTitle: '#0F172A', // "Performance Overview" heading
+  barTrack: '#F1F5F9', // horizontal bar track
+  barFill: '#96C5F6', // horizontal bar fill
+  axisTick: '#94A3B8', // chart axis tick labels
+  gridline: '#E2E8F0', // chart gridlines
+  legendPillBg: '#EFF6FF', // "Contribution Score" legend pill bg
+  legendDot: '#6AABF0', // legend pill dot
+  legendLabel: '#1E40AF', // legend pill label
 } as const;
 
 export const chartPalette = [
