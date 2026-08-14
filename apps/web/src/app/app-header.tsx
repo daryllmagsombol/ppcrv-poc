@@ -38,7 +38,7 @@ function getNavItems(isVolunteer: boolean, isAdmin: boolean): NavItem[] {
 function getNavLinkClass(href: string, pathname: string): string {
   const isActive = pathname === href;
   const underlineColor = isActive ? 'border-title' : 'border-transparent';
-  return `font-semibold text-base text-title border-b-[3px] pb-1 ${underlineColor}`;
+  return `font-semibold text-base text-title h-full flex items-center border-b-[3px] ${underlineColor}`;
 }
 
 // 36×36 rounded-square logo placeholder (§5.1) + Arial Black wordmark.
@@ -279,7 +279,7 @@ export default function AppHeader() {
       <div className="flex h-[76px] items-center gap-8 px-4 md:px-32">
         <LogoLink />
         {/* Center: nav links (§5.1) */}
-        <nav className="hidden items-center gap-6 md:flex" aria-label="Primary">
+        <nav className="hidden h-full items-center gap-6 md:flex" aria-label="Primary">
           {getNavItems(isVolunteer, isAdmin).map((item) => (
             <Link
               key={item.href}
