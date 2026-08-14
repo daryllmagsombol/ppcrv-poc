@@ -255,7 +255,7 @@ export function ResultsTable({ contests, loading, positions }: Readonly<ResultsT
   }
 
   return (
-    <div className="mt-6">
+    <div>
       {contests.map((contest) => (
         <ContestTable key={contest.code} contest={contest} positions={positions} />
       ))}
