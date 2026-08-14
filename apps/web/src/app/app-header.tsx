@@ -40,11 +40,13 @@ function getNavItems(isVolunteer: boolean, isAdmin: boolean): NavItem[] {
 // uses a plain bottom border under each stacked link.
 function getNavLinkClass(href: string, pathname: string, mobile = false): string {
   const isActive = pathname === href;
-  const underlineColor = isActive ? 'border-title' : 'border-transparent';
+  // border-b-title sets ONLY the bottom border color (avoids conflict with
+  // border-transparent which sets all four sides and wins the cascade).
+  const barColor = isActive ? 'border-b-title' : 'border-b-transparent';
   if (mobile) {
-    return `font-semibold text-base text-title border-b-[3px] border-transparent pb-1 ${underlineColor}`;
+    return `font-semibold text-base text-title border-b-[3px] ${barColor} pb-1`;
   }
-  return `h-full flex items-center font-semibold text-base text-title border-b-[3px] border-transparent ${underlineColor}`;
+  return `h-full flex items-center font-semibold text-base text-title border-b-[3px] ${barColor}`;
 }
 
 // Logo block: actual PPCRV logo mark (§5.1) + Arial Black wordmark.
