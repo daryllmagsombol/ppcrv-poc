@@ -276,9 +276,27 @@ export default function AppHeader() {
 
   return (
     <>
-      <div className="flex h-[76px] items-center gap-8 px-4 md:px-16">
-        <LogoLink />
-        {/* Center: nav links (§5.1) */}
+      <div className="relative flex h-[54px] items-center gap-8 px-4 md:h-[76px] md:px-14">
+        {/* Mobile: hamburger — far left (§5.7) */}
+        <button
+          type="button"
+          onClick={() => setMenuOpen(true)}
+          aria-label="Open menu"
+          aria-expanded={menuOpen}
+          aria-controls="mobile-menu"
+          className="text-primary md:hidden"
+        >
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
+          </svg>
+        </button>
+
+        {/* Logo + title: centered on mobile, far left on desktop */}
+        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 md:static md:translate-x-0 md:translate-y-0">
+          <LogoLink />
+        </div>
+
+        {/* Desktop nav links (§5.1) */}
         <nav className="hidden h-full items-center gap-6 md:flex" aria-label="Primary">
           {getNavItems(isVolunteer, isAdmin).map((item) => (
             <Link
@@ -295,22 +313,6 @@ export default function AppHeader() {
         <div className="ml-auto hidden items-center gap-4 md:flex">
           <AuthControls user={user} onLogout={onLogout} />
         </div>
-
-        {/* Mobile: hamburger (§5.7) */}
-        <button
-          type="button"
-          onClick={() => setMenuOpen(true)}
-          aria-label="Open menu"
-          aria-expanded={menuOpen}
-          aria-controls="mobile-menu"
-          className="ml-auto text-primary md:hidden"
-        >
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M18.75 8.75001H1.25C0.559648 8.75001 0 9.30966 0 10C0 10.6904 0.559648 11.25 1.25 11.25H18.75C19.4404 11.25 20 10.6904 20 10C20 9.30966 19.4404 8.75001 18.75 8.75001Z" fill="currentColor"/>
-            <path d="M1.25 5.41669H18.75C19.4404 5.41669 20 4.85704 20 4.16669C20 3.47634 19.4404 2.91669 18.75 2.91669H1.25C0.559648 2.91669 0 3.47634 0 4.16669C0 4.85704 0.559648 5.41669 1.25 5.41669Z" fill="currentColor"/>
-            <path d="M18.75 14.5833H1.25C0.559648 14.5833 0 15.143 0 15.8333C0 16.5237 0.559648 17.0833 1.25 17.0833H18.75C19.4404 17.0833 20 16.5237 20 15.8333C20 15.143 19.4404 14.5833 18.75 14.5833Z" fill="currentColor"/>
-          </svg>
-        </button>
       </div>
 
       <MobileMenu
