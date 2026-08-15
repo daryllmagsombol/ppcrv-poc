@@ -79,7 +79,9 @@ module "alb" {
   account_id        = local.account_id
   region            = var.region
 
-  depends_on = [module.vpc]
+  origin_verify_secret = module.secrets.origin_verify_secret
+
+  depends_on = [module.vpc, module.secrets]
 
   tags = local.common_tags
 }
@@ -125,6 +127,8 @@ module "cloudfront" {
   region      = var.region
 
   alb_dns_name = module.alb.alb_dns_name
+
+  origin_verify_secret = module.secrets.origin_verify_secret
 
   depends_on = [module.alb]
 

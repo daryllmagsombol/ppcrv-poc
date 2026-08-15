@@ -18,6 +18,12 @@ variable "alb_dns_name" {
   description = "Public DNS name of the ALB used as the CloudFront origin (Path B: CF -> ALB over HTTP)"
 }
 
+variable "origin_verify_secret" {
+  type        = string
+  sensitive   = true
+  description = "Secret value of the x-origin-verify custom header CloudFront sends to the ALB origin on every request"
+}
+
 variable "tags" {
   type    = map(string)
   default = {}

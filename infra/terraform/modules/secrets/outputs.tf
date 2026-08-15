@@ -19,3 +19,9 @@ output "aurora_master_password" {
   value       = random_password.aurora_master_password.result
   sensitive   = true
 }
+
+output "origin_verify_secret" {
+  description = "Secret value of the x-origin-verify header CloudFront adds to every origin request; the ALB listener rules require it (sensitive)."
+  value       = random_password.origin_verify.result
+  sensitive   = true
+}

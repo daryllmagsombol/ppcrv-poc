@@ -143,8 +143,13 @@ resource "aws_lb_listener" "http" {
   protocol          = "HTTP"
 
   default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.web.arn
+    type = "fixed-response"
+
+    fixed_response {
+      content_type = "application/json"
+      message_body = "{\"error\":\"forbidden\"}"
+      status_code  = "403"
+    }
   }
 }
 
@@ -162,6 +167,13 @@ resource "aws_lb_listener_rule" "api" {
       values = ["/api/*"]
     }
   }
+
+  condition {
+    http_header {
+      http_header_name = "x-origin-verify"
+      values           = [var.origin_verify_secret]
+    }
+  }
 }
 
 resource "aws_lb_listener_rule" "healthz" {
@@ -176,6 +188,36 @@ resource "aws_lb_listener_rule" "healthz" {
   condition {
     path_pattern {
       values = ["/healthz"]
+    }
+  }
+
+  condition {
+    http_header {
+      http_header_name = "x-origin-verify"
+      values           = [var.origin_verify_secret]
+    }
+  }
+}
+
+resource "aws_lb_listener_rule" "web" {
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 200
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.web.arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/*"]
+    }
+  }
+
+  condition {
+    http_header {
+      http_header_name = "x-origin-verify"
+      values           = [var.origin_verify_secret]
     }
   }
 }

@@ -27,6 +27,14 @@ resource "random_password" "default_admin_password" {
   special = true
 }
 
+resource "random_password" "origin_verify" {
+  length      = 32
+  special     = false
+  min_lower   = 1
+  min_upper   = 1
+  min_numeric = 1
+}
+
 resource "aws_ssm_parameter" "jwt_secret" {
   name        = "/${var.project}/${var.environment}/jwt-secret"
   type        = "SecureString"

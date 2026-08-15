@@ -28,6 +28,12 @@ variable "region" {
   description = "AWS region of the ALB (access-log bucket must be co-located)"
 }
 
+variable "origin_verify_secret" {
+  type        = string
+  sensitive   = true
+  description = "Secret value of the x-origin-verify header; the ALB listener rules require it to forward, else the listener returns a 403 fixed response"
+}
+
 variable "tags" {
   type    = map(string)
   default = {}

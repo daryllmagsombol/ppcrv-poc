@@ -50,6 +50,11 @@ resource "aws_cloudfront_distribution" "this" {
     domain_name = var.alb_dns_name
     origin_id   = "alb-${local.name_prefix}"
 
+    custom_header {
+      name  = "x-origin-verify"
+      value = var.origin_verify_secret
+    }
+
     custom_origin_config {
       http_port              = 80
       https_port             = 443
