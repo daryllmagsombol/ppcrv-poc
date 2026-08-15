@@ -67,21 +67,36 @@ jobs:
 
       - name: Confirm image arch is amd64
         run: |
-          # Inspect the manifest AWS stored for the pushed tag — must report amd64.
-          aws ecr batch-get-image \
-            --repository-name ppcrv/prod-etl \
-            --image-ids imageTag="${{ steps.meta.outputs.tag }}" \
-            --query 'images[].imageManifest' --output text >/tmp/manifest.txt
-          echo "manifest-len: $(wc -c </tmp/manifest.txt)"
-          # The pushed manifest's config block's architecture field is the source of
-          # truth. Confirm it's amd64; fail loudly otherwise (catches "image built on a
-          # runner whose arch drifted without setup-buildx-action honoring platforms:").
-          if grep -q '"architecture":"amd64"' /tmp/manifest.txt; then
-            echo "✓ image is amd64 / x86_64"
-          else
-            echo "❌ image is NOT amd64 — manifest head:"; head -c 500 /tmp/manifest.txt; echo
+          # Use docker buildx imagetools inspect (canonical way to query a registry
+          # image's arch(s); handles both single-arch manifests and multi-arch indexes).
+          # We expect exactly one architecture (amd64) — fail loudly if the build
+          # produced a multi-arch index (wasted space + wrong arch risk on Fargate
+          # scheduling) OR an arm64-only manifest.
+          IMAGE="${{ steps.meta.outputs.image }}"
+          echo "=== docker buildx imagetools inspect $IMAGE ==="
+          docker buildx imagetools inspect "$IMAGE" --format '{{json .}}' > /tmp/inspect.json
+          cat /tmp/inspect.json
+          echo
+          # Count manifests and assert: exactly 1, architecture=amd64, os=linux.
+          ARCHES=$(python3 - <<'PY'
+          import json, sys
+          d = json.load(open('/tmp/inspect.json'))
+          manifests = d.get('manifests', [])
+          if not manifests:
+              print("ZERO_MANIFESTS"); sys.exit(2)
+          archs = [m.get('platform', {}).get('architecture') for m in manifests]
+          print(f"manifests={len(manifests)} arches={archs}")
+          if len(manifests) != 1 or archs != ['amd64']:
+              sys.exit(1)
+          PY
+          )
+          RC=$?
+          echo "$ARCHES"
+          if [ $RC -ne 0 ]; then
+            echo "❌ image does NOT meet the expected shape (exactly 1 manifest with architecture=amd64)"
             exit 1
           fi
+          echo "✓ image is amd64 / x86_64 (single-arch)"
 
       - name: Print the new image tag (operator uses this as etl_image_tag in terraform.tfvars)
         run: |
