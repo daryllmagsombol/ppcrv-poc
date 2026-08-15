@@ -149,3 +149,8 @@ output "private_subnet_ids_csv" {
   description = "Private subnet ids as a comma-separated string (for ecs run-task --network-configuration subnets). Use this instead of private_subnet_ids (a tuple) when the CLI needs a CSV string."
   value       = join(",", module.vpc.private_subnet_ids)
 }
+
+output "github_actions_push_role_arn" {
+  description = "Role ARN to set as the GitHub repo secret AWS_DEPLOY_ROLE_ARN for aws-actions/configure-aws-credentials@v4 in build+push workflows."
+  value       = module.github_oidc_ecr_push.role_arn
+}

@@ -93,3 +93,9 @@ variable "alert_email" {
   type        = string
   default     = ""
 }
+
+variable "github_repo_full_name" {
+  description = "GitHub '<org>/<repo>' the OIDC trust role is scoped to. Used by the Phase B.0 build+push GitHub Actions workflow to assume a short-lived ECR-push role via OIDC."
+  type        = string
+  default     = "novare-technologies/sqe-ppcrv-revamp"
+}

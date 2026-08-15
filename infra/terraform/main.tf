@@ -391,3 +391,27 @@ resource "aws_kms_key_policy" "secrets_sns_fanout" {
 
   depends_on = [module.secrets, module.etl_messaging]
 }
+
+# ------------------------------------------------------------------
+# Phase B.0 — GitHub Actions OIDC trust + scoped ECR push role.
+# Lets the repo's GitHub Actions workflows assume a short-lived role
+# (via OIDC, no long-lived keys) and push Docker images to ECR. Scoped to
+# the ppcrv/prod-etl repo (add more targets at B.1). The gate secrets +
+# manual-trigger path (Settings → Secrets → Actions → AWS_DEPLOY_ROLE_ARN)
+# is in the operator runbook (docs/runbooks/etl-upload.md §11).
+# ------------------------------------------------------------------
+module "github_oidc_ecr_push" {
+  source = "./modules/github-oidc-ecr-push"
+
+  project     = var.project
+  environment = var.environment
+
+  github_repo_full_name = var.github_repo_full_name
+  ecr_repo_arns = [
+    module.ecr.repository_arns["etl"],
+  ]
+
+  depends_on = [module.ecr]
+
+  tags = local.common_tags
+}

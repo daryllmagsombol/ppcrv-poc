@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -91,7 +92,12 @@ def aggregate_all_levels(
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    temp_dir = output_dir / "_duckdb_temp"
+    # temp_directory: defaults to <output_dir>/_duckdb_temp (matches the
+    # USE.md local-dev contract). Override via DUCKDB_TEMP_DIR for the in-cloud
+    # ETL task — Fargate's ephemeral SSD (/tmp) is ~30x lower latency than EFS
+    # for DuckDB spill. NOT touching it kept the 24M-row aggregation >25min
+    # vs the 1m40s local-dev benchmark (per USE.md).
+    temp_dir = Path(os.environ.get("DUCKDB_TEMP_DIR", str(output_dir / "_duckdb_temp")))
     temp_dir.mkdir(parents=True, exist_ok=True)
 
     results: dict[str, LevelResult] = {}
@@ -104,7 +110,9 @@ def aggregate_all_levels(
         con = duckdb.connect()
         try:
             con.execute("SET memory_limit='6GB'")
-            con.execute("SET threads=2")
+            # threads: default 2 (USE.md benchmark was 2); override via DUCKDB_THREADS
+            # so the in-cloud ETL task can use the full 4 vCPU Fargate allocates.
+            con.execute(f"SET threads={int(os.environ.get('DUCKDB_THREADS', '2'))}")
             con.execute("SET preserve_insertion_order=false")
             con.execute(f"SET temp_directory='{str(temp_dir).replace(chr(39), chr(39)*2)}'")
 

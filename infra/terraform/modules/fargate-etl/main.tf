@@ -223,7 +223,7 @@ resource "aws_ecs_task_definition" "etl" {
 
   runtime_platform {
     operating_system_family = "LINUX"
-    cpu_architecture        = "ARM64"
+    cpu_architecture        = "X86_64"
   }
 
   volume {
@@ -268,6 +268,14 @@ resource "aws_ecs_task_definition" "etl" {
         { name = "ETL_VERSION", value = "1" },
         { name = "SNS_TOPIC_ARN", value = var.sns_topic_arn },
         { name = "AWS_DEFAULT_REGION", value = var.region },
+        # DuckDB perf knobs (bounded perf-fix): Fargate ephemeral SSD is ~30x
+        # lower latency than EFS for DuckDB spill. /tmp is per-task ephemeral
+        # storage on Fargate (~30GB free); the orchestrator's clean_parquet_base
+        # only touches PARQUET_BASE_PATH, so /tmp/_duckdb_temp is naturally
+        # per-task and needs no cleanup. threads=4 matches the 4-vCPU Fargate
+        # alloc (aggregator's USE.md local-dev benchmark was 2).
+        { name = "DUCKDB_TEMP_DIR", value = "/tmp/_duckdb_temp" },
+        { name = "DUCKDB_THREADS", value = "4" },
       ]
 
       secrets = [
