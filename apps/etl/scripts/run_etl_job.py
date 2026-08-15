@@ -52,6 +52,11 @@ def get_config() -> dict:
         "etl_version": os.environ.get("ETL_VERSION", "1"),
         "sns_topic_arn": os.environ.get("SNS_TOPIC_ARN", ""),
         "job_id": os.environ.get("JOB_ID") or str(uuid.uuid4()),
+        # Validation/perf knob: ETL_SAMPLE=N rows ( aggregator's USING SAMPLE N
+        # ROWS). Empty/unset/0 = full dataset. Lets operators smoke-test the
+        # pipeline on a small slice before committing to the full 24M-row run
+        # (which spills DuckDB temp to EFS — slow without an SSD-backed scratch).
+        "sample": int(os.environ["ETL_SAMPLE"]) if os.environ.get("ETL_SAMPLE", "").strip() else None,
     }
 
 
@@ -164,12 +169,18 @@ def main() -> None:
         )
         clean_parquet_base(cfg["parquet_base_path"])
 
-        from src.etl.aggregator import aggregate_all_levels
+        # PYTHONPATH=/app/src (set in the Dockerfile) makes `etl` the importable
+        # package root (the filesystem layout is /app/src/etl/aggregator.py).
+        # Mirroring run_aggregation.py's `from src.etl.aggregator` would require
+        # an extra sys.path.insert; importing `etl.aggregator` directly matches
+        # the container's PYTHONPATH and the S3.1 Dockerfile convention.
+        from etl.aggregator import aggregate_all_levels
 
         result = aggregate_all_levels(
             csv_path=Path("/tmp/results.csv"),
             precincts_path=Path("/tmp/precincts.csv"),
             output_dir=Path(cfg["parquet_base_path"]),
+            sample=cfg["sample"],
         )
 
         s3_count = sync_parquet_to_s3(s3, cfg["parquet_base_path"], cfg["s3_bucket"])

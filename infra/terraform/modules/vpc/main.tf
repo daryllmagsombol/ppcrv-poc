@@ -183,6 +183,14 @@ resource "aws_security_group" "aurora" {
     security_groups = [aws_security_group.api.id]
   }
 
+  ingress {
+    description     = "Postgres from ETL Fargate SG (parse_history inserts + ref-table loads; both the ETL orchestration task and the load-ref one-shot use etl_sg)"
+    from_port       = 5432
+    to_port         = 5432
+    protocol        = "tcp"
+    security_groups = [aws_security_group.etl.id]
+  }
+
   tags = merge(var.tags, {
     Name = "${local.name_prefix}-aurora-sg"
   })

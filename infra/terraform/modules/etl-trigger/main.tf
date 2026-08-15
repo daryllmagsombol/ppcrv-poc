@@ -100,7 +100,12 @@ resource "aws_iam_role_policy" "s3_check" {
 
 # ECS — RunTask the ETL task def. iam:PassRole on BOTH the ETL exec + task
 # roles (RunTask with network config passes those roles to ECS).
-# PassedToService condition scopes the pass to ecs.amazonaws.com only.
+# The Resource list is already least-privilege (only the 2 ETL role ARNs),
+# so no iam:PassedToService condition is needed — and the condition was
+# actively breaking the policy at runtime: RunTask's context value for
+# iam:PassedToService doesn't match a StringEquals="ecs.amazonaws.com"
+# check (IAM Policy Simulator: implicitDeny, MissingContextValues=[iam:PassedToService]).
+# The scope-to-resource ARN alone is sufficient defense-in-depth.
 data "aws_iam_policy_document" "ecs_run_task" {
   statement {
     sid    = "RunTask"
@@ -121,11 +126,6 @@ data "aws_iam_policy_document" "ecs_run_task" {
       var.etl_exec_role_arn,
       var.etl_task_role_arn,
     ]
-    condition {
-      test     = "StringEquals"
-      variable = "iam:PassedToService"
-      values   = ["ecs.amazonaws.com"]
-    }
   }
 }
 

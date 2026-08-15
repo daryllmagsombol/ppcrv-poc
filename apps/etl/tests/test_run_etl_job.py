@@ -32,16 +32,14 @@ BOTO3_STUB, S3_CLIENT, SNS_CLIENT = _install_boto3_stub()
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-AGG_MOD_PATH = "src.etl.aggregator"
+AGG_MOD_PATH = "etl.aggregator"
 
 
 def _install_aggregator_stub() -> MagicMock:
-    pkg_src = types.ModuleType("src")
-    pkg_etl = types.ModuleType("src.etl")
-    mod = types.ModuleType("src.etl.aggregator")
+    pkg_etl = types.ModuleType("etl")
+    mod = types.ModuleType("etl.aggregator")
     mod.aggregate_all_levels = MagicMock(name="aggregate_all_levels")
-    sys.modules.setdefault("src", pkg_src)
-    sys.modules.setdefault("src.etl", pkg_etl)
+    sys.modules.setdefault("etl", pkg_etl)
     sys.modules[AGG_MOD_PATH] = mod
     return mod
 

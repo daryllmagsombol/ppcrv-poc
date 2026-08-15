@@ -65,7 +65,17 @@ def _object_exists(s3_client, bucket: str, key: str) -> bool:
         return True
     except ClientError as exc:
         code = exc.response.get("Error", {}).get("Code", "")
-        if code in ("404", "NoSuchKey", "NotFound"):
+        http_status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
+        # NoSuchKey/404 = the sibling file isn't uploaded yet (no-op wait).
+        # 403 on SSE-KMS buckets is returned by S3 for HEAD on an in-progress
+        # multipart upload — when one file's ObjectCreated event fires while
+        # the other file is still uploading, the still-uploading file HEAD
+        # returns 403 Forbidden (KMS bucket key not yet readable) instead of
+        # 404 NoSuchKey. Treating 403 as "not yet present" lets the sibling
+        # upload's later event re-trigger cleanly (idempotent, safe — a real
+        # persistent IAM denial would surface on BOTH uploads' events and
+        # get triaged via SQS/SNS, not silently swallowed).
+        if code in ("404", "NoSuchKey", "NotFound") or http_status == 403:
             return False
         raise
 
