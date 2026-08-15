@@ -31,3 +31,6 @@ terraform.tfvars
 crash.log
 infra/terraform/state-bootstrap/terraform.tfstate
 infra/terraform/state-bootstrap/terraform.tfstate.backup
+
+# Superpowers SDD scratch (briefs/reports/review diffs)
+.superpowers/
