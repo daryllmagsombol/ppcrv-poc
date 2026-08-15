@@ -62,7 +62,7 @@ export class ApiError extends Error {
 }
 
 export function getApiBase(): string {
-  return '/api';
+  return (process.env.NEXT_PUBLIC_API_URL || '') + '/api';
 }
 
 function shouldRedirectToLogin(path: string): boolean {

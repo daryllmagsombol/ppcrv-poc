@@ -1,25 +1,38 @@
 #!/usr/bin/env python3
-"""Load reference data CSVs into local pprcv_local Postgres database.
+"""Load reference data CSVs into a Postgres database.
 
 Usage:
-    python3 scripts/load_ref_data.py         # skip if already loaded
-    python3 scripts/load_ref_data.py --fresh  # drop + reload
+    python3 scripts/load_ref_data.py                         # skip if already loaded (local CSVs)
+    python3 scripts/load_ref_data.py --fresh                 # drop + reload (local CSVs)
+    python3 scripts/load_ref_data.py --from-s3 s3://<bucket>/ref/   # download 4 CSVs from S3 then load
+    python3 scripts/load_ref_data.py --from-s3 s3://<bucket>/ref/ --fresh
 """
+
+from __future__ import annotations
 
 import argparse
 import csv
 import os
+import tempfile
 from pathlib import Path
 
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except ImportError:
+    # python-dotenv is not installed in the ETL container (env vars come
+    # from the ECS task definition); the import is purely a local-dev
+    # convenience, so a missing dotenv must not break the script.
+    pass
+
 import psycopg2
-from dotenv import load_dotenv
 
-load_dotenv()
-
+REF_CSV_FILES = ("parties.csv", "contest.csv", "precincts.csv", "candidates.csv")
 BASE = Path(__file__).resolve().parent.parent.parent.parent / "sample-csv"
 CONN_STR = (
     f"host={os.environ.get('PGHOST', 'localhost')} "
-    f"dbname={os.environ.get('PGDATABASE', 'pprcv_local')} "
+    f"dbname={os.environ.get('PGDATABASE', 'ppcrv_local')} "
     f"user={os.environ.get('PGUSER', os.environ.get('USER', 'daryllmagsombol'))}"
 )
 
@@ -63,6 +76,30 @@ DROP TABLE IF EXISTS ref_precincts CASCADE;
 DROP TABLE IF EXISTS ref_contests CASCADE;
 DROP TABLE IF EXISTS ref_parties CASCADE;
 """
+
+
+def parse_s3_prefix(s3_prefix: str) -> tuple[str, str]:
+    without_scheme = s3_prefix[len("s3://"):] if s3_prefix.startswith("s3://") else s3_prefix
+    without_scheme = without_scheme.lstrip("/")
+    bucket, _, key_prefix = without_scheme.partition("/")
+    if not key_prefix:
+        key_prefix = ""
+    elif not key_prefix.endswith("/"):
+        key_prefix = key_prefix + "/"
+    return bucket, key_prefix
+
+
+def download_ref_from_s3(s3_prefix: str) -> Path:
+    import boto3
+
+    bucket, key_prefix = parse_s3_prefix(s3_prefix)
+    dest_dir = Path(tempfile.mkdtemp(prefix="ref_csvs_"))
+    s3 = boto3.client("s3")
+    for filename in REF_CSV_FILES:
+        local_path = dest_dir / filename
+        s3.download_file(bucket, key_prefix + filename, str(local_path))
+    print(f"Downloaded {len(REF_CSV_FILES)} ref CSVs from s3://{bucket}/{key_prefix} -> {dest_dir}")
+    return dest_dir
 
 
 def load_csv_to_table(conn, table: str, csv_path: Path):
@@ -131,7 +168,17 @@ def main():
         action="store_true",
         help="Drop and recreate all tables before loading",
     )
+    parser.add_argument(
+        "--from-s3",
+        metavar="S3_PREFIX",
+        dest="from_s3",
+        default=None,
+        help="s3://<bucket>/<key-prefix>/ to download the 4 ref CSVs from "
+        "(e.g. s3://ppcrv-etl-bucket/ref/). Defaults to the local sample-csv dir.",
+    )
     args = parser.parse_args()
+
+    base = download_ref_from_s3(args.from_s3) if args.from_s3 else BASE
 
     conn = psycopg2.connect(CONN_STR)
 
@@ -154,10 +201,10 @@ def main():
         print("Created tables (first run)")
 
     counts = {
-        "ref_parties": load_csv_to_table(conn, "ref_parties", BASE / "parties.csv"),
-        "ref_contests": load_csv_to_table(conn, "ref_contests", BASE / "contest.csv"),
-        "ref_precincts": load_csv_to_table(conn, "ref_precincts", BASE / "precincts.csv"),
-        "ref_candidates": load_csv_to_table(conn, "ref_candidates", BASE / "candidates.csv"),
+        "ref_parties": load_csv_to_table(conn, "ref_parties", base / "parties.csv"),
+        "ref_contests": load_csv_to_table(conn, "ref_contests", base / "contest.csv"),
+        "ref_precincts": load_csv_to_table(conn, "ref_precincts", base / "precincts.csv"),
+        "ref_candidates": load_csv_to_table(conn, "ref_candidates", base / "candidates.csv"),
     }
 
     conn.close()

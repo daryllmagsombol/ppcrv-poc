@@ -8,7 +8,7 @@ interface SelectionPanelProps {
 }
 
 function getApiUrl(): string {
-  return '/api';
+  return (process.env.NEXT_PUBLIC_API_URL || '') + '/api';
 }
 const API = getApiUrl();
 

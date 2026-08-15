@@ -1,0 +1,13 @@
+{
+  "name": "ppcrv-etl-seed",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "@duckdb/node-api": "1.5.4-r.1",
+    "ioredis": "^5.11.1",
+    "pg": "^8.14.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0"
+  }
+}

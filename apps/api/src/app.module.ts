@@ -8,6 +8,7 @@ import { PrecinctModule } from './modules/precinct/precinct.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { ParseHistoryModule } from './modules/parse-history/parse-history.module';
+import { HealthModule } from './modules/health/health.module';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { ParseHistoryModule } from './modules/parse-history/parse-history.module
     RedisModule,
     PrecinctModule,
     ParseHistoryModule,
+    HealthModule,
   ],
 })
 export class AppModule {}
