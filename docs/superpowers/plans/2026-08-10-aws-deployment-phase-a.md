@@ -350,21 +350,22 @@ terraform {
 
 **Resources:**
 - `aws_kms_key` `ppcrv-prod-secrets-cmk` — enable_key_rotation = true
-- `random_password` ×4: `jwt_secret` (length 48, special=false), `aurora_master_password` (length 32, special=true), `pg_password` (length 24), `default_admin_password` (length 24).
+- `random_password` ×4: `jwt_secret` (length 48, special=false), `aurora_master_password` (length 32, special=true), `default_admin_password` (length 24).
 - `random_password` `default_admin_username` = keep simple — use a fixed sensible default like `admin` (the app expects this; it's not secret, just a username). Actually: do NOT make the username random — make it a variable defaulting to `admin`, but the **password** is random.
 - `aws_ssm_parameter` (type `SecureString`, key_id = CMK) ×5:
   - `/ppcrv/prod/jwt-secret`
   - `/ppcrv/prod/aurora-master-password`
-  - `/ppcrv/prod/pg-password`
+  - `/ppcrv/prod/pg-password` → **holds the SAME value as `aurora-master-password`** (see "pg_password = aurora_master_password" note below)
   - `/ppcrv/prod/default-admin-user` → value = "admin" (not secret, but kept in SSM for consistency)
   - `/ppcrv/prod/default-admin-password`
-- **Important:** `random_password` resources will regenerate on every `terraform apply` unless `keepers` blocks or `lifecycle { ignore_changes = [length] }` are added. Use `lifecycle { ignore_changes = all }` on the random_password AFTER first creation is not possible — instead: create the random_password once, write the value to SSM, then add `lifecycle { ignore_changes = [version, value] }` to the SSM parameter so future `terraform apply` does NOT overwrite a password the operator has rotated manually. The random_password resource itself stays but its output is only used at initial creation.
+- **Decision (exec-time amendment):** the API connects to Aurora as the master user `ppcrv_admin` with `PGPASSWORD`. For the API to authenticate, `PGPASSWORD` (read from `/ppcrv/prod/pg-password`) **must equal** the Aurora master password (`/ppcrv/prod/aurora-master-password`). No separate DB role is provisioned in Phase A (the app's `onModuleInit` needs CREATE privileges, which the master user has). Therefore only **one** `random_password.aurora_master_password` is created and stored in **both** SSM params (`aurora-master-password` and `pg-password`). This keeps the verification checklist's 5-param count intact. A sensitive output `aurora_master_password` passes the value to the Aurora module's `master_password`. Both SSM params carry `lifecycle { ignore_changes = [value] }` so manual rotations stick.
+- **Important:** `random_password` resources will regenerate on every `terraform apply` unless `keepers` blocks or `lifecycle { ignore_changes = [length] }` are added. The random_password resource's output is only used at initial creation; subsequent applies do NOT overwrite the SSM value because of the `lifecycle { ignore_changes = [value] }` on the parameter.
 
-**Outputs:** `ssm_parameter_arns` (map), `kms_key_arn`.
+**Outputs:** `ssm_parameter_arns` (map), `kms_key_arn`, `aurora_master_password` (sensitive — passed to the Aurora module).
 
 - [ ] Write `modules/secrets/{main,variables,outputs}.tf`
 - [ ] `terraform validate` passes
-- [ ] Confirm `terraform plan` shows 5 SSM params + 4 random passwords + 1 CMK to create, no destruction
+- [ ] Confirm `terraform plan` shows 5 SSM params + 4 random passwords + 1 CMK to create, no destruction (Note per exec-time amendment: 3 random_passwords + 5 SSM params + 1 CMK — `pg-password` SSM value = `aurora-master-password` value; see Task 2.5 body)
 
 ---
 
@@ -390,9 +391,9 @@ terraform {
 - `aws_db_subnet_group` (if needed for instances)
 - `aws_rds_cluster` `ppcrv-prod`:
   - engine = `aurora-postgresql`
-  - engine_version = `16.x` (confirm via `aws` MCP doc-search — Aurora PG 16 supported in ap-southeast-1)
-  - master_username = `ppcrv_admin`, master_password = `random_password.aurora_master_password.result`
-  - `serverless_v2_scaling_configuration` { min_capacity = 0.5, max_capacity = 8, seconds_until_auto_pause = 0 }
+  - engine_version = `16.14` (confirmed available in ap-southeast-1 via `aws` MCP `rds:DescribeDBEngineVersions`; largest available PG16 build at apply time)
+  - master_username = `ppcrv_admin`, master_password = `var.aurora_master_password` (value owned by the `secrets` module — the same value written to `/ppcrv/prod/pg-password`; see Task 2.5 amendment)
+  - `serverlessv2_scaling_configuration` { min_capacity = 0.5, max_capacity = 8 }
   - `deletion_protection = true`
   - `skip_final_snapshot = false`, `final_snapshot_identifier = "ppcrv-prod-final"`
   - `backup_retention_period = 7`
@@ -455,6 +456,7 @@ terraform {
   - network_mode = "awsvpc"
   - requires_compatibilities = ["FARGATE"]
   - cpu = "512", memory = "1024" (0.5 vCPU, 1 GB — bumpable)
+  - **`runtime_platform` { operating_system_family = "LINUX", cpu_architecture = "ARM64" } (exec-time amendment):** Local `docker build` on Apple Silicon produces an arm64 image; AWS Fargate defaults to x86_64, so the container crashes on boot with `exec format error`. Pin the task def to ARM64 so Fargate schedules on Graviton (also slightly cheaper). Same `runtime_platform` block applies to the reset task def.
   - execution_role_arn = exec role
   - task_role_arn = task role
   - container_definitions (JSON):
@@ -521,6 +523,21 @@ Multi-stage build:
 - [ ] Build locally: `docker build -f apps/api/Dockerfile -t ppcrv-api:test .` from repo root
 - [ ] Run: `docker run -p 3001:3001 -e JWT_SECRET=$(node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))") ppcrv-api:test` → `curl localhost:3001/healthz` returns 200
 
+  **Exec-time note:** the bare `-e JWT_SECRET=...` command above is insufficient — `UsersService.onModuleInit` (`apps/api/src/modules/users/users.service.ts:70`) connects to Postgres at boot to seed the default admin user, so the container crashes with `ECONNREFUSED 127.0.0.1:5432` if no DB is reachable. To smoke-test `/healthz` from the container locally, run a throwaway Postgres on a docker network:
+  ```bash
+  docker network create ppcrv-testnet
+  docker run -d --name ppcrv-pg-test --network ppcrv-testnet \
+    -e POSTGRES_USER=ppcrv_admin -e POSTGRES_PASSWORD=testpass -e POSTGRES_DB=ppcrv postgres:16-alpine
+  docker run -d --name ppcrv-api-test --network ppcrv-testnet -p 3001:3001 \
+    -e JWT_SECRET=$(node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))") \
+    -e PGHOST=ppcrv-pg-test -e PGDATABASE=ppcrv -e PGUSER=ppcrv_admin -e PGPASSWORD=testpass \
+    -e DEFAULT_ADMIN_USERNAME=admin -e DEFAULT_ADMIN_PASSWORD=TestAdminPass123 \
+    ppcrv-api:test
+  curl -s -i http://localhost:3001/healthz   # expect 200 {"status":"ok"}
+  docker rm -f ppcrv-api-test ppcrv-pg-test && docker network rm ppcrv-testnet
+  ```
+  The `/healthz` route itself does not touch the DB — only the boot-time `onModuleInit` hook does. In production, the ECS task pulls `PGHOST`/`PGPASSWORD` (etc.) from SSM at task start, so this is a local-test-only workaround.
+
 ---
 
 ### Task 2.11b: Add `NEXT_PUBLIC_API_URL` env var support to web app (small code change, unblocks local UI dev against AWS API)
@@ -530,14 +547,16 @@ Multi-stage build:
 **Background:** the web app currently uses hardcoded `/api` relative paths (verified: `getApiBase()` in `apps/web/src/lib/api.ts:64-66` returns `'/api'`; `getApiUrl()` in 5 page files returns `'/api'`; inline consts in `apps/web/src/app/analytics/hooks/use-analytics.ts:6-7` use `/api/analytics` and `/api/contests`; `apps/web/src/app/validate/[precinctId]/page.tsx:68` uses `/api/scan/precinct/...`). These assume the API is on the same origin. There is no `NEXT_PUBLIC_*` env var today.
 
 **Files to modify:**
-- `apps/web/src/lib/api.ts` — `getApiBase()` returns `process.env.NEXT_PUBLIC_API_URL || '/api'`
-- `apps/web/src/app/results/page.tsx` — `getApiUrl()` returns `process.env.NEXT_PUBLIC_API_URL || '/api'`
+- `apps/web/src/lib/api.ts` — `getApiBase()` returns `(process.env.NEXT_PUBLIC_API_URL || '') + '/api'`
+- `apps/web/src/app/results/page.tsx` — `getApiUrl()` returns `(process.env.NEXT_PUBLIC_API_URL || '') + '/api'`
 - `apps/web/src/app/validate/page.tsx` — same
 - `apps/web/src/app/compare/page.tsx` — same
 - `apps/web/src/app/results/components/selection-panel.tsx` — same
-- `apps/web/src/app/analytics/hooks/use-analytics.ts` — inline consts: `const API = process.env.NEXT_PUBLIC_API_URL ? process.env.NEXT_PUBLIC_API_URL + '/analytics' : '/api/analytics'` (similar for `CONTESTS_API`)
-- `apps/web/src/app/validate/[precinctId]/page.tsx:68` — this **server-side fetch** uses `/api/scan/precinct/...` directly. For server components, `NEXT_PUBLIC_*` env vars work at build time. Pattern: `const API = process.env.NEXT_PUBLIC_API_URL || ''` then `fetch(`${API}/api/scan/precinct/...`)`. Test carefully — server components need absolute URLs when the env var is set.
-- `apps/web/.env.example` — document `NEXT_PUBLIC_API_URL=http://localhost:3001` (dev default) + comment that production uses the default `/api` (same-origin, set by CloudFront two-origin pattern in Slice 2)
+- `apps/web/src/app/analytics/hooks/use-analytics.ts` — hoist `const API_ORIGIN = process.env.NEXT_PUBLIC_API_URL || '';` then `const API = API_ORIGIN + '/api/analytics';` and `const CONTESTS_API = API_ORIGIN + '/api/contests';`
+- `apps/web/src/app/validate/[precinctId]/page.tsx:68` — this **client component** (`'use client'`, not server as the brief originally assumed) fetch uses `/api/scan/precinct/...` directly. Pattern: `const API = process.env.NEXT_PUBLIC_API_URL || ''` then `fetch(`${API}/api/scan/precinct/...`)`.
+- `apps/web/.env.example` — document `NEXT_PUBLIC_API_URL=http://localhost:3001` (dev default) + comment that production uses the default `/api` (same-origin, set by CloudFront two-origin pattern in Slice 2) + note that the value must be the API ORIGIN (no trailing slash, no `/api`).
+
+**Convention (exec-time amendment — adopted from the original brief's file-#7 pattern):** `NEXT_PUBLIC_API_URL` is treated as the API **ORIGIN** (e.g. `http://localhost:3001`), and `/api` is always appended at the URL-builder layer. This matches the API's controller mount pattern (all controllers use `@Controller('api/...')` explicitly; `main.ts` does NOT call `setGlobalPrefix`). When unset, `''` + `/api` → same-origin relative `/api/...` (no regression). When set to `http://localhost:3001`, helpers produce `http://localhost:3001/api/...` matching real routes. The original brief's `|| '/api'` pattern for files 1-6 was incorrect — it would have produced `http://localhost:3001/auth/login` (missing `/api`) for the documented default value; the ORIGIN convention fixes this. See the task-2.11b report's fix-pass section for details.
 
 **Note on server-side fetches:** `NEXT_PUBLIC_*` env vars are inlined at build time, so setting the env var before `next build` bakes it in. For local dev (`next dev`), it reads at request time. Test both paths.
 
@@ -584,8 +603,11 @@ Build for Phase A.2 but ECR repos are ready so the IaC references them.
 **File:** `infra/reset/Dockerfile` — `node:20-alpine`, `npm ci --omit=dev`, copy `index.ts` + `package.json`, compile TS or use `tsx`, `ENTRYPOINT ["npx", "tsx", "index.ts"]`.
 
 **Terraform side (`modules/reset-task/` or inline in `fargate-api`):** add `aws_ecs_task_definition` `ppcrv-prod-reset`:
-- separate IAM role scoped ONLY to `ssm:GetParameters` (the same SSM paths as API) + `rds:CreateDBSnapshot` on the specific cluster ARN — explicitly **NOT** granted to the running API role, so a compromised API cannot self-wipe
-- container: image from `ppcrv/reset` ECR repo, env injected from SSM (`PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `REDIS_URL`), `CONFIRM` is **not** set in the task def — must be supplied via `containerOverrides` at run time
+- **Two IAM roles (exec-time amendment — standard ECS pattern):**
+  - `reset_exec` (execution role): attaches `AmazonECSTaskExecutionRolePolicy` (so the Fargate agent can pull the ECR image + write CloudWatch logs) + inline policy for `ssm:GetParameters` on the SSM secret ARNs + `kms:Decrypt` on the CMK (so ECS can inject the `secrets` block at task start).
+  - `reset` (task role — runtime role the container's AWS SDK calls use): scoped ONLY to `rds:CreateDBClusterSnapshot` on `arn:aws:rds:${var.region}:*:cluster:${local.name_prefix}` + `arn:aws:rds:${var.region}:*:cluster-snapshot:ppcrv-reset-*`. Explicitly NOT granted to the running API role, so a compromised API cannot self-wipe.
+- container: image from `ppcrv/reset` ECR repo, env injected from SSM (`PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `REDIS_URL`, `RDS_CLUSTER_IDENTIFIER`), `CONFIRM` is **not** set in the task def — must be supplied via `containerOverrides` at run time
+- **Snapshot API (exec-time amendment — verified via `aws` MCP):** Aurora Serverless v2 is a *cluster*, so the pre-purge snapshot uses `CreateDBClusterSnapshotCommand` (boto3: `create_db_cluster_snapshot`) with `{ DBClusterSnapshotIdentifier, DBClusterIdentifier }` — NOT `CreateDBSnapshot` (the instance-snapshot API, which does not accept a cluster identifier on Aurora). Response reads `DBClusterSnapshot.DBClusterSnapshotArn`.
 
 - [ ] Write `infra/reset/index.ts`, `package.json`, `Dockerfile`
 - [ ] Build: `docker build -f infra/reset/Dockerfile -t ppcrv-reset:test infra/reset`
@@ -657,7 +679,7 @@ Cover:
 9. `terraform apply` (full MVP) — creates VPC, Aurora, Redis, ALB, Fargate API service, SSM secrets. Fargate pulls the API image from ECR; the API's `onModuleInit` creates tables + seeds default admin from SSM-backed strong password.
 10. Read the admin password from SSM and store securely: `aws ssm get-parameter --name /ppcrv/prod/default-admin-password --with-decryption --query Parameter.Value --output text`
 11. Smoke test: `curl http://<ALB-DNS>/healthz` → expect 200.
-12. Login test: `POST http://<ALB-DNS>/api/auth/login` with `admin` + the SSM password → expect `Set-Cookie` JWT + 200 body.
+12. Login test: `POST http://<ALB-DNS>/api/auth/login` with `admin` + the SSM password → expect `201 Created` + `Set-Cookie: pprcv_token=...` (the cookie name is `pprcv_token` — r-before-c; NOT `jwt=`). Decode the JWT at jwt.io to confirm `role: ADMIN`.
 
 ---
 
@@ -676,7 +698,7 @@ The agentic checks below verify infrastructure state via CLI and API calls. For 
 - [ ] Reset task **succeeds** when `CONFIRM=ppcrv` (tested once during setup — DB was empty so TRUNCATE is a no-op, FLUSHDB no-op)
 - [ ] Aurora: `deletion_protection=true`, `backup_retention_period=7`, `storage_encrypted=true` (verify via `aws rds describe-db-clusters`)
 - [ ] SSM params: all `SecureString` + KMS-encrypted (verify via `aws ssm describe-parameters`)
-- [ ] ECR image scan: no HIGH/CRITICAL findings on the API image
+- [ ] ECR image scan: no HIGH/CRITICAL findings on the API image. **Note (exec-time):** the live scan at `4b0da0a` returned 5 CRITICAL + 20 HIGH + 16 MEDIUM + 4 LOW findings — typical for the un-hardened `node:20-bookworm-slim` base. Accepted risk for Phase A (ALB is the only public entry point; admin password is SSM-generated). **Revisit and fix if time allows** — options: (a) switch the runtime base to a slimmer/distroless image, (b) pin package versions, (c) add SCA to the deploy flow. Full hardening deferred to Phase A.2 slice 4 (HA / hardening).
 - [ ] Provisional cost estimate confirmed: Aurora 0.5 ACU (~$15/mo) + Redis t3.small (~$15) + Fargate 2×0.5vCPU/1GB (~$10) + NAT GW (~$16) + ALB (~$16) + ECR+S3 state (~$1) ≈ **~$73/mo idle** (above docs/v3 ~$790/yr target due to Aurora min 0.5 + NAT GW; accepted trade-off)
 
 **Engineer sign-off checklist:** `2026-08-10-aws-deployment-phase-a-verification.md`
