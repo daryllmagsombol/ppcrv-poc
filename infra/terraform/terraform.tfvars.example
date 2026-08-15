@@ -11,3 +11,6 @@ redis_node_type     = "cache.t3.small"
 api_desired_count   = 2
 allowed_cidr_blocks = []                  # empty = ALB open on 80 (no custom domain in Phase A)
 default_admin_username = "admin"
+# parquet_base_path = "/mnt/parquet"       # EFS mount path on the API + ETL tasks (S3.8 enables the mount)
+# etl_image_tag  = "<git-sha>"              # Slice 3: push ppcrv/etl to ECR then set the SHA here (S3.9)
+# alert_email    = "ops@example.com"        # Slice 3: optional DLQ-depth alarm email subscription (confirm via emailed link)

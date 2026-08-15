@@ -1,0 +1,294 @@
+import sys
+import types
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+ETL_DIR = REPO_ROOT / "apps" / "etl"
+SCRIPTS_DIR = ETL_DIR / "scripts"
+
+
+def _install_boto3_stub() -> tuple[types.ModuleType, MagicMock, MagicMock]:
+    boto3_stub = types.ModuleType("boto3")
+    s3_client = MagicMock(name="s3_client")
+    sns_client = MagicMock(name="sns_client")
+
+    def client(name, region_name=None, **kw):
+        if name == "s3":
+            return s3_client
+        if name == "sns":
+            return sns_client
+        return MagicMock(name=f"{name}_client")
+
+    boto3_stub.client = client
+    sys.modules["boto3"] = boto3_stub
+    return boto3_stub, s3_client, sns_client
+
+
+BOTO3_STUB, S3_CLIENT, SNS_CLIENT = _install_boto3_stub()
+
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+AGG_MOD_PATH = "src.etl.aggregator"
+
+
+def _install_aggregator_stub() -> MagicMock:
+    pkg_src = types.ModuleType("src")
+    pkg_etl = types.ModuleType("src.etl")
+    mod = types.ModuleType("src.etl.aggregator")
+    mod.aggregate_all_levels = MagicMock(name="aggregate_all_levels")
+    sys.modules.setdefault("src", pkg_src)
+    sys.modules.setdefault("src.etl", pkg_etl)
+    sys.modules[AGG_MOD_PATH] = mod
+    return mod
+
+
+AGG_MOD = _install_aggregator_stub()
+
+import run_etl_job  # noqa: E402  (after stubs in sys.modules)
+
+
+@pytest.fixture
+def base_env(monkeypatch):
+    monkeypatch.setenv("S3_BUCKET", "etl-bucket")
+    monkeypatch.setenv("RESULTS_KEY", "uploads/results.csv")
+    monkeypatch.setenv("PRECINCTS_KEY", "uploads/precincts.csv")
+    monkeypatch.setenv("REDIS_URL", "redis://red-ish:6379")
+    monkeypatch.setenv("PGHOST", "aurora.cluster")
+    monkeypatch.setenv("PGDATABASE", "ppcrv")
+    monkeypatch.setenv("PGUSER", "etl")
+    monkeypatch.setenv("PGPASSWORD", "s3cr3t")
+    monkeypatch.delenv("CONTEST_NAMES_KEY", raising=False)
+    monkeypatch.delenv("PARQUET_BASE_PATH", raising=False)
+    monkeypatch.delenv("ETL_VERSION", raising=False)
+    monkeypatch.delenv("SNS_TOPIC_ARN", raising=False)
+    monkeypatch.delenv("JOB_ID", raising=False)
+
+
+def _make_level_result():
+    fake = MagicMock()
+    fake.total_votes = 1000
+    fake.row_count = 5
+    fake.output_files = ["/mnt/parquet/national/contest_code=1/data_0.parquet"]
+    return fake
+
+
+def _simulate_parquet_tree(tmp_path: Path) -> None:
+    base = tmp_path / "parquet"
+    base.mkdir(parents=True, exist_ok=True)
+    for level in run_etl_job.LEVEL_NAMES:
+        (base / level / "contest_code=1").mkdir(parents=True, exist_ok=True)
+        (base / level / "contest_code=1" / "data_0.parquet").write_bytes(b"PAR1")
+
+
+def test_missing_required_env_exits_2(monkeypatch, base_env):
+    monkeypatch.delenv("S3_BUCKET", raising=False)
+    with pytest.raises(SystemExit) as exc:
+        run_etl_job.get_config()
+    assert exc.value.code == 2
+
+
+def test_missing_redis_url_exits_2(monkeypatch, base_env):
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    with pytest.raises(SystemExit) as exc:
+        run_etl_job.get_config()
+    assert exc.value.code == 2
+
+
+def test_default_contest_names_key(monkeypatch, base_env):
+    cfg = run_etl_job.get_config()
+    assert cfg["contest_names_key"] == "ref/contest-names.json"
+    assert cfg["parquet_base_path"] == "/mnt/parquet"
+    assert cfg["etl_version"] == "1"
+
+
+def test_happy_path(monkeypatch, tmp_path, base_env):
+    parquet_base = str(tmp_path / "parquet")
+    monkeypatch.setenv("PARQUET_BASE_PATH", parquet_base)
+    base_path = Path(parquet_base)
+    base_path.mkdir(parents=True, exist_ok=True)
+    pre_existing = base_path / "national"
+    pre_existing.mkdir(parents=True, exist_ok=True)
+    (pre_existing / "stale.parquet").write_bytes(b"old")
+
+    S3_CLIENT.reset_mock()
+    SNS_CLIENT.reset_mock()
+    AGG_MOD.aggregate_all_levels.reset_mock()
+    run_result = MagicMock()
+    run_result.levels = {lvl: _make_level_result() for lvl in run_etl_job.LEVEL_NAMES}
+    AGG_MOD.aggregate_all_levels.return_value = run_result
+
+    run_seed_mock = MagicMock(name="run_seed")
+    monkeypatch.setattr(run_etl_job, "run_seed", run_seed_mock)
+
+    AGG_MOD.aggregate_all_levels.side_effect = lambda **kw: _simulate_parquet_tree(tmp_path) or run_result
+
+    with pytest.raises(SystemExit) as exc:
+        run_etl_job.main()
+
+    assert exc.value.code == 0
+
+    assert S3_CLIENT.download_file.call_count == 3
+    dl = S3_CLIENT.download_file.call_args_list
+    keys = sorted(c.args[1] for c in dl)
+    assert keys == ["ref/contest-names.json", "uploads/precincts.csv", "uploads/results.csv"]
+    dests = sorted(c.args[2] for c in dl)
+    assert dests == ["/tmp/contest-names.json", "/tmp/precincts.csv", "/tmp/results.csv"]
+
+    AGG_MOD.aggregate_all_levels.assert_called_once()
+    call_kw = AGG_MOD.aggregate_all_levels.call_args.kwargs
+    assert call_kw["csv_path"] == Path("/tmp/results.csv")
+    assert call_kw["precincts_path"] == Path("/tmp/precincts.csv")
+    assert call_kw["output_dir"] == Path(parquet_base)
+
+    assert S3_CLIENT.upload_file.call_count == len(run_etl_job.LEVEL_NAMES)
+    upload_keys = [c.args[2] for c in S3_CLIENT.upload_file.call_args_list]
+    assert all(k.startswith("parquet/") for k in upload_keys)
+    assert "parquet/national/contest_code=1/data_0.parquet" in upload_keys
+    S3_CLIENT.delete_objects.assert_not_called()
+
+    run_seed_mock.assert_called_once()
+    seed_env = run_seed_mock.call_args.args[0]
+    assert seed_env["REDIS_URL"] == "redis://red-ish:6379"
+    assert seed_env["PARQUET_BASE_PATH"] == parquet_base
+    assert seed_env["CSV_PATH"] == "/tmp/results.csv"
+    assert seed_env["CONTEST_NAMES_PATH"] == "/tmp/contest-names.json"
+    assert seed_env["ETL_VERSION"] == "1"
+    assert seed_env["PGHOST"] == "aurora.cluster"
+    assert seed_env["PGPASSWORD"] == "s3cr3t"
+
+    SNS_CLIENT.publish.assert_not_called()
+
+
+def test_failure_path_publishes_sns_and_exits_1(monkeypatch, tmp_path, base_env):
+    monkeypatch.setenv("SNS_TOPIC_ARN", "arn:aws:sns:ap-southeast-1:123:etl-failures")
+    monkeypatch.setenv("PARQUET_BASE_PATH", str(tmp_path / "parquet"))
+
+    S3_CLIENT.reset_mock()
+    SNS_CLIENT.reset_mock()
+    AGG_MOD.aggregate_all_levels.reset_mock()
+    AGG_MOD.aggregate_all_levels.side_effect = RuntimeError("aggregate boom")
+
+    run_seed_mock = MagicMock(name="run_seed")
+    monkeypatch.setattr(run_etl_job, "run_seed", run_seed_mock)
+
+    S3_CLIENT.download_file.side_effect = None
+    S3_CLIENT.download_file.reset_mock()
+
+    with pytest.raises(SystemExit) as exc:
+        run_etl_job.main()
+    assert exc.value.code == 1
+
+    assert SNS_CLIENT.publish.call_count == 1
+    msg = SNS_CLIENT.publish.call_args.kwargs["Message"]
+    assert "aggregate boom" in msg
+    run_seed_mock.assert_not_called()
+
+
+def test_failure_path_without_sns_no_publish(monkeypatch, tmp_path, base_env):
+    monkeypatch.delenv("SNS_TOPIC_ARN", raising=False)
+    monkeypatch.setenv("PARQUET_BASE_PATH", str(tmp_path / "parquet"))
+
+    S3_CLIENT.reset_mock()
+    SNS_CLIENT.reset_mock()
+    AGG_MOD.aggregate_all_levels.reset_mock()
+    AGG_MOD.aggregate_all_levels.side_effect = RuntimeError("aggregate boom")
+
+    monkeypatch.setattr(run_etl_job, "run_seed", MagicMock())
+
+    with pytest.raises(SystemExit) as exc:
+        run_etl_job.main()
+    assert exc.value.code == 1
+    SNS_CLIENT.publish.assert_not_called()
+
+
+def test_clean_parquet_base_clears_only_level_dirs(tmp_path, base_env):
+    base = tmp_path / "parquet"
+    base.mkdir()
+    for level in run_etl_job.LEVEL_NAMES:
+        (base / level / "contest_code=1").mkdir(parents=True)
+    (base / "_duckdb_temp").mkdir()
+    (base / "operator_blob.bin").write_bytes(b"x")
+
+    run_etl_job.clean_parquet_base(str(base))
+
+    for level in run_etl_job.LEVEL_NAMES:
+        assert not (base / level).exists()
+    assert (base / "_duckdb_temp").exists()
+    assert (base / "operator_blob.bin").exists()
+    assert base.exists()
+
+
+def test_build_seed_env_passthrough(monkeypatch, base_env):
+    monkeypatch.setenv("PGDATABASE", "overridden-db")
+    monkeypatch.setenv("ETL_VERSION", "42")
+    cfg = run_etl_job.get_config()
+    env = run_etl_job.build_seed_env(cfg)
+    assert env["PGDATABASE"] == "overridden-db"
+    assert env["ETL_VERSION"] == "42"
+    assert env["REDIS_URL"] == "redis://red-ish:6379"
+
+
+def test_run_seed_argv_pins_ts_node_subprocess_call(monkeypatch):
+    run_subprocess = MagicMock(name="subprocess.run")
+    monkeypatch.setattr(run_etl_job.subprocess, "run", run_subprocess)
+    env = {"REDIS_URL": "redis://x:6379", "PARQUET_BASE_PATH": "/mnt/parquet"}
+    run_etl_job.run_seed(env)
+    run_subprocess.assert_called_once_with(
+        ["ts-node", "/seed/seed-redis.ts"], check=True, env=env
+    )
+
+
+def _seed_s3_listing(s3_client, remote_keys):
+    s3_client.get_paginator.return_value.paginate.return_value = [
+        {"Contents": [{"Key": k} for k in remote_keys]} if remote_keys else {}
+    ]
+
+
+def test_sync_parquet_deletes_stale_remote_partition(tmp_path):
+    base = tmp_path / "parquet"
+    (base / "national" / "contest_code=NEW").mkdir(parents=True)
+    (base / "national" / "contest_code=NEW" / "data_0.parquet").write_bytes(b"PAR1")
+
+    S3_CLIENT.reset_mock()
+    fresh_key = "parquet/national/contest_code=NEW/data_0.parquet"
+    stale_key = "parquet/national/contest_code=OLD/data_0.parquet"
+    _seed_s3_listing(S3_CLIENT, [fresh_key, stale_key])
+
+    count = run_etl_job.sync_parquet_to_s3(S3_CLIENT, str(base), "etl-bucket")
+
+    assert count == 1
+    assert S3_CLIENT.upload_file.call_count == 1
+    assert S3_CLIENT.upload_file.call_args.args[2] == fresh_key
+
+    S3_CLIENT.get_paginator.assert_called_once_with("list_objects_v2")
+    S3_CLIENT.get_paginator.return_value.paginate.assert_called_once()
+    paginate_kwargs = S3_CLIENT.get_paginator.return_value.paginate.call_args.kwargs
+    assert paginate_kwargs["Bucket"] == "etl-bucket"
+    assert paginate_kwargs["Prefix"] == "parquet/"
+
+    S3_CLIENT.delete_objects.assert_called_once()
+    delete_kwargs = S3_CLIENT.delete_objects.call_args.kwargs
+    assert delete_kwargs["Bucket"] == "etl-bucket"
+    deleted_objs = delete_kwargs["Delete"]["Objects"]
+    assert [o["Key"] for o in deleted_objs] == [stale_key]
+    assert delete_kwargs["Delete"]["Quiet"] is True
+
+
+def test_sync_parquet_no_delete_when_remote_matches_local(tmp_path):
+    base = tmp_path / "parquet"
+    (base / "national" / "contest_code=1").mkdir(parents=True)
+    (base / "national" / "contest_code=1" / "data_0.parquet").write_bytes(b"PAR1")
+
+    S3_CLIENT.reset_mock()
+    key = "parquet/national/contest_code=1/data_0.parquet"
+    _seed_s3_listing(S3_CLIENT, [key])
+
+    count = run_etl_job.sync_parquet_to_s3(S3_CLIENT, str(base), "etl-bucket")
+
+    assert count == 1
+    assert S3_CLIENT.upload_file.call_args.args[2] == key
+    S3_CLIENT.delete_objects.assert_not_called()

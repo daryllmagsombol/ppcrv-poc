@@ -13,3 +13,8 @@ output "service_name" {
 output "reset_task_definition_arn" {
   value = aws_ecs_task_definition.reset.arn
 }
+
+output "parquet_base_path" {
+  description = "Container path the EFS Parquet volume is mounted at (re-exported for clarity)"
+  value       = var.parquet_base_path
+}

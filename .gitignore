@@ -34,3 +34,12 @@ infra/terraform/state-bootstrap/terraform.tfstate.backup
 
 # Superpowers SDD scratch (briefs/reports/review diffs)
 .superpowers/
+
+# ETL Lambda vendored deps (operator populates via pip install --target; never commit)
+apps/etl/lambda/vendor/
+
+# Terraform plan scratch files
+*.tfplan
+
+# archive_file build artifacts (created at plan/apply, never commit)
+**/build/lambda.zip

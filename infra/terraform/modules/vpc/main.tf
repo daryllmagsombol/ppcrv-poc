@@ -201,6 +201,22 @@ resource "aws_security_group" "redis" {
     security_groups = [aws_security_group.api.id]
   }
 
+  ingress {
+    description     = "Redis from ETL SG"
+    from_port       = 6379
+    to_port         = 6379
+    protocol        = "tcp"
+    security_groups = [aws_security_group.etl.id]
+  }
+
+  ingress {
+    description     = "Redis from ETL Lambda SG"
+    from_port       = 6379
+    to_port         = 6379
+    protocol        = "tcp"
+    security_groups = [aws_security_group.lambda.id]
+  }
+
   tags = merge(var.tags, {
     Name = "${local.name_prefix}-redis-sg"
   })
@@ -245,5 +261,91 @@ resource "aws_security_group" "reset" {
 
   tags = merge(var.tags, {
     Name = "${local.name_prefix}-reset-sg"
+  })
+}
+
+# ------------------------------------------------------------------
+# Slice 3 ETL additions — additive only.
+# ------------------------------------------------------------------
+
+resource "aws_security_group" "etl" {
+  name        = "${local.name_prefix}-etl"
+  description = "ECS ETL task"
+  vpc_id      = aws_vpc.this.id
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = merge(var.tags, {
+    Name = "${local.name_prefix}-etl"
+  })
+}
+
+resource "aws_security_group" "lambda" {
+  name        = "${local.name_prefix}-etl-lambda"
+  description = "ETL S3-trigger Lambda"
+  vpc_id      = aws_vpc.this.id
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = merge(var.tags, {
+    Name = "${local.name_prefix}-etl-lambda"
+  })
+}
+
+resource "aws_security_group" "efs" {
+  name        = "${local.name_prefix}-efs"
+  description = "EFS mount targets"
+  vpc_id      = aws_vpc.this.id
+
+  ingress {
+    description     = "NFS 2049 from API SG"
+    from_port       = 2049
+    to_port         = 2049
+    protocol        = "tcp"
+    security_groups = [aws_security_group.api.id]
+  }
+
+  ingress {
+    description     = "NFS 2049 from ETL SG"
+    from_port       = 2049
+    to_port         = 2049
+    protocol        = "tcp"
+    security_groups = [aws_security_group.etl.id]
+  }
+
+  ingress {
+    description     = "NFS 2049 from ETL Lambda SG"
+    from_port       = 2049
+    to_port         = 2049
+    protocol        = "tcp"
+    security_groups = [aws_security_group.lambda.id]
+  }
+
+  tags = merge(var.tags, {
+    Name = "${local.name_prefix}-efs"
+  })
+}
+
+# S3 gateway endpoint — free; lets private subnets reach S3 without
+# NAT egress (ETL task reads uploads/ + writes parquet/; Lambda HEADs
+# uploads/ keys). Attached to the private route table.
+resource "aws_vpc_endpoint" "s3" {
+  vpc_id            = aws_vpc.this.id
+  service_name      = "com.amazonaws.${var.region}.s3"
+  vpc_endpoint_type = "Gateway"
+  route_table_ids   = [aws_route_table.private.id]
+
+  tags = merge(var.tags, {
+    Name = "${local.name_prefix}-s3-gateway"
   })
 }

@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Cloud orchestrator entrypoint for the ETL pipeline.
+
+Reads its entire configuration from environment variables (no CLI args) so ECS
+can run it via a command override. Drives: S3 download -> aggregate -> S3 sync
+-> seed-redis subprocess. Idempotent / re-runnable (clean-slate parquet base).
+"""
+
+from __future__ import annotations
+
+import itertools
+import os
+import shutil
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+import boto3
+
+LEVEL_NAMES = (
+    "national",
+    "region",
+    "province",
+    "municipality",
+    "barangay",
+    "precinct",
+)
+
+DEFAULT_REGION = "ap-southeast-1"
+DEFAULT_CONTEST_NAMES_KEY = "ref/contest-names.json"
+DEFAULT_PARQUET_BASE_PATH = "/mnt/parquet"
+
+
+def _log(message: str) -> None:
+    print(message, flush=True)
+
+
+def get_config() -> dict:
+    required = ("S3_BUCKET", "RESULTS_KEY", "PRECINCTS_KEY", "REDIS_URL")
+    missing = [name for name in required if not os.environ.get(name)]
+    if missing:
+        _log(f"FATAL: missing required env: {', '.join(missing)}")
+        sys.exit(2)
+    return {
+        "s3_bucket": os.environ["S3_BUCKET"],
+        "results_key": os.environ["RESULTS_KEY"],
+        "precincts_key": os.environ["PRECINCTS_KEY"],
+        "contest_names_key": os.environ.get("CONTEST_NAMES_KEY", DEFAULT_CONTEST_NAMES_KEY),
+        "parquet_base_path": os.environ.get("PARQUET_BASE_PATH", DEFAULT_PARQUET_BASE_PATH),
+        "redis_url": os.environ["REDIS_URL"],
+        "etl_version": os.environ.get("ETL_VERSION", "1"),
+        "sns_topic_arn": os.environ.get("SNS_TOPIC_ARN", ""),
+        "job_id": os.environ.get("JOB_ID") or str(uuid.uuid4()),
+    }
+
+
+def download_inputs(s3_client, bucket: str, results_key: str, precincts_key: str, contest_key: str) -> None:
+    targets = (
+        (results_key, "/tmp/results.csv"),
+        (precincts_key, "/tmp/precincts.csv"),
+        (contest_key, "/tmp/contest-names.json"),
+    )
+    for key, dest in targets:
+        _log(f"Downloading s3://{bucket}/{key} -> {dest}")
+        s3_client.download_file(bucket, key, dest)
+
+
+def clean_parquet_base(base: str) -> None:
+    _log(f"Clean-slate {base} (clearing {len(LEVEL_NAMES)} level dirs)")
+    base_path = Path(base)
+    for level in LEVEL_NAMES:
+        level_dir = base_path / level
+        if level_dir.exists():
+            shutil.rmtree(level_dir)
+    os.makedirs(base, exist_ok=True)
+
+
+def sync_parquet_to_s3(s3_client, base: str, bucket: str) -> int:
+    prefix = "parquet/"
+    base_path = Path(base)
+    put_keys: set[str] = set()
+    count = 0
+    for level in LEVEL_NAMES:
+        level_dir = base_path / level
+        if not level_dir.exists():
+            continue
+        for local_file in level_dir.rglob("*"):
+            if not local_file.is_file():
+                continue
+            relative = local_file.relative_to(base_path)
+            key = f"parquet/{relative.as_posix()}"
+            _log(f"  upload_file s3://{bucket}/{key}")
+            s3_client.upload_file(str(local_file), bucket, key)
+            put_keys.add(key)
+            count += 1
+    _log(f"Synced {count} parquet objects to s3://{bucket}/parquet/")
+
+    remote_keys: set[str] = set()
+    paginator = s3_client.get_paginator("list_objects_v2")
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        for obj in page.get("Contents", []) or []:
+            remote_keys.add(obj["Key"])
+    stale = remote_keys - put_keys
+    if stale:
+        sorted_stale = sorted(stale)
+        for batch in itertools.batched(sorted_stale, 1000):
+            s3_client.delete_objects(
+                Bucket=bucket,
+                Delete={"Objects": [{"Key": k} for k in batch], "Quiet": True},
+            )
+        _log(f"Deleted {len(stale)} stale objects under s3://{bucket}/parquet/")
+    return count
+
+
+def build_seed_env(cfg: dict) -> dict:
+    passthrough_pg = (
+        "PGHOST",
+        "PGDATABASE",
+        "PGUSER",
+        "PGPASSWORD",
+    )
+    env: dict = dict(os.environ)
+    env["PARQUET_BASE_PATH"] = cfg["parquet_base_path"]
+    env["CSV_PATH"] = "/tmp/results.csv"
+    env["CONTEST_NAMES_PATH"] = "/tmp/contest-names.json"
+    env["REDIS_URL"] = cfg["redis_url"]
+    env["ETL_VERSION"] = cfg["etl_version"]
+    for name in passthrough_pg:
+        value = os.environ.get(name)
+        if value is not None:
+            env[name] = value
+    return env
+
+
+def run_seed(env: dict) -> None:
+    _log("Running bundled seed-redis via ts-node ...")
+    subprocess.run(["ts-node", "/seed/seed-redis.ts"], check=True, env=env)
+
+
+def publish_failure(sns_client, topic_arn: str, job_id: str, exc: BaseException) -> None:
+    if not topic_arn:
+        return
+    message = f"ETL job {job_id} failed: {exc!r}"
+    try:
+        sns_client.publish(TopicArn=topic_arn, Message=message, Subject="ETL job failure")
+        _log(f"Published failure to SNS {topic_arn}")
+    except Exception as publish_exc:
+        _log(f"Best-effort SNS publish FAILED: {publish_exc!r}")
+
+
+def main() -> None:
+    cfg = get_config()
+    region = os.environ.get("AWS_DEFAULT_REGION", DEFAULT_REGION)
+    s3 = boto3.client("s3", region_name=region)
+    sns = boto3.client("sns", region_name=region) if cfg["sns_topic_arn"] else None
+    try:
+        download_inputs(
+            s3,
+            cfg["s3_bucket"],
+            cfg["results_key"],
+            cfg["precincts_key"],
+            cfg["contest_names_key"],
+        )
+        clean_parquet_base(cfg["parquet_base_path"])
+
+        from src.etl.aggregator import aggregate_all_levels
+
+        result = aggregate_all_levels(
+            csv_path=Path("/tmp/results.csv"),
+            precincts_path=Path("/tmp/precincts.csv"),
+            output_dir=Path(cfg["parquet_base_path"]),
+        )
+
+        s3_count = sync_parquet_to_s3(s3, cfg["parquet_base_path"], cfg["s3_bucket"])
+        run_seed(build_seed_env(cfg))
+
+        _log("=== ETL job SUCCESS ===")
+        _log(f"  job_id={cfg['job_id']}")
+        for level_name in LEVEL_NAMES:
+            level = result.levels.get(level_name)
+            if level:
+                _log(
+                    f"  {level_name:>12s}: "
+                    f"{int(round(level.total_votes)):>10,d} votes, "
+                    f"{level.row_count:>8,d} rows, "
+                    f"{len(level.output_files):>3d} files"
+                )
+        _log(f"  s3_objects_synced={s3_count}")
+        sys.exit(0)
+    except SystemExit:
+        raise
+    except BaseException as exc:
+        _log(f"FATAL: {exc!r}")
+        if sns is not None:
+            publish_failure(sns, cfg["sns_topic_arn"], cfg["job_id"], exc)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

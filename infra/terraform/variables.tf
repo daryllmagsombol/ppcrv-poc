@@ -75,3 +75,21 @@ variable "default_admin_username" {
   type        = string
   default     = "admin"
 }
+
+variable "parquet_base_path" {
+  description = "Container path the EFS Parquet volume is mounted at on the API task (and ETL task). Default matches the API's existing local default; S3.8 wires the EFS ids that activate the mount."
+  type        = string
+  default     = "/mnt/parquet"
+}
+
+variable "etl_image_tag" {
+  description = "Git SHA tag of the ETL Docker image in ECR (bumped per ETL deploy). Placeholder default so root `terraform validate` stays green without tfvars; S3.8 sets the real value in terraform.tfvars."
+  type        = string
+  default     = "placeholder"
+}
+
+variable "alert_email" {
+  description = "Optional operator email for the ETL DLQ-depth alarm SNS subscription. Empty string (default) → no email subscription and the alarm is a no-op publish (failures are still cached in the SQS DLQ). When set, AWS requires the operator to confirm the subscription via the emailed link before messages are delivered."
+  type        = string
+  default     = ""
+}

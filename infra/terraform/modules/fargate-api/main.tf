@@ -1,5 +1,12 @@
 locals {
   name_prefix = "${var.project}-${var.environment}"
+
+  # EFS is opt-in: when efs_file_system_id == "" the volume block,
+  # mountPoints entry, PARQUET_BASE_PATH env, and the EFS-read IAM
+  # policy are all absent so the API task definition remains byte-
+  # identical to its pre-Slice-3 shape (no spurious rolling redeploy
+  # until S3.8 passes the real ids).
+  enable_efs = var.enable_efs
 }
 
 # ------------------------------------------------------------------
@@ -96,6 +103,31 @@ resource "aws_iam_role_policy" "api_task_logs" {
   policy = data.aws_iam_policy_document.api_task_logs.json
 }
 
+# EFS read-only permission for the API task role. EFS IAM authorizes on
+# the file-system ARN (not the access point ARN). ClientMount +
+# ClientRootAccess are the read path; ClientWrite is deliberately NOT
+# granted, so writes are blocked at the IAM layer in addition to the
+# container-level read_only mount — read-ness is enforced two ways.
+# count-gated so no policy is created when EFS is disabled (S3.2).
+data "aws_iam_policy_document" "api_task_efs_read" {
+  statement {
+    sid    = "EFSReadOnly"
+    effect = "Allow"
+    actions = [
+      "elasticfilesystem:ClientMount",
+      "elasticfilesystem:ClientRootAccess",
+    ]
+    resources = ["arn:aws:elasticfilesystem:${var.region}:*:file-system/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "api_task_efs_read" {
+  count  = local.enable_efs ? 1 : 0
+  name   = "efs-read"
+  role   = aws_iam_role.api_task.id
+  policy = data.aws_iam_policy_document.api_task_efs_read.json
+}
+
 # ------------------------------------------------------------------
 # Log groups
 # ------------------------------------------------------------------
@@ -132,49 +164,87 @@ resource "aws_ecs_task_definition" "api" {
     cpu_architecture        = "ARM64"
   }
 
-  container_definitions = jsonencode([
-    {
-      name      = "api"
-      image     = "${var.ecr_api_uri}:${var.image_tag}"
-      essential = true
-
-      portMappings = [
-        { containerPort = 3001, protocol = "tcp" }
-      ]
-
-      environment = [
-        { name = "NODE_ENV", value = "production" },
-        { name = "PGDATABASE", value = var.project },
-        { name = "PGUSER", value = "ppcrv_admin" },
-        { name = "PGHOST", value = var.aurora_endpoint },
-        { name = "REDIS_URL", value = "redis://${var.redis_endpoint}:6379" },
-        { name = "JWT_EXPIRES_IN", value = "24h" },
-      ]
-
-      secrets = [
-        { name = "JWT_SECRET", valueFrom = var.ssm_jwt_arn },
-        { name = "PGPASSWORD", valueFrom = var.ssm_pg_password_arn },
-        { name = "DEFAULT_ADMIN_USERNAME", valueFrom = var.ssm_default_admin_user_arn },
-        { name = "DEFAULT_ADMIN_PASSWORD", valueFrom = var.ssm_default_admin_pass_arn },
-      ]
-
-      logConfiguration = {
-        logDriver = "awslogs"
-        options = {
-          "awslogs-group"         = aws_cloudwatch_log_group.api.name
-          "awslogs-region"        = var.region
-          "awslogs-stream-prefix" = "api"
+  # Read-only EFS volume — only emitted when EFS is wired (S3.8).
+  dynamic "volume" {
+    for_each = local.enable_efs ? [1] : []
+    content {
+      name = "parquet"
+      efs_volume_configuration {
+        file_system_id     = var.efs_file_system_id
+        transit_encryption = "ENABLED"
+        authorization_config {
+          access_point_id = var.efs_access_point_id
+          iam             = "ENABLED"
         }
       }
-
-      healthCheck = {
-        command     = ["CMD-SHELL", "node -e \"require('http').get({host:'127.0.0.1',port:3001,path:'/healthz'},r=>{r.resume();process.exit(r.statusCode===200?0:1)}).on('error',()=>process.exit(1))\" || exit 1"]
-        interval    = 30
-        timeout     = 5
-        retries     = 3
-        startPeriod = 60
-      }
     }
+  }
+
+  container_definitions = jsonencode([
+    merge(
+      {
+        name      = "api"
+        image     = "${var.ecr_api_uri}:${var.image_tag}"
+        essential = true
+
+        portMappings = [
+          { containerPort = 3001, protocol = "tcp" }
+        ]
+
+        # Existing env is emitted unchanged first; PARQUET_BASE_PATH is
+        # appended only when EFS is enabled so the disabled-state JSON is
+        # byte-identical to the pre-Slice-3 task def. concat with [] is a
+        # no-op on the 6-item list.
+        environment = concat(
+          [
+            { name = "NODE_ENV", value = "production" },
+            { name = "PGDATABASE", value = var.project },
+            { name = "PGUSER", value = "ppcrv_admin" },
+            { name = "PGHOST", value = var.aurora_endpoint },
+            { name = "REDIS_URL", value = "redis://${var.redis_endpoint}:6379" },
+            { name = "JWT_EXPIRES_IN", value = "24h" },
+          ],
+          local.enable_efs ? [{ name = "PARQUET_BASE_PATH", value = var.parquet_base_path }] : []
+        )
+
+        secrets = [
+          { name = "JWT_SECRET", valueFrom = var.ssm_jwt_arn },
+          { name = "PGPASSWORD", valueFrom = var.ssm_pg_password_arn },
+          { name = "DEFAULT_ADMIN_USERNAME", valueFrom = var.ssm_default_admin_user_arn },
+          { name = "DEFAULT_ADMIN_PASSWORD", valueFrom = var.ssm_default_admin_pass_arn },
+        ]
+
+        logConfiguration = {
+          logDriver = "awslogs"
+          options = {
+            "awslogs-group"         = aws_cloudwatch_log_group.api.name
+            "awslogs-region"        = var.region
+            "awslogs-stream-prefix" = "api"
+          }
+        }
+
+        healthCheck = {
+          command     = ["CMD-SHELL", "node -e \"require('http').get({host:'127.0.0.1',port:3001,path:'/healthz'},r=>{r.resume();process.exit(r.statusCode===200?0:1)}).on('error',()=>process.exit(1))\" || exit 1"]
+          interval    = 30
+          timeout     = 5
+          retries     = 3
+          startPeriod = 60
+        }
+      },
+      # mountPoints key is added only when EFS is enabled. merge() with
+      # an empty map reproduces the base object verbatim (key order and
+      # content preserved), so when disabled the container def is
+      # byte-identical to the pre-Slice-3 task def → no rolling redeploy.
+      local.enable_efs ? {
+        mountPoints = [
+          {
+            sourceVolume  = "parquet"
+            containerPath = var.parquet_base_path
+            readOnly      = true
+          }
+        ]
+      } : {}
+    )
   ])
 
   tags = var.tags
