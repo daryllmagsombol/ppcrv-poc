@@ -1,5 +1,5 @@
 # Main stack — module composition.
-# Module dependency order: vpc -> secrets -> ecr -> aurora -> elasticache -> alb -> fargate-api.
+# Module dependency order: vpc -> secrets -> ecr -> aurora -> elasticache -> alb -> fargate-api -> fargate-web.
 
 module "vpc" {
   source = "./modules/vpc"
@@ -113,6 +113,28 @@ module "fargate_api" {
   kms_key_arn                = module.secrets.kms_key_arn
 
   depends_on = [module.vpc, module.secrets, module.ecr, module.aurora, module.elasticache, module.alb]
+
+  tags = local.common_tags
+}
+
+module "fargate_web" {
+  source = "./modules/fargate-web"
+
+  project     = var.project
+  environment = var.environment
+  region      = var.region
+
+  cluster_name  = module.fargate_api.ecs_cluster_name
+  desired_count = var.web_desired_count
+  web_image_tag = var.web_image_tag
+  ecr_web_uri   = module.ecr.repository_uris["web"]
+
+  private_subnet_ids = module.vpc.private_subnet_ids
+  web_sg_id          = module.vpc.web_sg_id
+
+  web_target_group_arn = module.alb.web_target_group_arn
+
+  depends_on = [module.vpc, module.ecr, module.alb, module.fargate_api]
 
   tags = local.common_tags
 }

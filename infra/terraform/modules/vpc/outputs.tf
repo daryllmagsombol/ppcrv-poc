@@ -14,6 +14,10 @@ output "api_sg_id" {
   value = aws_security_group.api.id
 }
 
+output "web_sg_id" {
+  value = aws_security_group.web.id
+}
+
 output "aurora_sg_id" {
   value = aws_security_group.aurora.id
 }

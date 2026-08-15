@@ -206,6 +206,31 @@ resource "aws_security_group" "redis" {
   })
 }
 
+resource "aws_security_group" "web" {
+  name        = "${local.name_prefix}-web-sg"
+  description = "Web Fargate task SG - ingress 3000 from ALB only"
+  vpc_id      = aws_vpc.this.id
+
+  ingress {
+    description     = "Web port from ALB"
+    from_port       = 3000
+    to_port         = 3000
+    protocol        = "tcp"
+    security_groups = [aws_security_group.alb.id]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = merge(var.tags, {
+    Name = "${local.name_prefix}-web-sg"
+  })
+}
+
 resource "aws_security_group" "reset" {
   name        = "${local.name_prefix}-reset-sg"
   description = "Reset task SG - no ingress, egress all (ephemeral purge task)"

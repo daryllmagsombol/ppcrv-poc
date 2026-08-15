@@ -18,6 +18,21 @@ output "ecr_reset_uri" {
   value       = module.ecr.repository_uris["reset"]
 }
 
+output "ecr_web_uri" {
+  description = "ECR repository URI for the web (Next.js) image"
+  value       = module.ecr.repository_uris["web"]
+}
+
+output "web_service_name" {
+  description = "ECS service name of the web Fargate service"
+  value       = module.fargate_web.service_name
+}
+
+output "web_target_group_arn" {
+  description = "ARN of the web target group (port 3000) — /* default route"
+  value       = module.alb.web_target_group_arn
+}
+
 output "aurora_endpoint" {
   description = "Aurora Serverless v2 cluster writer endpoint (private)"
   value       = module.aurora.cluster_endpoint

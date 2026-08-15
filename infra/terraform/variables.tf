@@ -28,6 +28,12 @@ variable "image_tag" {
   default     = "latest"
 }
 
+variable "web_image_tag" {
+  description = "Git SHA tag of the web (Next.js) Docker image in ECR (bumped per UI deploy, set in terraform.tfvars)"
+  type        = string
+  default     = "latest"
+}
+
 variable "aurora_min_acu" {
   description = "Aurora Serverless v2 minimum ACU (0.5 keeps the cluster warm; avoids cold-start)"
   type        = number
@@ -50,6 +56,12 @@ variable "api_desired_count" {
   description = "Desired number of Fargate API tasks (rolling deploy target)"
   type        = number
   default     = 2
+}
+
+variable "web_desired_count" {
+  description = "Desired number of web Fargate tasks (1 is fine for MVP; min_healthy=0 allows rolling)"
+  type        = number
+  default     = 1
 }
 
 variable "allowed_cidr_blocks" {
