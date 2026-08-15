@@ -13,9 +13,9 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
-
 import boto3
 
 LEVEL_NAMES = (
@@ -79,6 +79,13 @@ def clean_parquet_base(base: str) -> None:
         if level_dir.exists():
             shutil.rmtree(level_dir)
     os.makedirs(base, exist_ok=True)
+
+
+def _collect_parquet_files_live(root: Path) -> list[str]:
+    """Return sorted list of Parquet files under *root* (recursive glob). Mirrors
+    aggregator's _collect_parquet_files so the success summary reports the final
+    EFS paths (not the /tmp staging paths) when ETL_CLOUD_MODE=1."""
+    return sorted(str(p) for p in root.rglob("*.parquet"))
 
 
 def sync_parquet_to_s3(s3_client, base: str, bucket: str) -> int:
@@ -167,21 +174,56 @@ def main() -> None:
             cfg["precincts_key"],
             cfg["contest_names_key"],
         )
-        clean_parquet_base(cfg["parquet_base_path"])
 
-        # PYTHONPATH=/app/src (set in the Dockerfile) makes `etl` the importable
-        # package root (the filesystem layout is /app/src/etl/aggregator.py).
-        # Mirroring run_aggregation.py's `from src.etl.aggregator` would require
-        # an extra sys.path.insert; importing `etl.aggregator` directly matches
-        # the container's PYTHONPATH and the S3.1 Dockerfile convention.
+        # ETL_CLOUD_MODE=1 (set in the in-cloud ETL task def) routes Parquet
+        # writes to Fargate's ephemeral SSD (/tmp/parquet_staging/) during
+        # aggregation, then bulk-copies them to the EFS mount (cfg[
+        # "parquet_base_path"]) in one shutil.copytree pass. EFS's per-file
+        # NFS metadata overhead (~3-5ms × ~5,600 files per level) dominated
+        # the aggregator wall-time when writing directly to /mnt/parquet;
+        # the staging-then-copy pattern does the heavy I/O on local SSD and
+        # only the final copy goes to EFS. Default (unset / local dev) keeps
+        # the direct-write path identical to apps/etl/scripts/run_aggregation.py
+        # so USE.md's local benchmark + the developer workflow are unchanged.
+        cloud_mode = os.environ.get("ETL_CLOUD_MODE", "") == "1"
+        staging_dir = "/tmp/parquet_staging" if cloud_mode else cfg["parquet_base_path"]
+        clean_parquet_base(cfg["parquet_base_path"])
+        if cloud_mode:
+            # Wipe the staging dir too (per-task ephemeral — survives the container
+            # for debugging, but we want a clean slate each run).
+            shutil.rmtree(staging_dir, ignore_errors=True)
+            os.makedirs(staging_dir, exist_ok=True)
+            _log(f"Cloud mode: aggregating to staging dir {staging_dir} (ephemeral SSD)")
+
         from etl.aggregator import aggregate_all_levels
 
         result = aggregate_all_levels(
             csv_path=Path("/tmp/results.csv"),
             precincts_path=Path("/tmp/precincts.csv"),
-            output_dir=Path(cfg["parquet_base_path"]),
+            output_dir=Path(staging_dir),
             sample=cfg["sample"],
         )
+
+        if cloud_mode:
+            # Bulk-copy the staged Parquet tree to the EFS mount (one copytree
+            # per level — preserves the level/contest_code/data_X.parquet layout
+            # identical to direct-write, so the API's levelGlob +
+            # read_parquet('/mnt/parquet/<level>/**/*.parquet') produces the same
+            # results, and the Glue crawler sees the same S3 paths after sync).
+            copy_start = time.monotonic()
+            for level_name in LEVEL_NAMES:
+                src = Path(staging_dir) / level_name
+                if src.is_dir():
+                    dest = Path(cfg["parquet_base_path"]) / level_name
+                    shutil.copytree(src, dest, dirs_exist_ok=True)
+            copy_elapsed = time.monotonic() - copy_start
+            _log(f"Bulk-copied {staging_dir} -> {cfg['parquet_base_path']} in {copy_elapsed:.2f}s")
+            # Refresh result.output_files to the final EFS paths (for the success log).
+            for level_name in LEVEL_NAMES:
+                level = result.levels.get(level_name)
+                if level:
+                    level_dir = Path(cfg["parquet_base_path"]) / level_name
+                    level.output_files = _collect_parquet_files_live(level_dir)
 
         s3_count = sync_parquet_to_s3(s3, cfg["parquet_base_path"], cfg["s3_bucket"])
         run_seed(build_seed_env(cfg))

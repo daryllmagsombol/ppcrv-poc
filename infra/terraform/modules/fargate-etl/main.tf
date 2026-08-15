@@ -276,6 +276,15 @@ resource "aws_ecs_task_definition" "etl" {
         # alloc (aggregator's USE.md local-dev benchmark was 2).
         { name = "DUCKDB_TEMP_DIR", value = "/tmp/_duckdb_temp" },
         { name = "DUCKDB_THREADS", value = "4" },
+        # ETL_CLOUD_MODE=1 routes the aggregator's Parquet output to /tmp/
+        # parquet_staging (Fargate ephemeral SSD) during aggregation, then the
+        # orchestrator bulk-copies the staged tree to /mnt/parquet (EFS) in one
+        # shutil.copytree pass. EFS's per-file NFS metadata overhead dominated
+        # the aggregator wall-time when writing directly (~5,600 files per
+        # level × ~3-5ms NFS metadata = ~20-30s added per level, ×6 levels).
+        # Local dev (no ETL_CLOUD_MODE env) keeps the direct-write path so
+        # USE.md's benchmark + the developer workflow are unchanged.
+        { name = "ETL_CLOUD_MODE", value = "1" },
       ]
 
       secrets = [
