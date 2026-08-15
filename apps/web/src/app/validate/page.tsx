@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 
 function getApiUrl(): string {
-  return '/api';
+  return (process.env.NEXT_PUBLIC_API_URL || '') + '/api';
 }
 const API = getApiUrl();
 

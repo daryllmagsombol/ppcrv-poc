@@ -6,7 +6,7 @@ import { ResultsTable } from './components/results-table';
 import { BreadcrumbNav } from './components/breadcrumb-nav';
 
 function getApiUrl(): string {
-  return '/api';
+  return (process.env.NEXT_PUBLIC_API_URL || '') + '/api';
 }
 const API = getApiUrl();
 
