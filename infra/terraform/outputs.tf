@@ -1,6 +1,16 @@
 output "alb_dns" {
-  description = "Public DNS name of the ALB — the API entry point"
+  description = "Public DNS name of the ALB — the API entry point (CloudFront origin; direct laptop curls are blocked once the ALB SG is locked to the CloudFront prefix list — use cloudfront_domain)"
   value       = module.alb.alb_dns_name
+}
+
+output "cloudfront_domain" {
+  description = "CloudFront distribution domain — the public HTTPS entry point (default *.cloudfront.net cert; Slice 2 upgrades to custom domain)"
+  value       = module.cloudfront.distribution_domain_name
+}
+
+output "cloudfront_distribution_id" {
+  description = "CloudFront distribution ID"
+  value       = module.cloudfront.distribution_id
 }
 
 output "alb_access_logs_bucket" {

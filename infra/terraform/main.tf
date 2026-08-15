@@ -117,6 +117,20 @@ module "fargate_api" {
   tags = local.common_tags
 }
 
+module "cloudfront" {
+  source = "./modules/cloudfront"
+
+  project     = var.project
+  environment = var.environment
+  region      = var.region
+
+  alb_dns_name = module.alb.alb_dns_name
+
+  depends_on = [module.alb]
+
+  tags = local.common_tags
+}
+
 module "fargate_web" {
   source = "./modules/fargate-web"
 
