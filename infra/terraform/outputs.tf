@@ -1,5 +1,5 @@
 output "alb_dns" {
-  description = "Public DNS name of the ALB — the API entry point (CloudFront origin; direct laptop curls are blocked once the ALB SG is locked to the CloudFront prefix list — use cloudfront_domain)"
+  description = "Public DNS name of the ALB — the CloudFront origin. Direct access is rejected (403) by the ALB listener's default_action unless the x-origin-verify header is present; use cloudfront_domain for the public HTTPS entry"
   value       = module.alb.alb_dns_name
 }
 

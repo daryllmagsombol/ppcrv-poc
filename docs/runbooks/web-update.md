@@ -153,11 +153,11 @@ Independent. CloudFront + the ALB route `/api/*` straight to the API target grou
 
 ## What does NOT change in a web-only update
 
-- CloudFront distribution, the ALB, the ALB listener rules (`/api/*` + `/healthz` → api, `/*` → web), the ALB SG (CloudFront prefix list), the `ppcrv/web` ECR repo. A UI-only update touches only the web task definition + the web ECS service.
+- CloudFront distribution, the ALB, the ALB listener rules (`/api/*` + `/healthz` → api, `/*` → web), the ALB SG (0.0.0.0/0; access is gated by the secret-header listener rules + default 403, not by the SG), the `ppcrv/web` ECR repo. A UI-only update touches only the web task definition + the web ECS service.
 
 ## Notes / gotchas
 
 - The web container listens on **port 3000**. The web target group health check is `/login` (the unauthenticated middleware passes `/login` through → 200). Don't change the port without updating both the Dockerfile and the Terraform TG.
 - `next.config.ts` keeps `output: 'standalone'` and the local-dev `rewrites()` proxy; in production the ALB routes `/api/*` to the API before the web container ever sees it, so the rewrite is harmless — do not remove it.
-- The API's auth cookies are `Secure` (NODE_ENV=production); they only work over HTTPS. Users MUST hit `https://$CF_DOMAIN/...` (the ALB-curl path used in Phase A verification no longer works — the ALB SG is locked to CloudFront, so direct `http://<ALB-DNS>` is blocked by design).
+- The API's auth cookies are `Secure` (NODE_ENV=production); they only work over HTTPS. Users MUST hit `https://$CF_DOMAIN/...` (the ALB-curl path used in Phase A verification no longer works — direct `http://<ALB-DNS>` is rejected with 403 by the ALB listener, which requires the `x-origin-verify` header that only CloudFront adds).
 - Slice 2 will swap the CloudFront `viewer_certificate` from the default cert to an ACM cert for a custom domain (us-east-1 provider alias is already in place). This runbook's steps don't change for Slice 2 — only the public URL does.

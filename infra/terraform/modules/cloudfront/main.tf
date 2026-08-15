@@ -79,6 +79,7 @@ resource "aws_cloudfront_distribution" "this" {
     max_ttl     = 0
   }
 
+  # Distinct /api/* behavior so Slice 2 can tune API caching/edge TTLs independently of the UI.
   ordered_cache_behavior {
     path_pattern           = "/api/*"
     target_origin_id       = "alb-${local.name_prefix}"
