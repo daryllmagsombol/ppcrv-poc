@@ -48,6 +48,8 @@ test -f apps/etl/lambda/vendor/redis/__init__.py \
 
 ## 1. Resolve live values
 
+All commands below use shell variables resolved from Terraform outputs (live values live in Terraform state, not in this doc). Run once per session:
+
 ```bash
 cd infra/terraform && terraform init          # if not already
 ETL_BUCKET=$(terraform output -raw etl_bucket_name)
@@ -57,8 +59,12 @@ LOADREF_TASK_ARN=$(terraform output -raw load_ref_task_definition_arn)
 LAMBDA_NAME=$(terraform output -raw lambda_trigger_name)
 REDIS=$(terraform output -raw redis_primary_endpoint)
 CLUSTER=$(terraform output -raw ecs_cluster_name)
-echo "bucket=$ETL_BUCKET  dlq=$DLQ_URL  task=$TASK_DEF_ARN  lambda=$LAMBDA_NAME  redis=$REDIS"
+ETL_SG=$(terraform output -raw etl_sg_id)
+SUBNETS_CSV=$(terraform output -raw private_subnet_ids_csv)   # CSV string for run-task --network-configuration
+echo "bucket=$ETL_BUCKET  dlq=$DLQ_URL  etl_sg=$ETL_SG  subnets=$SUBNETS_CSV"
 ```
+
+> `private_subnet_ids` (tuple) can't be used with `-raw`; use `private_subnet_ids_csv` (a joined string output added for this purpose).
 
 ---
 
@@ -149,21 +155,37 @@ aws s3 cp precincts.csv   "s3://$ETL_BUCKET/ref/precincts.csv"   --profile ppcrv
 aws s3 cp candidates.csv  "s3://$ETL_BUCKET/ref/candidates.csv"  --profile ppcrv-prod
 ```
 
-Then run the one-shot load-ref task (its `command` already runs `load_ref_data.py --from-s3 s3://<bucket>/ref/ --fresh`):
+Then run the one-shot load-ref task (its `command` is hardcoded to `load_ref_data.py --from-s3 s3://<bucket>/ref/ --fresh` — so every run does a drop+recreate+reload; see §7b for a non-fresh skip-if-loaded variant):
 
 ```bash
 aws ecs run-task \
   --cluster ppcrv-prod \
   --task-definition ppcrv-prod-load-ref \
   --launch-type FARGATE \
-  --network-configuration "awsvpcConfiguration={subnets=[<private-subnet-ids csv>],securityGroups=[<etl_sg_id>],assignPublicIp=DISABLED}" \
+  --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS_CSV],securityGroups=[$ETL_SG],assignPublicIp=DISABLED}" \
   --profile ppcrv-prod --region ap-southeast-1
 ```
 
-> Replace `<private-subnet-ids csv>` with the comma-separated private subnet ids (`terraform output -raw private_subnet_ids` — note: that output is a list; join with `,`), and `<etl_sg_id>` with the ETL SG id (`ppcrv-prod-etl`). Tail the logs:
+`$SUBNETS_CSV` and `$ETL_SG` come from §1 (`terraform output -raw private_subnet_ids_csv` / `etl_sg_id`). Tail the logs:
 ```bash
 aws logs tail /ecs/ppcrv-prod-load-ref --follow --profile ppcrv-prod --region ap-southeast-1
 ```
+
+### 7b. Non-fresh ref load (skip if already loaded — `containerOverrides`)
+
+The task def's `command` always passes `--fresh` (drop+reload). To run a **skip-if-loaded** instead (no `--fresh` — the script returns early if `ref_parties` already has rows), override the container command at run time:
+
+```bash
+aws ecs run-task \
+  --cluster ppcrv-prod \
+  --task-definition ppcrv-prod-load-ref \
+  --launch-type FARGATE \
+  --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS_CSV],securityGroups=[$ETL_SG],assignPublicIp=DISABLED}" \
+  --overrides 'containerOverrides=[{name="load-ref",command=["scripts/load_ref_data.py","--from-s3","s3://'"$ETL_BUCKET"'/ref/"]}]' \
+  --profile ppcrv-prod --region ap-southeast-1
+```
+
+The `containerOverrides.command` replaces the task def's `--fresh` command; the `--from-s3` prefix still points at your ref data.
 
 ## 8. Querying via Athena
 
@@ -174,6 +196,14 @@ Athena reads Parquet from `s3://<etl-bucket>/parquet/` (Glue crawler `ppcrv-prod
 > aws glue get-tables --database-name ppcrv --profile ppcrv-prod --region ap-southeast-1 --query 'TableList[].Name'
 > ```
 > The table is typically `results_all` (partitioned by `level` + `contest_code`), but the name may vary.
+>
+> **After your first ETL upload** (before the daily 01:00 UTC crawl runs), the Glue table doesn't exist yet — run the crawler manually so Athena can query immediately:
+> ```bash
+> aws glue start-crawler --name ppcrv-prod-parquet --profile ppcrv-prod --region ap-southeast-1
+> # poll until STOPPING -> READY (takes ~1-3 min for the first run):
+> aws glue get-crawler --name ppcrv-prod-parquet --query 'Crawler.State' --profile ppcrv-prod --region ap-southeast-1
+> aws glue get-tables --database-name ppcrv --query 'TableList[].Name' --profile ppcrv-prod --region ap-southeast-1
+> ```
 
 ```bash
 aws athena start-query-execution \

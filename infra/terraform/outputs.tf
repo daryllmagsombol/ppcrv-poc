@@ -129,3 +129,23 @@ output "efs_file_system_id" {
   description = "EFS file system id — shared Parquet volume (RW on the ETL task, read-only on the API task)"
   value       = module.efs.fs_id
 }
+
+output "vpc_id" {
+  description = "PPCRV prod VPC id"
+  value       = module.vpc.vpc_id
+}
+
+output "etl_sg_id" {
+  description = "Security group id for the ETL Fargate task (use in ecs run-task --network-configuration securityGroups)"
+  value       = module.vpc.etl_sg_id
+}
+
+output "lambda_sg_id" {
+  description = "Security group id for the ETL S3-trigger Lambda"
+  value       = module.vpc.lambda_sg_id
+}
+
+output "private_subnet_ids_csv" {
+  description = "Private subnet ids as a comma-separated string (for ecs run-task --network-configuration subnets). Use this instead of private_subnet_ids (a tuple) when the CLI needs a CSV string."
+  value       = join(",", module.vpc.private_subnet_ids)
+}
