@@ -20,3 +20,14 @@ output.txt
 .DS_Store
 *.swp
 *.s
+
+# Terraform
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+terraform.tfvars
+*.auto.tfvars
+crash.log
+infra/terraform/state-bootstrap/terraform.tfstate
+infra/terraform/state-bootstrap/terraform.tfstate.backup

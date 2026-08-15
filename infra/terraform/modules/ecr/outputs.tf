@@ -1,0 +1,6 @@
+output "repository_uris" {
+  description = "Map of repo name (api/etl/web/reset) -> ECR repository URL"
+  value = {
+    for k, r in aws_ecr_repository.this : k => r.repository_url
+  }
+}
