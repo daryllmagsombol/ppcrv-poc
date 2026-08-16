@@ -69,31 +69,38 @@ jobs:
         run: |
           # Use docker buildx imagetools inspect (canonical way to query a registry
           # image's arch(s); handles both single-arch manifests and multi-arch indexes).
-          # We expect exactly one architecture (amd64) — fail loudly if the build
-          # produced a multi-arch index (wasted space + wrong arch risk on Fargate
-          # scheduling) OR an arm64-only manifest.
+          # We expect exactly one runnable architecture (amd64) — fail loudly if the
+          # build produced a real multi-arch index OR an arm64-only manifest. Buildkit
+          # by default also adds an attestation-manifest entry (platform.architecture=
+          # "unknown") for provenance — that's metadata-only, NOT a runnable image, so
+          # it's filtered out before the arch assertion.
           IMAGE="${{ steps.meta.outputs.image }}"
           echo "=== docker buildx imagetools inspect $IMAGE ==="
           docker buildx imagetools inspect "$IMAGE" --format '{{json .}}' > /tmp/inspect.json
           cat /tmp/inspect.json
           echo
-          # Count manifests and assert: exactly 1, architecture=amd64, os=linux.
           ARCHES=$(python3 - <<'PY'
           import json, sys
           d = json.load(open('/tmp/inspect.json'))
-          manifests = d.get('manifests', [])
-          if not manifests:
-              print("ZERO_MANIFESTS"); sys.exit(2)
-          archs = [m.get('platform', {}).get('architecture') for m in manifests]
-          print(f"manifests={len(manifests)} arches={archs}")
-          if len(manifests) != 1 or archs != ['amd64']:
+          # imagetools returns `{"name":...,"manifest":{"manifests":[...]},"image":...}`
+          # (manifests NESTED under "manifest", not top-level).
+          manifests = d.get('manifest', {}).get('manifests', []) or d.get('manifests', [])
+          platform_archs = [
+              m.get('platform', {}).get('architecture')
+              for m in manifests
+              if m.get('platform', {}).get('architecture') not in (None, 'unknown')
+          ]
+          if not platform_archs:
+              print("ZERO_PLATFORM_MANIFESTS"); sys.exit(2)
+          print(f"manifests={len(manifests)} platform_archs={platform_archs}")
+          if platform_archs != ['amd64']:
               sys.exit(1)
           PY
           )
           RC=$?
           echo "$ARCHES"
           if [ $RC -ne 0 ]; then
-            echo "❌ image does NOT meet the expected shape (exactly 1 manifest with architecture=amd64)"
+            echo "❌ image does NOT meet the expected shape (exactly one amd64 platform manifest)"
             exit 1
           fi
           echo "✓ image is amd64 / x86_64 (single-arch)"
