@@ -22,7 +22,8 @@ RUN pip install --no-cache-dir \
       "redis>=5.0" \
       "psycopg2-binary>=2.9" \
       "pyarrow>=15.0" \
-      "boto3>=1.34"
+      "boto3>=1.34" \
+      "awscli>=1.32"
 
 RUN npm install -g --no-save ts-node typescript@5
 

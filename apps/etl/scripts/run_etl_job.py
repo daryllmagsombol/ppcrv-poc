@@ -150,6 +150,48 @@ def run_seed(env: dict) -> None:
     subprocess.run(["ts-node", "/seed/seed-redis.ts"], check=True, env=env)
 
 
+def _aws_s3_sync(source: str, dest: str, region: str, label: str) -> int:
+    """Run `aws s3 sync` via subprocess (multi-threaded C++ upload/download —
+    ~10x faster than boto3's per-file upload_file for file-heavy Hive-partitioned
+    Parquet). Counts files via a post-sync `aws s3 ls --recursive --summarize` for
+    the success log. Excludes the DuckDB _duckdb_temp spill dir (lives under
+    staging_dir) — it's per-task ephemeral and never wanted in S3.
+
+    The Dockerfile pip-installs `awscli` alongside boto3; the ETL task role's
+    IAM grants cover the bucket + KMS, and the AWS CLI picks up credentials
+    from the task environment (env vars set by ECS for the task role)."""
+    start = time.monotonic()
+    cmd = [
+        "aws", "s3", "sync",
+        source, dest,
+        "--region", region,
+        "--delete",
+        "--quiet",
+        "--exclude", "_duckdb_temp/*",
+    ]
+    _log(f"[{label}] aws s3 sync {source} -> {dest}")
+    result = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    if result.returncode != 0:
+        _log(f"[{label}] aws s3 sync FAILED (exit {result.returncode}): {result.stderr[:1500]}")
+        raise RuntimeError(f"aws s3 sync ({label}) exit {result.returncode}: {result.stderr[:500]}")
+    elapsed = time.monotonic() - start
+    # Count sync'd objects for the success log (best-effort via ls).
+    is_src_s3 = source.startswith("s3://")
+    list_target = source if is_src_s3 else dest  # always count S3 side
+    if list_target.startswith("s3://"):
+        ls = subprocess.run(
+            ["aws", "s3", "ls", list_target, "--recursive", "--summarize", "--region", region],
+            check=False, capture_output=True, text=True,
+        )
+        for line in ls.stdout.splitlines():
+            if "Total Objects:" in line:
+                count = int(line.split(":")[-1].strip())
+                _log(f"[{label}] complete: {count} objects in {elapsed:.2f}s")
+                return count
+    _log(f"[{label}] complete in {elapsed:.2f}s (count unavailable)")
+    return 0
+
+
 def publish_failure(sns_client, topic_arn: str, job_id: str, exc: BaseException) -> None:
     if not topic_arn:
         return
@@ -177,14 +219,17 @@ def main() -> None:
 
         # ETL_CLOUD_MODE=1 (set in the in-cloud ETL task def) routes Parquet
         # writes to Fargate's ephemeral SSD (/tmp/parquet_staging/) during
-        # aggregation, then bulk-copies them to the EFS mount (cfg[
-        # "parquet_base_path"]) in one shutil.copytree pass. EFS's per-file
-        # NFS metadata overhead (~3-5ms × ~5,600 files per level) dominated
-        # the aggregator wall-time when writing directly to /mnt/parquet;
-        # the staging-then-copy pattern does the heavy I/O on local SSD and
-        # only the final copy goes to EFS. Default (unset / local dev) keeps
-        # the direct-write path identical to apps/etl/scripts/run_aggregation.py
-        # so USE.md's local benchmark + the developer workflow are unchanged.
+        # aggregation, then uses `aws s3 sync` (multi-threaded C++) to push
+        # the staged tree directly to S3. The intermediate `shutil.copytree`
+        # to EFS is SKIPPED — its NFS metadata overhead on ~35K tiny Parquet
+        # files dominated the orchestrator wall-time (~13.5 min just for the
+        # copy). After S3 sync, the orchestrator runs `aws s3 sync` again
+        # (S3 -> EFS /mnt/parquet) to populate the API's read mount. EFS is
+        # populated last (seed-redis reads from the staging SSD instead, so
+        # the seed step doesn't wait for EFS).
+        # Default (unset / local dev) keeps the direct-write path identical
+        # to apps/etl/scripts/run_aggregation.py so USE.md's local benchmark
+        # + the developer workflow are unchanged.
         cloud_mode = os.environ.get("ETL_CLOUD_MODE", "") == "1"
         staging_dir = "/tmp/parquet_staging" if cloud_mode else cfg["parquet_base_path"]
         clean_parquet_base(cfg["parquet_base_path"])
@@ -205,28 +250,42 @@ def main() -> None:
         )
 
         if cloud_mode:
-            # Bulk-copy the staged Parquet tree to the EFS mount (one copytree
-            # per level — preserves the level/contest_code/data_X.parquet layout
-            # identical to direct-write, so the API's levelGlob +
-            # read_parquet('/mnt/parquet/<level>/**/*.parquet') produces the same
-            # results, and the Glue crawler sees the same S3 paths after sync).
-            copy_start = time.monotonic()
-            for level_name in LEVEL_NAMES:
-                src = Path(staging_dir) / level_name
-                if src.is_dir():
-                    dest = Path(cfg["parquet_base_path"]) / level_name
-                    shutil.copytree(src, dest, dirs_exist_ok=True)
-            copy_elapsed = time.monotonic() - copy_start
-            _log(f"Bulk-copied {staging_dir} -> {cfg['parquet_base_path']} in {copy_elapsed:.2f}s")
-            # Refresh result.output_files to the final EFS paths (for the success log).
+            # Phase 1: S3 sync from staging SSD directly to s3://.../parquet/
+            # (multi-threaded via awscli; bypasses the slow boto3 per-file
+            # upload_file loop. Files keep the level/contest_code/data_X.parquet
+            # Hive layout, so Glue/Athena + the API's read_parquet glob see the
+            # same shape as today).
+            s3_count = _aws_s3_sync(
+                source=f"{staging_dir}/",
+                dest=f"s3://{cfg['s3_bucket']}/parquet/",
+                region=region,
+                label="staging->S3",
+            )
+            # Phase 2: seed-redis from the staging SSD (much faster than EFS,
+            # and avoids waiting for the S3->EFS backsync). Override the seed
+            # env to point PARQUET_BASE_PATH at the staging dir for this run.
+            seed_env = build_seed_env(cfg)
+            seed_env["PARQUET_BASE_PATH"] = staging_dir
+            run_seed(seed_env)
+            # Phase 3: populate the API's read mount (EFS /mnt/parquet) by syncing
+            # from S3 — preserves the API's contract of reading Parquet locally.
+            # This is the slow step on file-count but runs LAST so it doesn't
+            # delay the operator-visible "aggregation + seed done" milestone.
+            _aws_s3_sync(
+                source=f"s3://{cfg['s3_bucket']}/parquet/",
+                dest=f"{cfg['parquet_base_path']}/",
+                region=region,
+                label="S3->EFS",
+            )
+            # Refresh result.output_files to the final EFS paths for the success log.
             for level_name in LEVEL_NAMES:
                 level = result.levels.get(level_name)
                 if level:
                     level_dir = Path(cfg["parquet_base_path"]) / level_name
                     level.output_files = _collect_parquet_files_live(level_dir)
-
-        s3_count = sync_parquet_to_s3(s3, cfg["parquet_base_path"], cfg["s3_bucket"])
-        run_seed(build_seed_env(cfg))
+        else:
+            s3_count = sync_parquet_to_s3(s3, cfg["parquet_base_path"], cfg["s3_bucket"])
+            run_seed(build_seed_env(cfg))
 
         _log("=== ETL job SUCCESS ===")
         _log(f"  job_id={cfg['job_id']}")
