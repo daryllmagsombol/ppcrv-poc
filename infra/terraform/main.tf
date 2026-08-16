@@ -409,6 +409,7 @@ module "github_oidc_ecr_push" {
   github_repo_full_name = var.github_repo_full_name
   ecr_repo_arns = [
     module.ecr.repository_arns["etl"],
+    module.ecr.repository_arns["api"],
   ]
 
   depends_on = [module.ecr]
