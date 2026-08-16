@@ -80,19 +80,32 @@ jobs:
           ARCHES=$(python3 - <<'PY'
           import json, sys
           d = json.load(open('/tmp/inspect.json'))
-          manifests = d.get('manifests', [])
-          if not manifests:
-              print("ZERO_MANIFESTS"); sys.exit(2)
-          archs = [m.get('platform', {}).get('architecture') for m in manifests]
-          print(f"manifests={len(manifests)} archs={archs}")
-          if len(manifests) != 1 or archs != ['amd64']:
+          # docker buildx imagetools inspect returns:
+          #   {"name":..., "manifest": {"manifests": [...]}, "image": ...}
+          # (manifests NESTED under "manifest", not top-level)
+          # Each sub-manifest has a "platform" object; buildkit's default
+          # provenance adds an attestation-manifest entry with
+          # platform.architecture="unknown" — filter those out, only count
+          # REAL image-platform manifests (amd64/single-arch is the goal).
+          manifests = d.get('manifest', {}).get('manifests', []) or d.get('manifests', [])
+          platform_archs = [
+              m.get('platform', {}).get('architecture')
+              for m in manifests
+              if m.get('platform', {}).get('architecture') not in (None, 'unknown')
+          ]
+          if not platform_archs:
+              print("ZERO_PLATFORM_MANIFESTS"); sys.exit(2)
+          print(f"manifests={len(manifests)} platform_archs={platform_archs}")
+          # Exactly one amd64 sub-manifest (provenance attestation entries
+          # are allowed extra — they're metadata-only, not runnable image).
+          if platform_archs != ['amd64']:
               sys.exit(1)
           PY
           )
           RC=$?
           echo "$ARCHES"
           if [ $RC -ne 0 ]; then
-            echo "❌ API image does NOT meet the expected shape (exactly 1 manifest with architecture=amd64)"
+            echo "❌ API image does NOT meet the expected shape (exactly one amd64 platform manifest)"
             exit 1
           fi
           echo "✓ API image is amd64 / x86_64 (single-arch)"
