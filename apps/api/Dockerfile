@@ -52,6 +52,10 @@ ENV NODE_ENV=production
 COPY --from=builder /deploy/api/dist ./dist
 COPY --from=builder /deploy/api/node_modules ./node_modules
 COPY --from=builder /deploy/api/package.json ./package.json
+# Contest name mapping (contest_code -> human-readable name) read by
+# ResultsService for /api/contests and /api/results. Read from
+# /app/data/contest-names.json via CONTEST_NAMES_PATH in the task def.
+COPY data/contest-names.json ./data/contest-names.json
 
 EXPOSE 3001
 

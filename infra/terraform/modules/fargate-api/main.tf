@@ -103,6 +103,32 @@ resource "aws_iam_role_policy" "api_task_logs" {
   policy = data.aws_iam_policy_document.api_task_logs.json
 }
 
+# ECS Exec (aws_ecs_service.api has enable_execute_command = true) — the task
+# role must permit the SSM Session Manager control/data channels so
+# `aws ecs execute-command` can open a session into the running task. Used for
+# operational Redis maintenance (e.g. bumping results:version) without direct
+# VPC ingress. No kms:Decrypt is needed: exec uses an AWS-managed session key
+# unless a customer kmsKeyId is configured on the service (it is not).
+data "aws_iam_policy_document" "api_task_exec" {
+  statement {
+    sid    = "SSMMessages"
+    effect = "Allow"
+    actions = [
+      "ssmmessages:CreateControlChannel",
+      "ssmmessages:CreateDataChannel",
+      "ssmmessages:OpenControlChannel",
+      "ssmmessages:OpenDataChannel",
+    ]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "api_task_exec" {
+  name   = "ecs-exec"
+  role   = aws_iam_role.api_task.id
+  policy = data.aws_iam_policy_document.api_task_exec.json
+}
+
 # EFS read-only permission for the API task role. EFS IAM authorizes on
 # the file-system ARN (not the access point ARN). ClientMount +
 # ClientRootAccess are the read path; ClientWrite is deliberately NOT
@@ -203,6 +229,10 @@ resource "aws_ecs_task_definition" "api" {
             { name = "PGHOST", value = var.aurora_endpoint },
             { name = "REDIS_URL", value = "redis://${var.redis_endpoint}:6379" },
             { name = "JWT_EXPIRES_IN", value = "24h" },
+            # Contest name mapping bundled into the image at /app/data/
+            # contest-names.json (see apps/api/Dockerfile COPY layer). Without
+            # this the API falls back to contest_code as the display name.
+            { name = "CONTEST_NAMES_PATH", value = "/app/data/contest-names.json" },
           ],
           local.enable_efs ? [{ name = "PARQUET_BASE_PATH", value = var.parquet_base_path }] : []
         )
