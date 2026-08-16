@@ -1,5 +1,10 @@
 FROM node:20-bookworm-slim AS builder
 
+# Force a fresh GA workflow trigger (prior commit 0de80d6 didn't push its
+# x86 image; the most likely cause is that GitHub doesn't trigger a workflow
+# added in the SAME commit on the trigger that added it — adding this no-op
+# comment on a SEPARATE following commit guarantees GA fires the API pipeline
+# against the freshly-added workflow file).
 WORKDIR /repo
 
 RUN corepack enable && corepack prepare pnpm@9.1.0 --activate
