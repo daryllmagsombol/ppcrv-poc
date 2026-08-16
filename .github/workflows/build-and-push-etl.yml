@@ -65,7 +65,7 @@ jobs:
           tags: ${{ steps.meta.outputs.image }}
           no-cache: true
 
-- name: Confirm image arch is amd64
+      - name: Confirm image arch is amd64
         run: |
           # Use docker buildx imagetools inspect (canonical way to query a registry
           # image's arch(s); handles both single-arch manifests and multi-arch indexes).
