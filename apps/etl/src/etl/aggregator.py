@@ -112,9 +112,12 @@ def aggregate_all_levels(
         # Fresh connection per level to avoid accumulating memory
         con = duckdb.connect()
         try:
-            con.execute("SET memory_limit='6GB'")
-            # threads: default 2 (USE.md benchmark was 2); override via DUCKDB_THREADS
-            # so the in-cloud ETL task can use the full 4 vCPU Fargate allocates.
+            # memory_limit: default 6GB (USE.md local-dev contract). The 24M-row
+            # barangay GROUP BY at 4 threads exceeded 6GB in-cloud (OOM), so the
+            # task def overrides DUCKDB_MEMORY_LIMIT=7GB while threads drop to 2.
+            memory_limit = os.environ.get("DUCKDB_MEMORY_LIMIT", "6GB")
+            con.execute(f"SET memory_limit='{memory_limit.replace(chr(39), chr(39) * 2)}'")
+            # threads: default 2 (USE.md benchmark was 2); override via DUCKDB_THREADS.
             con.execute(f"SET threads={int(os.environ.get('DUCKDB_THREADS', '2'))}")
             con.execute("SET preserve_insertion_order=false")
             con.execute(f"SET temp_directory='{str(temp_dir).replace(chr(39), chr(39)*2)}'")

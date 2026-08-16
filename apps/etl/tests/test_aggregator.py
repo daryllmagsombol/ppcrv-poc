@@ -125,3 +125,32 @@ def test_unmatched_precincts(tmp_path: Path):
     # They should be grouped under NULL geographic fields
     assert result.levels["national"].total_votes == 883
     assert result.levels["region"].total_votes == 883
+
+
+def test_memory_limit_env_override(monkeypatch, tmp_path: Path):
+    """DUCKDB_MEMORY_LIMIT overrides the aggregator's memory_limit (default 6GB)."""
+    import src.etl.aggregator as agg
+
+    executed: list[str] = []
+
+    class FakeConn:
+        def execute(self, sql: str):
+            executed.append(sql)
+            return self
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(agg.duckdb, "connect", lambda: FakeConn())
+    monkeypatch.setenv("DUCKDB_MEMORY_LIMIT", "7GB")
+    monkeypatch.delenv("DUCKDB_THREADS", raising=False)
+
+    agg.aggregate_all_levels(
+        csv_path=FIXTURES / "multiple.csv",
+        precincts_path=FIXTURES / "precincts.csv",
+        output_dir=tmp_path,
+    )
+
+    memory_sets = [s for s in executed if "SET memory_limit=" in s]
+    assert memory_sets, "no SET memory_limit executed"
+    assert all("7GB" in s for s in memory_sets)

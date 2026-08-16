@@ -64,6 +64,7 @@ def base_env(monkeypatch):
     monkeypatch.delenv("ETL_VERSION", raising=False)
     monkeypatch.delenv("SNS_TOPIC_ARN", raising=False)
     monkeypatch.delenv("JOB_ID", raising=False)
+    monkeypatch.delenv("ETL_CLOUD_MODE", raising=False)
 
 
 def _make_level_result():
@@ -290,3 +291,46 @@ def test_sync_parquet_no_delete_when_remote_matches_local(tmp_path):
     assert count == 1
     assert S3_CLIENT.upload_file.call_args.args[2] == key
     S3_CLIENT.delete_objects.assert_not_called()
+
+
+def test_cloud_mode_skips_clean_and_syncs_before_seed(monkeypatch, tmp_path, base_env):
+    monkeypatch.setenv("ETL_CLOUD_MODE", "1")
+    monkeypatch.setenv("PARQUET_BASE_PATH", str(tmp_path / "parquet"))
+
+    S3_CLIENT.reset_mock()
+    SNS_CLIENT.reset_mock()
+    AGG_MOD.aggregate_all_levels.reset_mock()
+    AGG_MOD.aggregate_all_levels.side_effect = None
+    run_result = MagicMock()
+    run_result.levels = {lvl: _make_level_result() for lvl in run_etl_job.LEVEL_NAMES}
+    AGG_MOD.aggregate_all_levels.return_value = run_result
+
+    clean_mock = MagicMock(name="clean_parquet_base")
+    monkeypatch.setattr(run_etl_job, "clean_parquet_base", clean_mock)
+
+    events = []
+    sync_mock = MagicMock(name="_aws_s3_sync")
+    sync_mock.side_effect = lambda **kw: events.append(("sync", kw["label"]))
+    monkeypatch.setattr(run_etl_job, "_aws_s3_sync", sync_mock)
+
+    run_seed_mock = MagicMock(name="run_seed")
+    run_seed_mock.side_effect = lambda env: events.append(("seed", env))
+    monkeypatch.setattr(run_etl_job, "run_seed", run_seed_mock)
+
+    with pytest.raises(SystemExit) as exc:
+        run_etl_job.main()
+
+    assert exc.value.code == 0
+
+    # EFS is NOT cleared up-front in cloud mode (backsync --delete swaps it).
+    clean_mock.assert_not_called()
+
+    assert sync_mock.call_count == 2
+    labels = [c.kwargs["label"] for c in sync_mock.call_args_list]
+    assert labels == ["staging->S3", "S3->EFS"]
+
+    # Seed runs LAST so results:version bumps after EFS is populated.
+    assert [e[0] for e in events] == ["sync", "sync", "seed"]
+
+    seed_env = run_seed_mock.call_args.args[0]
+    assert seed_env["PARQUET_BASE_PATH"] == "/tmp/parquet_staging"

@@ -214,8 +214,10 @@ resource "aws_ecs_task_definition" "etl" {
   family                   = "${local.name_prefix}-etl"
   network_mode             = "awsvpc"
   requires_compatibilities = ["FARGATE"]
-  # 4 vCPU / 8 GB start — aggregator's 6 GB memory_limit fits; tunable at
-  # apply without code change.
+  # 4 vCPU / 8 GB start. The aggregator's memory_limit is env-driven
+  # (DUCKDB_MEMORY_LIMIT, default 6GB) and set to 7GB here; the 24M-row
+  # barangay GROUP BY at 4 threads OOM'd at 6GB, so threads are pinned to 2
+  # (matching the USE.md local-dev benchmark) and the limit raised.
   cpu                = "4096"
   memory             = "8192"
   execution_role_arn = aws_iam_role.etl_exec.arn
@@ -268,14 +270,15 @@ resource "aws_ecs_task_definition" "etl" {
         { name = "ETL_VERSION", value = "1" },
         { name = "SNS_TOPIC_ARN", value = var.sns_topic_arn },
         { name = "AWS_DEFAULT_REGION", value = var.region },
-        # DuckDB perf knobs (bounded perf-fix): Fargate ephemeral SSD is ~30x
-        # lower latency than EFS for DuckDB spill. /tmp is per-task ephemeral
-        # storage on Fargate (~30GB free); the orchestrator's clean_parquet_base
-        # only touches PARQUET_BASE_PATH, so /tmp/_duckdb_temp is naturally
-        # per-task and needs no cleanup. threads=4 matches the 4-vCPU Fargate
-        # alloc (aggregator's USE.md local-dev benchmark was 2).
+        # DuckDB knobs: Fargate ephemeral SSD is ~30x lower latency than EFS
+        # for DuckDB spill; /tmp is per-task ephemeral (~30GB free) and needs
+        # no cleanup. threads=2 matches the USE.md local-dev benchmark (the
+        # 24M-row barangay GROUP BY OOM'd at 4 threads under the 6GB limit).
+        # DUCKDB_MEMORY_LIMIT raises the aggregator's memory_limit from its 6GB
+        # default to 7GB (within the 8GB task alloc).
         { name = "DUCKDB_TEMP_DIR", value = "/tmp/_duckdb_temp" },
-        { name = "DUCKDB_THREADS", value = "4" },
+        { name = "DUCKDB_THREADS", value = "2" },
+        { name = "DUCKDB_MEMORY_LIMIT", value = "7GB" },
         # ETL_CLOUD_MODE=1 routes the aggregator's Parquet output to /tmp/
         # parquet_staging (Fargate ephemeral SSD) during aggregation, then the
         # orchestrator bulk-copies the staged tree to /mnt/parquet (EFS) in one

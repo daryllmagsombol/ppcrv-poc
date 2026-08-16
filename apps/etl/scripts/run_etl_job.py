@@ -219,26 +219,30 @@ def main() -> None:
 
         # ETL_CLOUD_MODE=1 (set in the in-cloud ETL task def) routes Parquet
         # writes to Fargate's ephemeral SSD (/tmp/parquet_staging/) during
-        # aggregation, then uses `aws s3 sync` (multi-threaded C++) to push
-        # the staged tree directly to S3. The intermediate `shutil.copytree`
-        # to EFS is SKIPPED — its NFS metadata overhead on ~35K tiny Parquet
-        # files dominated the orchestrator wall-time (~13.5 min just for the
-        # copy). After S3 sync, the orchestrator runs `aws s3 sync` again
-        # (S3 -> EFS /mnt/parquet) to populate the API's read mount. EFS is
-        # populated last (seed-redis reads from the staging SSD instead, so
-        # the seed step doesn't wait for EFS).
+        # aggregation, then `aws s3 sync` (multi-threaded C++) pushes the
+        # staged tree to S3. The intermediate `shutil.copytree` to EFS is
+        # SKIPPED — its NFS metadata overhead dominated the wall-time.
+        #
+        # In cloud mode EFS is NOT cleared up-front: the API's read mount
+        # keeps serving the prior dataset until the Phase-2 backsync
+        # (aws s3 sync --delete) swaps it, and seed-redis bumps results:version
+        # LAST (Phase 3) so the API's version-keyed results cache invalidates
+        # only after EFS is fully populated. This removes the empty-EFS window
+        # that 400'd the API between the version bump and the backsync.
+        #
         # Default (unset / local dev) keeps the direct-write path identical
         # to apps/etl/scripts/run_aggregation.py so USE.md's local benchmark
         # + the developer workflow are unchanged.
         cloud_mode = os.environ.get("ETL_CLOUD_MODE", "") == "1"
         staging_dir = "/tmp/parquet_staging" if cloud_mode else cfg["parquet_base_path"]
-        clean_parquet_base(cfg["parquet_base_path"])
         if cloud_mode:
-            # Wipe the staging dir too (per-task ephemeral — survives the container
+            # Wipe the staging dir (per-task ephemeral — survives the container
             # for debugging, but we want a clean slate each run).
             shutil.rmtree(staging_dir, ignore_errors=True)
             os.makedirs(staging_dir, exist_ok=True)
             _log(f"Cloud mode: aggregating to staging dir {staging_dir} (ephemeral SSD)")
+        else:
+            clean_parquet_base(cfg["parquet_base_path"])
 
         from etl.aggregator import aggregate_all_levels
 
@@ -261,22 +265,22 @@ def main() -> None:
                 region=region,
                 label="staging->S3",
             )
-            # Phase 2: seed-redis from the staging SSD (much faster than EFS,
-            # and avoids waiting for the S3->EFS backsync). Override the seed
-            # env to point PARQUET_BASE_PATH at the staging dir for this run.
-            seed_env = build_seed_env(cfg)
-            seed_env["PARQUET_BASE_PATH"] = staging_dir
-            run_seed(seed_env)
-            # Phase 3: populate the API's read mount (EFS /mnt/parquet) by syncing
-            # from S3 — preserves the API's contract of reading Parquet locally.
-            # This is the slow step on file-count but runs LAST so it doesn't
-            # delay the operator-visible "aggregation + seed done" milestone.
+            # Phase 2: populate the API's read mount (EFS /mnt/parquet) by
+            # syncing from S3 BEFORE seeding. Seed bumps results:version, which
+            # invalidates the API's version-keyed results cache, so EFS must
+            # already be full here or the API would 400 on every cache miss
+            # between the bump and the backsync.
             _aws_s3_sync(
                 source=f"s3://{cfg['s3_bucket']}/parquet/",
                 dest=f"{cfg['parquet_base_path']}/",
                 region=region,
                 label="S3->EFS",
             )
+            # Phase 3: seed-redis LAST (reads the staging SSD, so it stays fast;
+            # bumps results:version only after EFS is populated — atomic switch).
+            seed_env = build_seed_env(cfg)
+            seed_env["PARQUET_BASE_PATH"] = staging_dir
+            run_seed(seed_env)
             # Refresh result.output_files to the final EFS paths for the success log.
             for level_name in LEVEL_NAMES:
                 level = result.levels.get(level_name)
