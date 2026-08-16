@@ -35,8 +35,11 @@ AGENTS.md
 **/.env.*
 certs
 **/certs
-data
-**/data
+# Reference data dirs — contest-names.json (public election ref) is bundled
+# into the API image; everything else under data/ stays out.
+data/*
+**/data/*
+!data/contest-names.json
 
 # Tests
 **/__tests__

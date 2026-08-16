@@ -203,6 +203,10 @@ resource "aws_ecs_task_definition" "api" {
             { name = "PGHOST", value = var.aurora_endpoint },
             { name = "REDIS_URL", value = "redis://${var.redis_endpoint}:6379" },
             { name = "JWT_EXPIRES_IN", value = "24h" },
+            # Contest name mapping bundled into the image at /app/data/
+            # contest-names.json (see apps/api/Dockerfile COPY layer). Without
+            # this the API falls back to contest_code as the display name.
+            { name = "CONTEST_NAMES_PATH", value = "/app/data/contest-names.json" },
           ],
           local.enable_efs ? [{ name = "PARQUET_BASE_PATH", value = var.parquet_base_path }] : []
         )
