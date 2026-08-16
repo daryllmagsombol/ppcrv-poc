@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -105,6 +106,8 @@ def aggregate_all_levels(
     for level_name, group_cols in LEVEL_CONFIG:
         level_dir = output_dir / level_name
         level_dir.mkdir(parents=True, exist_ok=True)
+        level_start = time.monotonic()
+        print(f"[aggregator] level={level_name} start (cols={group_cols})", flush=True)
 
         # Fresh connection per level to avoid accumulating memory
         con = duckdb.connect()
@@ -130,10 +133,14 @@ def aggregate_all_levels(
                 f") TO '{level_dir}' "
                 f"(FORMAT PARQUET, PARTITION_BY contest_code)"
             )
+            copy_start = time.monotonic()
             con.execute(agg_and_copy_sql)
+            copy_elapsed = time.monotonic() - copy_start
+            print(f"[aggregator] level={level_name} COPY+GROUP_BY took {copy_elapsed:.2f}s", flush=True)
 
             # Compute stats from the written Parquet files
             parquet_files = _collect_parquet_files(level_dir)
+            stats_start = time.monotonic()
             if parquet_files:
                 stats = con.execute(
                     f"SELECT "
@@ -145,6 +152,8 @@ def aggregate_all_levels(
                 ).fetchone()
             else:
                 stats = (0, 0, 0, 0)
+            stats_elapsed = time.monotonic() - stats_start
+            print(f"[aggregator] level={level_name} stats({len(parquet_files)} files) took {stats_elapsed:.2f}s rows={stats[0]} votes={stats[1]}", flush=True)
 
             results[level_name] = LevelResult(
                 total_votes=stats[1],
@@ -153,6 +162,9 @@ def aggregate_all_levels(
                 row_count=stats[0],
                 output_files=parquet_files,
             )
+
+            level_total = time.monotonic() - level_start
+            print(f"[aggregator] level={level_name} DONE total {level_total:.2f}s", flush=True)
 
         finally:
             con.close()
