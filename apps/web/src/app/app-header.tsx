@@ -228,64 +228,47 @@ function MobileMenu({
   return (
     <div
       id="mobile-menu"
-      className={`fixed inset-0 z-50 md:hidden ${open ? '' : 'pointer-events-none'}`}
+      className={`fixed inset-0 z-[60] md:hidden ${open ? '' : 'pointer-events-none'}`}
       aria-hidden={!open}
       inert={!open}
     >
-      {/* Scrim backdrop — click to close (native button so it's keyboard-accessible) */}
-      <button
-        type="button"
-        aria-label="Close menu"
-        onClick={onClose}
-        className={`absolute inset-0 bg-black/25 transition-opacity duration-200 focus:outline-none ${open ? 'opacity-100' : 'opacity-0'}`}
-      />
-      {/* Panel slides in from the right */}
+      {/* Full-width centered overlay — matches Mobile/Login/Overlay (402px Figma): X top-left, logo retained, centered nav/auth */}
       <div
-        className={`absolute right-0 top-0 flex h-full w-2/3 flex-col overflow-y-auto bg-surface shadow-card transition-transform duration-200 ${open ? 'translate-x-0' : 'translate-x-full'}`}
+        className={`absolute inset-0 flex h-full w-full flex-col items-center overflow-y-auto bg-surface px-6 pb-8 pt-4 transition-opacity duration-200 ${open ? 'opacity-100' : 'opacity-0'}`}
       >
-        <div className="flex items-center justify-between border-b border-divider px-4 py-4">
-          <span className="font-display text-[28px] leading-[39px] text-logo">PPCRV</span>
+        <div className="flex w-full items-center">
           <button
             type="button"
             onClick={onClose}
             aria-label="Close menu"
-            className="text-title"
+            className="flex h-10 w-10 items-center justify-center text-title"
           >
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <line
-                x1="5"
-                y1="5"
-                x2="19"
-                y2="19"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-              />
-              <line
-                x1="19"
-                y1="5"
-                x2="5"
-                y2="19"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-              />
+              <line x1="5" y1="5" x2="19" y2="19" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              <line x1="19" y1="5" x2="5" y2="19" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
             </svg>
           </button>
+          <div className="flex flex-1 justify-center">
+            <LogoLink compact />
+          </div>
+          <span className="h-10 w-10" aria-hidden="true" />
         </div>
-        <nav className="flex flex-col gap-6 px-4 pt-6" aria-label="Mobile">
+
+        <nav className="mt-10 flex w-full max-w-[320px] flex-col items-center gap-6 text-center" aria-label="Mobile">
           {items.map((item) => (
             <Link
               key={item.href}
               href={item.href}
-              className={getNavLinkClass(item.href, pathname, true)}
+              className={`${getNavLinkClass(item.href, pathname, true)} text-center`}
             >
               {item.label}
             </Link>
           ))}
         </nav>
-        <div className="mx-4 my-6 border-t border-divider" />
-        <div className="flex flex-col items-start gap-4 px-4">
+
+        <div className="mt-8 w-full max-w-[320px] border-t border-divider" />
+
+        <div className="mt-6 flex w-full max-w-[320px] flex-col items-center gap-4 text-center">
           <AuthControls user={user} onLogout={onLogout} />
         </div>
       </div>

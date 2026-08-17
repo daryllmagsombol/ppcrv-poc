@@ -21,7 +21,7 @@ export default function RootLayout({
   return (
     <html lang="en-PH" className={openSans.variable}>
       <body className="bg-bg text-title font-sans antialiased">
-        <header className="relative z-10 bg-surface shadow-header">
+        <header className="relative z-40 bg-surface shadow-header">
           <AppHeader />
         </header>
         {children}

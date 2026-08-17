@@ -185,7 +185,7 @@ function MapContent({
 
 export default function MapView(props: Readonly<MapViewProps>) {
   return (
-    <div className="h-80 overflow-hidden rounded-card">
+    <div className="relative z-0 h-80 overflow-hidden rounded-card">
       <MapContainer
         center={[12.8797, 121.774]}
         zoom={6}

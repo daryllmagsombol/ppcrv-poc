@@ -491,9 +491,12 @@ export default function ValidatePage() {
       </section>
 
       {data && (
-        <p className="mt-6 mb-3 text-sm text-body">
-          Showing {(data.page - 1) * data.limit + 1}–{Math.min(data.page * data.limit, data.total)} of {data.total.toLocaleString()} precincts
-        </p>
+        <>
+          <hr className="mt-10 border-t-[0.5px] border-border" />
+          <p className="mt-10 mb-6 text-lg text-title">
+            Showing {(data.page - 1) * data.limit + 1} to {Math.min(data.page * data.limit, data.total)} of {data.total.toLocaleString()} Precincts (Page {data.page} of {data.totalPages})
+          </p>
+        </>
       )}
 
       <div className="relative">
