@@ -34,6 +34,263 @@ interface PrecinctData {
   totalPages: number;
 }
 
+/* ------------------------------------------------------------------ */
+/* Design helpers (no nested ternaries; statuses map to tokens/classes) */
+/* ------------------------------------------------------------------ */
+
+// Status label shown in the table and mobile cards.
+function getStatusText(status: string): string {
+  if (status === 'Yes') return 'Validated';
+  if (status === 'Partial') return 'Partial';
+  return 'Not Validated';
+}
+
+// Plain text color for the table Status cell (design: badge-free text).
+function getStatusTextClass(status: string): string {
+  if (status === 'Yes') return 'text-green-700';
+  if (status === 'Partial') return 'text-amber-700';
+  return 'text-alert'; // exactly the alert token value
+}
+
+// Pill colors for the mobile cards (red-100 == the design's red pill bg).
+function getStatusPillClass(status: string): string {
+  if (status === 'Yes') return 'bg-green-100 text-green-700';
+  if (status === 'Partial') return 'bg-amber-100 text-amber-700';
+  return 'bg-red-100 text-alert';
+}
+
+type PageItem = { type: 'page'; page: number } | { type: 'ellipsis'; key: string };
+
+// Compact numbered page list: always shows first/last, windows around the
+// current page, and a keyed ellipsis for the gap (key derived from the next
+// page number, not an array index).
+function getPageItems(current: number, total: number): PageItem[] {
+  if (total <= 7) {
+    const items: PageItem[] = [];
+    for (let i = 1; i <= total; i += 1) {
+      items.push({ type: 'page', page: i });
+    }
+    return items;
+  }
+  const wanted = new Set([1, 2, current - 1, current, current + 1, total - 1, total]);
+  const pages = [...wanted].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+  const items: PageItem[] = [];
+  let prev = 0;
+  for (const p of pages) {
+    if (p - prev > 1) {
+      items.push({ type: 'ellipsis', key: `gap-${p}` });
+    }
+    items.push({ type: 'page', page: p });
+    prev = p;
+  }
+  return items;
+}
+
+/* ------------------------------------------------------------------ */
+/* Small icons (chevron 14×14 in body color; pagination arrows)          */
+/* ------------------------------------------------------------------ */
+
+function ChevronIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+      <path
+        d="M3.5 5.25L7 8.75l3.5-3.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ArrowLeftIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M10 3.5L5.5 8l4.5 4.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function ArrowRightIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M6 3.5L10.5 8 6 12.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Filter select — h-10, radius 6, 0.5 border, chevron, body value     */
+/* ------------------------------------------------------------------ */
+
+interface FilterSelectProps {
+  id: string;
+  label?: string;
+  ariaLabel?: string;
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  loading?: boolean;
+  placeholder: string;
+  children: React.ReactNode;
+}
+
+function FilterSelect({
+  id,
+  label,
+  ariaLabel,
+  value,
+  onChange,
+  disabled = false,
+  loading = false,
+  placeholder,
+  children,
+}: Readonly<FilterSelectProps>) {
+  return (
+    <div>
+      {label && (
+        <label htmlFor={id} className="mb-2 block text-base font-semibold text-body">
+          {label}
+        </label>
+      )}
+      <div className="relative">
+        <select
+          id={id}
+          aria-label={ariaLabel}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          disabled={disabled || loading}
+          className="h-10 w-full appearance-none rounded-input border-[0.5px] border-border bg-surface px-3 pr-9 text-sm font-medium text-body focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
+        >
+          <option value="">{loading ? 'Loading...' : placeholder}</option>
+          {children}
+        </select>
+        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-body">
+          <ChevronIcon />
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Mobile precinct card (rendered below md instead of the table)        */
+/* ------------------------------------------------------------------ */
+
+function PrecinctCard({ row }: Readonly<{ row: PrecinctRow }>) {
+  return (
+    <article className="mx-auto w-full max-w-[370px] rounded-card border-[0.5px] border-border bg-surface p-4 shadow-card">
+      <div className="flex items-start justify-between gap-3">
+        <span className="text-base font-medium text-body">Precinct ID</span>
+        <span className={`rounded-xl px-3 py-1 text-xs font-semibold ${getStatusPillClass(row.validation_status)}`}>
+          {getStatusText(row.validation_status)}
+        </span>
+      </div>
+      <p className="mt-1 text-2xl font-bold text-fieldValue">{row.acm_id}</p>
+
+      <div className="my-4 border-t-[0.5px] border-divider" />
+
+      <div className="grid grid-cols-2 gap-4">
+        <div>
+          <p className="text-base font-medium text-body">Clustered Precinct</p>
+          <p className="mt-1 text-base font-bold text-title">{row.clustered_prec}</p>
+          {row.pollplace && <p className="mt-0.5 text-sm text-body">{row.pollplace}</p>}
+        </div>
+        <div>
+          <p className="text-base font-medium text-body">Registered Voters</p>
+          <p className="mt-1 text-base font-bold tabular-nums text-title">
+            {row.registered_voters?.toLocaleString()}
+          </p>
+        </div>
+      </div>
+
+      <Link
+        href={`/validate/${encodeURIComponent(row.acm_id)}`}
+        className="mt-4 flex h-10 w-full items-center justify-center rounded-card border-2 border-primary text-base font-semibold text-primary hover:opacity-90"
+      >
+        View Details
+      </Link>
+    </article>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Pagination — 34×34 page pills + arrow icons                         */
+/* ------------------------------------------------------------------ */
+
+interface PaginationProps {
+  page: number;
+  totalPages: number;
+  onPageChange: (page: number) => void;
+  disabled?: boolean;
+}
+
+function Pagination({ page, totalPages, onPageChange, disabled = false }: Readonly<PaginationProps>) {
+  const items = getPageItems(page, totalPages);
+  return (
+    <nav className="mt-4 flex items-center justify-center gap-1.5" aria-label="Pagination">
+      <button
+        type="button"
+        onClick={() => onPageChange(Math.max(1, page - 1))}
+        disabled={page <= 1 || disabled}
+        aria-label="Previous page"
+        className="flex h-[34px] w-[34px] items-center justify-center rounded-input border border-border bg-surface text-primary hover:bg-zebra disabled:opacity-50"
+      >
+        <ArrowLeftIcon />
+      </button>
+      {items.map((item) =>
+        item.type === 'ellipsis' ? (
+          <span
+            key={item.key}
+            className="flex h-[34px] w-[34px] items-center justify-center text-sm text-body"
+          >
+            …
+          </span>
+        ) : (
+          <button
+            key={item.page}
+            type="button"
+            onClick={() => onPageChange(item.page)}
+            disabled={disabled}
+            aria-current={item.page === page ? 'page' : undefined}
+            className={`flex h-[34px] w-[34px] items-center justify-center rounded-input text-sm font-semibold ${
+              item.page === page ? 'bg-primary text-surface' : 'bg-surface text-primary hover:bg-zebra'
+            }`}
+          >
+            {item.page}
+          </button>
+        )
+      )}
+      <button
+        type="button"
+        onClick={() => onPageChange(Math.min(totalPages, page + 1))}
+        disabled={page >= totalPages || disabled}
+        aria-label="Next page"
+        className="flex h-[34px] w-[34px] items-center justify-center rounded-input border border-border bg-surface text-primary hover:bg-zebra disabled:opacity-50"
+      >
+        <ArrowRightIcon />
+      </button>
+    </nav>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Page                                                                 */
+/* ------------------------------------------------------------------ */
+
 export default function ValidatePage() {
   const [regions, setRegions] = useState<string[]>([]);
   const [provinces, setProvinces] = useState<string[]>([]);
@@ -45,8 +302,6 @@ export default function ValidatePage() {
   const [selectedMunicipality, setSelectedMunicipality] = useState('');
   const [selectedBarangay, setSelectedBarangay] = useState('');
   const [validatedFilter, setValidatedFilter] = useState('');
-  const [searchInput, setSearchInput] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
 
   const [loading, setLoading] = useState({
     regions: false,
@@ -68,13 +323,6 @@ export default function ValidatePage() {
       .catch(() => setRegions([]))
       .finally(() => setLoading(prev => ({ ...prev, regions: false })));
   }, []);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedSearch(searchInput);
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [searchInput]);
 
   useEffect(() => {
     if (!selectedRegion) { setProvinces([]); setSelectedProvince(''); return; }
@@ -108,7 +356,7 @@ export default function ValidatePage() {
 
   useEffect(() => {
     setPage(1);
-  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, validatedFilter, debouncedSearch]);
+  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, validatedFilter]);
 
   const fetchPrecincts = useCallback(async (currentPage: number) => {
     abortRef.current?.abort();
@@ -123,7 +371,6 @@ export default function ValidatePage() {
       if (selectedMunicipality) params.set('mun', selectedMunicipality);
       if (selectedBarangay) params.set('brgy', selectedBarangay);
       if (validatedFilter) params.set('validation_status', validatedFilter);
-      if (debouncedSearch) params.set('search', debouncedSearch);
       params.set('page', String(currentPage));
       params.set('limit', '50');
 
@@ -138,7 +385,7 @@ export default function ValidatePage() {
     } finally {
       if (!controller.signal.aborted) setLoadingData(false);
     }
-  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, validatedFilter, debouncedSearch]);
+  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, validatedFilter]);
 
   useEffect(() => {
     void fetchPrecincts(page);
@@ -146,148 +393,107 @@ export default function ValidatePage() {
 
   const totalPages = data?.totalPages || 0;
 
-  function getStatusBadge(status: string) {
-    if (status === 'Yes') {
-      return <span className="inline-block rounded bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-800">Validated</span>;
-    }
-    if (status === 'Partial') {
-      return <span className="inline-block rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">Partial</span>;
-    }
-    return <span className="inline-block rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">Not Scanned</span>;
-  }
-
   return (
-    <main className="mx-auto max-w-5xl px-4 py-8 md:px-32">
-      <h1 className="mb-6 text-4xl font-extrabold text-primary">
+    <main className="mx-auto w-full max-w-[1440px] px-4 pb-8 pt-10 md:px-8 lg:px-16 xl:px-32">
+      {/* §3.3 page title — Open Sans ExtraBold 40/54, primary. The 3px
+           active-nav underline lives in the header (design "Line 1"). */}
+      <h1 className="text-[32px] font-extrabold leading-[44px] text-primary md:text-[40px] md:leading-[54px]">
         Precinct Validation
       </h1>
 
-      <div className="mb-6 rounded-card border border-border bg-surface p-4 shadow-card">
-        <div className="mb-3">
-          <label htmlFor="search-precinct" className="mb-1 block text-sm font-medium text-body">
-            Search Precinct ID
-          </label>
-          <input
-            id="search-precinct"
-            type="text"
-            className="w-full h-10 rounded-input border border-border/80 bg-surface px-3 font-mono text-sm text-fieldValue placeholder:text-body"
-            placeholder="Type a precinct ID..."
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-          />
-        </div>
-        {/* Two-column on ≥sm, stacked on mobile */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div>
-            <label htmlFor="region-select" className="mb-1 block text-sm font-medium text-body">
-              Region
-            </label>
-            <select
+      {/* Filter card — full-width, radius 8, 0.5 border, card shadow */}
+      <section className="mt-6 rounded-card border-[0.5px] border-border bg-surface shadow-card">
+        <div className="p-4 md:p-6">
+          <h2 className="text-2xl font-bold text-title">Selection</h2>
+
+          {/* 2×2 dropdown grid (~559px columns on desktop, 16px gap) */}
+          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+            <FilterSelect
               id="region-select"
-              className="w-full h-10 rounded-input border border-border/80 bg-surface px-3 font-mono text-sm text-fieldValue disabled:opacity-50"
+              label="Region"
               value={selectedRegion}
-              onChange={(e) => {
-                setSelectedRegion(e.target.value);
+              onChange={(v) => {
+                setSelectedRegion(v);
                 setSelectedProvince('');
                 setSelectedMunicipality('');
                 setSelectedBarangay('');
               }}
               disabled={loading.regions}
+              placeholder="Select region"
             >
-              <option value="">{loading.regions ? 'Loading...' : 'All Regions'}</option>
               {regions.map(r => <option key={r} value={r}>{r}</option>)}
-            </select>
-          </div>
-          <div>
-            <label htmlFor="province-select" className="mb-1 block text-sm font-medium text-body">
-              Province
-            </label>
-            <select
+            </FilterSelect>
+            <FilterSelect
               id="province-select"
-              className="w-full h-10 rounded-input border border-border/80 bg-surface px-3 font-mono text-sm text-fieldValue disabled:opacity-50"
+              label="Province"
               value={selectedProvince}
-              onChange={(e) => {
-                setSelectedProvince(e.target.value);
+              onChange={(v) => {
+                setSelectedProvince(v);
                 setSelectedMunicipality('');
                 setSelectedBarangay('');
               }}
               disabled={!selectedRegion || loading.provinces}
+              placeholder="Select province"
             >
-              <option value="">{loading.provinces ? 'Loading...' : 'All Provinces'}</option>
               {provinces.map(p => <option key={p} value={p}>{p}</option>)}
-            </select>
-          </div>
-          <div>
-            <label htmlFor="municipality-select" className="mb-1 block text-sm font-medium text-body">
-              Municipality
-            </label>
-            <select
+            </FilterSelect>
+            <FilterSelect
               id="municipality-select"
-              className="w-full h-10 rounded-input border border-border/80 bg-surface px-3 font-mono text-sm text-fieldValue disabled:opacity-50"
+              label="Municipality"
               value={selectedMunicipality}
-              onChange={(e) => {
-                setSelectedMunicipality(e.target.value);
+              onChange={(v) => {
+                setSelectedMunicipality(v);
                 setSelectedBarangay('');
               }}
               disabled={!selectedProvince || loading.municipalities}
+              placeholder="Select municipality"
             >
-              <option value="">{loading.municipalities ? 'Loading...' : 'All Municipalities'}</option>
               {municipalities.map(m => <option key={m} value={m}>{m}</option>)}
-            </select>
-          </div>
-          <div>
-            <label htmlFor="barangay-select" className="mb-1 block text-sm font-medium text-body">
-              Barangay
-            </label>
-            <select
+            </FilterSelect>
+            <FilterSelect
               id="barangay-select"
-              className="w-full h-10 rounded-input border border-border/80 bg-surface px-3 font-mono text-sm text-fieldValue disabled:opacity-50"
+              label="Barangay"
               value={selectedBarangay}
-              onChange={(e) => setSelectedBarangay(e.target.value)}
+              onChange={setSelectedBarangay}
               disabled={!selectedMunicipality || loading.barangays}
+              placeholder="Select barangay"
             >
-              <option value="">{loading.barangays ? 'Loading...' : 'All Barangays'}</option>
               {barangays.map(b => <option key={b} value={b}>{b}</option>)}
-            </select>
+            </FilterSelect>
           </div>
-        </div>
 
-        <div className="mt-3 border-t border-divider pt-3">
-          {/* Group label for the filter chips — not a form control, so a span
-              (a <label> must be associated with a control per Web:S6853). */}
-          <span className="mb-1 block text-sm font-medium text-body">
-            Validation Status
-          </span>
-          <div className="flex flex-wrap gap-2">
-            {[
-              { value: '', label: 'All' },
-              { value: 'No', label: 'Not Scanned' },
-              { value: 'Partial', label: 'Partial' },
-              { value: 'Yes', label: 'Validated' },
-            ].map(opt => (
-              <button
-                key={opt.value}
-                onClick={() => setValidatedFilter(opt.value)}
-                className={`min-h-[40px] rounded-input border px-3 py-1 text-xs font-semibold uppercase tracking-wide transition-colors ${
-                  validatedFilter === opt.value
-                    ? 'border-primary bg-primary text-surface'
-                    : 'border-border bg-surface text-primary hover:bg-zebra'
-                }`}
+          {/* 0.5 divider, then Validation Status section */}
+          <div className="mt-5 border-t-[0.5px] border-border pt-5">
+            <h2 className="text-2xl font-bold text-title">Validation Status</h2>
+            <div className="mt-4">
+              <FilterSelect
+                id="status-select"
+                ariaLabel="Validation Status"
+                value={validatedFilter}
+                onChange={setValidatedFilter}
+                placeholder="Select validation status"
               >
-                {opt.label}
-              </button>
-            ))}
+                <option value="No">Not Validated</option>
+                <option value="Partial">Partial</option>
+                <option value="Yes">Validated</option>
+              </FilterSelect>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void fetchPrecincts(page)}
+              className="mt-4 h-10 w-full rounded-card border-2 border-primary bg-primary text-base font-semibold text-surface hover:opacity-90"
+            >
+              Apply
+            </button>
           </div>
         </div>
-      </div>
+      </section>
 
       {data && (
-        <div className="mb-3 text-sm text-body">
+        <p className="mt-6 mb-3 text-sm text-body">
           Showing {(data.page - 1) * data.limit + 1}–{Math.min(data.page * data.limit, data.total)} of {data.total.toLocaleString()} precincts
-          {data.totalPages > 1 && (
-            <span className="ml-2">(Page {data.page} of {data.totalPages})</span>
-          )}
-        </div>
+        </p>
       )}
 
       <div className="relative">
@@ -300,93 +506,85 @@ export default function ValidatePage() {
         )}
 
         {loadingData && !data && (
-          <div className="rounded-card border border-border bg-surface p-4 text-center text-sm text-body sm:p-8">
+          <div className="rounded-card border-[0.5px] border-border bg-surface p-4 text-center text-sm text-body shadow-card sm:p-8">
             Loading precincts...
           </div>
         )}
 
         {data?.rows.length === 0 && !loadingData && (
-          <div className="rounded-card border border-border bg-surface p-4 text-center text-sm text-body sm:p-8">
+          <div className="rounded-card border-[0.5px] border-border bg-surface p-4 text-center text-sm text-body shadow-card sm:p-8">
             No precincts found matching the selected filters.
           </div>
         )}
 
         {data && data.rows.length > 0 && (
           <div className={loadingData ? 'opacity-50' : ''}>
-            {/* 9-column table scrolls horizontally on mobile */}
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[960px] border-t-2 border-b-2 border-title">
-              <thead>
-                <tr className="text-left text-xs font-semibold uppercase tracking-widest text-title">
-                  <th className="px-3 py-3">Precinct ID</th>
-                  <th className="px-3 py-3">Region</th>
-                  <th className="px-3 py-3">Province</th>
-                  <th className="px-3 py-3">Municipality</th>
-                  <th className="px-3 py-3">Barangay</th>
-                  <th className="px-3 py-3">Polling Place</th>
-                  <th className="px-3 py-3">Clustered Precinct</th>
-                  <th className="px-3 py-3 text-right">Registered Voters</th>
-                  <th className="px-3 py-3 text-center">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.rows.map((row, i) => (
-                  <tr
-                    key={row.acm_id}
-                    className={`${i % 2 === 0 ? 'bg-surface' : 'bg-zebra'} cursor-pointer transition-colors hover:bg-zebra`}
-                    tabIndex={0}
-                    onClick={() => { globalThis.location.href = `/validate/${encodeURIComponent(row.acm_id)}`; }}
-                    onKeyDown={(e) => { if (e.key === 'Enter') globalThis.location.href = `/validate/${encodeURIComponent(row.acm_id)}`; }}
-                  >
-                    <td className="px-3 py-2 font-mono text-sm">
-                      <Link
-                        href={`/validate/${encodeURIComponent(row.acm_id)}`}
-                        className="text-primary hover:underline"
+            {/* Precinct cards — below md */}
+            <div className="space-y-4 md:hidden">
+              {data.rows.map(row => <PrecinctCard key={row.acm_id} row={row} />)}
+            </div>
+
+            {/* 8-column table — md and up */}
+            <div className="hidden overflow-x-auto md:block">
+              <div className="overflow-hidden rounded-card border-[0.5px] border-border bg-surface shadow-card">
+                <table className="w-full min-w-[960px] xl:min-w-0">
+                  <thead>
+                    <tr className="bg-primary text-left text-base font-medium text-surface">
+                      <th className="px-4 py-4">Precinct ID</th>
+                      <th className="px-4 py-4">Region</th>
+                      <th className="px-4 py-4">Province</th>
+                      <th className="px-4 py-4">Municipality</th>
+                      <th className="px-4 py-4">Barangay</th>
+                      <th className="px-4 py-4">Clustered Precinct</th>
+                      <th className="px-4 py-4 text-right">Registered Voters</th>
+                      <th className="px-4 py-4 text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.rows.map((row) => (
+                      <tr
+                        key={row.acm_id}
+                        className="cursor-pointer border-b-[0.5px] border-divider even:bg-zebra transition-colors hover:bg-zebra"
+                        tabIndex={0}
+                        onClick={() => { globalThis.location.href = `/validate/${encodeURIComponent(row.acm_id)}`; }}
+                        onKeyDown={(e) => { if (e.key === 'Enter') globalThis.location.href = `/validate/${encodeURIComponent(row.acm_id)}`; }}
                       >
-                        {row.acm_id}
-                      </Link>
-                    </td>
-                    <td className="px-3 py-2 text-sm">{row.reg_name}</td>
-                    <td className="px-3 py-2 text-sm">{row.prv_name}</td>
-                    <td className="px-3 py-2 text-sm">{row.mun_name}</td>
-                    <td className="px-3 py-2 text-sm">{row.brgy_name}</td>
-                    <td className="px-3 py-2 text-sm">{row.pollplace}</td>
-                    <td className="px-3 py-2 font-mono text-sm">{row.clustered_prec}</td>
-                    <td className="px-3 py-2 text-right font-mono text-sm tabular-nums">
-                      {row.registered_voters?.toLocaleString()}
-                    </td>
-                    <td className="px-3 py-2 text-center">
-                      {getStatusBadge(row.validation_status)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                        <td className="px-4 py-4">
+                          <Link
+                            href={`/validate/${encodeURIComponent(row.acm_id)}`}
+                            className="text-base font-semibold text-primary hover:underline"
+                          >
+                            {row.acm_id}
+                          </Link>
+                        </td>
+                        <td className="px-4 py-4 text-base font-semibold text-body">{row.reg_name}</td>
+                        <td className="px-4 py-4 text-base font-semibold text-body">{row.prv_name}</td>
+                        <td className="px-4 py-4 text-base font-semibold text-body">{row.mun_name}</td>
+                        <td className="px-4 py-4 text-base font-semibold text-body">{row.brgy_name}</td>
+                        <td className="px-4 py-4 text-base font-semibold text-body">{row.clustered_prec}</td>
+                        <td className="px-4 py-4 text-right text-base font-semibold tabular-nums text-body">
+                          {row.registered_voters?.toLocaleString()}
+                        </td>
+                        <td className={`px-4 py-4 text-right text-base font-semibold ${getStatusTextClass(row.validation_status)}`}>
+                          {getStatusText(row.validation_status)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}
       </div>
 
       {totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-center gap-4">
-          <button
-            onClick={() => setPage(p => Math.max(1, p - 1))}
-            disabled={page <= 1 || loadingData}
-            className="min-h-[40px] rounded-card border-2 border-primary bg-primary px-4 py-2 text-xs font-semibold text-surface hover:opacity-90 disabled:opacity-50"
-          >
-            Previous
-          </button>
-          <span className="font-mono text-sm text-title">
-            Page {page} of {totalPages}
-          </span>
-          <button
-            onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-            disabled={page >= totalPages || loadingData}
-            className="min-h-[40px] rounded-card border-2 border-primary bg-primary px-4 py-2 text-xs font-semibold text-surface hover:opacity-90 disabled:opacity-50"
-          >
-            Next
-          </button>
-        </div>
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          disabled={loadingData}
+        />
       )}
     </main>
   );

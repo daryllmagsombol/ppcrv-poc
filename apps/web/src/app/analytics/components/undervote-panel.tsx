@@ -7,11 +7,73 @@ interface UndervotePanelProps {
   loading: boolean;
 }
 
+interface StatCardData {
+  key: string;
+  label: string;
+  value: string;
+  valueColor: string;
+  sub?: string;
+  subColor?: string;
+}
+
 function formatNum(n: number): string {
   if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B`;
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
   return n.toLocaleString();
+}
+
+function formatPct(n: number): string {
+  const rounded = Math.round(n * 10) / 10;
+  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`;
+}
+
+function computeEfficiency(data: UndervoteResponse): string {
+  const effectiveVotes = data.totalVotes - data.totalUndervotes;
+  if (effectiveVotes <= 0) return 'N/A';
+  return `${(data.totalVotes / effectiveVotes).toFixed(1)}x`;
+}
+
+function computeCombinedRate(data: UndervoteResponse): string {
+  if (data.totalVotes <= 0) return 'N/A';
+  const rate = ((data.totalUndervotes + data.totalOvervotes) / data.totalVotes) * 100;
+  return formatPct(rate);
+}
+
+function buildStats(data: UndervoteResponse): StatCardData[] {
+  return [
+    { key: 'total-votes', label: 'Total Votes Cast', value: formatNum(data.totalVotes), valueColor: 'text-title' },
+    {
+      key: 'under-votes',
+      label: 'Under Votes',
+      value: formatNum(data.totalUndervotes),
+      valueColor: 'text-overvote',
+      sub: formatPct(data.undervoteRate),
+      subColor: 'text-overvote',
+    },
+    {
+      key: 'over-votes',
+      label: 'Over Votes',
+      value: formatNum(data.totalOvervotes),
+      valueColor: 'text-alert',
+      sub: formatPct(data.overvoteRate),
+      subColor: 'text-alert',
+    },
+    { key: 'vote-efficiency', label: 'Vote Efficiency', value: computeEfficiency(data), valueColor: 'text-efficiency' },
+    { key: 'combined-rate', label: 'Combined Rate', value: computeCombinedRate(data), valueColor: 'text-combined' },
+  ];
+}
+
+function StatCard({ stat }: Readonly<{ stat: StatCardData }>) {
+  return (
+    <div className="rounded-card bg-statBg px-4 py-4 text-center">
+      <div className={`text-[36px] font-bold leading-[44px] ${stat.valueColor}`}>{stat.value}</div>
+      <div className="mt-1 text-sm font-medium text-soft">{stat.label}</div>
+      {stat.sub && (
+        <div className={`text-sm font-semibold ${stat.subColor}`}>{stat.sub}</div>
+      )}
+    </div>
+  );
 }
 
 export default function UndervotePanel({ data, loading }: Readonly<UndervotePanelProps>) {
@@ -35,65 +97,13 @@ export default function UndervotePanel({ data, loading }: Readonly<UndervotePane
     );
   }
 
-  const isOvervoteHigh = data.overvoteRate > 0.5;
-  const efficiency = data.undervoteRate > 0
-    ? `${(data.totalVotes / (data.totalVotes - data.totalUndervotes)).toFixed(1)}x`
-    : 'N/A';
-  const combinedRate = data.totalVotes > 0
-    ? ((data.totalUndervotes + data.totalOvervotes) / data.totalVotes * 100).toFixed(1)
-    : 'N/A';
+  const stats = buildStats(data);
 
   return (
-    <div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <StatCard label="Total Votes Cast" value={formatNum(data.totalVotes)} color="text-title" />
-        <StatCard
-          label="Undervotes"
-          value={formatNum(data.totalUndervotes)}
-          color="text-amber-600"
-          sub={`${data.undervoteRate}%`}
-          subColor="text-amber-500"
-        />
-        <StatCard
-          label="Overvotes"
-          value={formatNum(data.totalOvervotes)}
-          color={isOvervoteHigh ? 'text-red-600' : 'text-body'}
-          sub={`${data.overvoteRate}%${isOvervoteHigh ? ' ⚠' : ''}`}
-          subColor={isOvervoteHigh ? 'text-red-500' : 'text-legend'}
-        />
-        <StatCard label="Vote Efficiency" value={efficiency} color="text-green-600" />
-        <StatCard label="Combined Rate" value={`${combinedRate}%`} color="text-purple-600" />
-      </div>
-
-      {isOvervoteHigh && (
-        <div className="mt-3 rounded bg-red-50 p-2 text-xs text-red-700">
-          Overvote rate exceeds 0.5% threshold — may indicate election integrity concern
-        </div>
-      )}
-    </div>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  color,
-  sub,
-  subColor,
-}: Readonly<{
-  label: string;
-  value: string;
-  color: string;
-  sub?: string;
-  subColor?: string;
-}>) {
-  return (
-    <div className="rounded-card bg-zebra px-2 py-3 text-center">
-      <div className={`text-lg font-bold leading-tight ${color}`}>{value}</div>
-      <div className="mt-0.5 text-[11px] leading-tight text-body">{label}</div>
-      {sub && (
-        <div className={`mt-0.5 text-[11px] font-medium ${subColor || 'text-legend'}`}>{sub}</div>
-      )}
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
+      {stats.map(stat => (
+        <StatCard key={stat.key} stat={stat} />
+      ))}
     </div>
   );
 }

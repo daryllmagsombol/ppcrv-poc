@@ -33,52 +33,138 @@ function getNavItems(isVolunteer: boolean, isAdmin: boolean): NavItem[] {
   ];
 }
 
-// Active tab: 3px underline in `title`, exact pathname match only (§5.1).
-// Inactive links keep the same 3px transparent border so the layout doesn't shift.
-function getNavLinkClass(href: string, pathname: string): string {
+// Active tab: 3px underline at the bottom edge of the nav bar, exact pathname
+// match only (§5.1). Inactive links keep the same 3px transparent border so
+// the layout doesn't shift. Desktop nav items stretch to the full header
+// height so the border sits flush with the header bottom; the mobile menu
+// uses a plain bottom border under each stacked link.
+function getNavLinkClass(href: string, pathname: string, mobile = false): string {
   const isActive = pathname === href;
-  const underlineColor = isActive ? 'border-title' : 'border-transparent';
-  return `font-semibold text-base text-title border-b-[3px] pb-1 ${underlineColor}`;
+  // border-b-title sets ONLY the bottom border color (avoids conflict with
+  // border-transparent which sets all four sides and wins the cascade).
+  const barColor = isActive ? 'border-b-title' : 'border-b-transparent';
+  if (mobile) {
+    return `font-semibold text-base text-title border-b-[3px] ${barColor} pb-1`;
+  }
+  return `h-full flex items-center font-semibold text-base text-title border-b-[3px] ${barColor}`;
 }
 
-// 36×36 rounded-square logo placeholder (§5.1) + Arial Black wordmark.
-// No logo image exists in apps/web/public, so the mark renders "PPCRV"
-// initials on `primary` (placeholder for the Figma logo image).
-function LogoLink() {
+// Logo block: actual PPCRV logo mark (§5.1) + Arial Black wordmark.
+// `compact` renders the mobile variant (34×34 mark, 24px wordmark).
+function LogoLink({ compact = false }: Readonly<{ compact?: boolean }>) {
+  const markClass = compact ? 'h-[34px] w-[34px]' : 'h-9 w-9';
+  const wordmarkClass = compact
+    ? 'text-2xl leading-[33px]'
+    : 'text-[28px] leading-[39px]';
   return (
     <Link href="/" aria-label="PPCRV home" className="flex items-center gap-1">
-      <span className="flex h-9 w-9 items-center justify-center rounded-card bg-primary">
-        <span className="font-display text-[10px] leading-none text-white">PPCRV</span>
-      </span>
-      <span className="font-display text-[28px] leading-[39px] text-logo">PPCRV</span>
+      {/* eslint-disable-next-line @next/next/no-img-element -- static logo asset in public/ */}
+      <img
+        src="/ppcrv-logo.png"
+        alt=""
+        aria-hidden="true"
+        className={`${markClass} shrink-0 object-contain`}
+      />
+      <span className={`font-display ${wordmarkClass} text-logo`}>PPCRV</span>
     </Link>
+  );
+}
+
+// 20×20 user glyph (§5.1 right zone): 2px stroke in `primary`.
+function UserIcon() {
+  return (
+    <svg
+      width="20"
+      height="20"
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      className="shrink-0 stroke-primary"
+    >
+      <circle cx="10" cy="6.5" r="3.5" strokeWidth="2" />
+      <path
+        d="M3.75 16.5c.9-2.8 3.4-4.25 6.25-4.25s5.35 1.45 6.25 4.25"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+// 24×24 logout glyph (1.5px stroke). Inherits color from the button text.
+function LogoutIcon() {
+  return (
+    <svg
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className="stroke-current"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <polyline points="16 17 21 12 16 7" />
+      <line x1="21" y1="12" x2="9" y2="12" />
+    </svg>
+  );
+}
+
+// 24×24 login glyph (1.5px stroke). Inherits color from the button text.
+function LoginIcon() {
+  return (
+    <svg
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className="stroke-current"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+      <polyline points="10 17 15 12 10 7" />
+      <line x1="15" y1="12" x2="3" y2="12" />
+    </svg>
   );
 }
 
 function RoleChip({ user }: Readonly<{ user: SafeUser }>) {
   return (
     <div className="flex items-center gap-1">
+      <UserIcon />
       <span className="font-bold text-sm text-primary">{user.username}</span>
-      <span className="font-medium text-sm text-body"> ({user.role})</span>
+      <span className="font-medium text-sm text-border"> ({user.role})</span>
     </div>
   );
 }
 
+// 40px CTA button: fill + 2px `primary` border, logout icon + label.
 function LogoutButton({ onClick }: Readonly<{ onClick: () => void }>) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="bg-primary border-2 border-primary text-white text-xs font-semibold rounded-card px-3 py-1.5 hover:opacity-90"
+      className="flex h-10 items-center gap-2 rounded-card border-2 border-primary bg-primary px-4 text-sm font-semibold text-white hover:opacity-90"
     >
+      <LogoutIcon />
       Logout
     </button>
   );
 }
 
+// Guest CTA: same button treatment as Logout, fixed 93×40 per design.
 function LoginLink() {
   return (
-    <Link href="/login" className="text-sm text-primary hover:underline">
+    <Link
+      href="/login"
+      className="flex h-10 w-[93px] items-center justify-center gap-2 rounded-card border-2 border-primary bg-primary text-sm font-semibold text-white hover:opacity-90"
+    >
+      <LoginIcon />
       Login
     </Link>
   );
@@ -192,7 +278,7 @@ function MobileMenu({
             <Link
               key={item.href}
               href={item.href}
-              className={getNavLinkClass(item.href, pathname)}
+              className={getNavLinkClass(item.href, pathname, true)}
             >
               {item.label}
             </Link>
@@ -258,11 +344,58 @@ export default function AppHeader() {
 
   return (
     <>
-      <div className="flex h-[76px] items-center gap-8 px-4 md:px-32">
+      {/* Mobile header: 52px tall, hamburger left, logo centered (§5.1 mobile) */}
+      <div className="relative flex h-[52px] items-center px-6 md:hidden">
+        <button
+          type="button"
+          onClick={() => setMenuOpen(true)}
+          aria-label="Open menu"
+          aria-expanded={menuOpen}
+          aria-controls="mobile-menu"
+          className="flex h-5 w-5 items-center justify-center text-primary"
+        >
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <line
+              x1="2"
+              y1="5"
+              x2="18"
+              y2="5"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+            <line
+              x1="2"
+              y1="10"
+              x2="18"
+              y2="10"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+            <line
+              x1="2"
+              y1="15"
+              x2="18"
+              y2="15"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+          </svg>
+        </button>
+        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+          <LogoLink compact />
+        </div>
+      </div>
+
+      {/* Desktop header: 76px tall, logo left, nav center, auth right (§5.1) */}
+      <div className="hidden h-[76px] items-center gap-8 px-32 md:flex">
         <LogoLink />
 
-        {/* Center: nav links (§5.1) */}
-        <nav className="hidden items-center gap-6 md:flex" aria-label="Primary">
+        {/* Center: nav links — stretch full header height so the active
+             underline sits flush on the bottom edge (§5.1) */}
+        <nav className="flex h-full items-stretch gap-6" aria-label="Primary">
           {getNavItems(isVolunteer, isAdmin).map((item) => (
             <Link
               key={item.href}
@@ -275,49 +408,9 @@ export default function AppHeader() {
         </nav>
 
         {/* Right: role chip + CTA (§5.1) */}
-        <div className="ml-auto hidden items-center gap-4 md:flex">
+        <div className="ml-auto flex items-center gap-4">
           <AuthControls user={user} onLogout={onLogout} />
         </div>
-
-        {/* Mobile: hamburger (§5.7) */}
-        <button
-          type="button"
-          onClick={() => setMenuOpen(true)}
-          aria-label="Open menu"
-          aria-expanded={menuOpen}
-          aria-controls="mobile-menu"
-          className="ml-auto text-title md:hidden"
-        >
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <line
-              x1="3"
-              y1="6"
-              x2="21"
-              y2="6"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-            <line
-              x1="3"
-              y1="12"
-              x2="21"
-              y2="12"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-            <line
-              x1="3"
-              y1="18"
-              x2="21"
-              y2="18"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
       </div>
 
       <MobileMenu

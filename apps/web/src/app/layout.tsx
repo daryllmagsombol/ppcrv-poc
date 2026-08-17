@@ -20,8 +20,8 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en-PH" className={openSans.variable}>
-      <body className="bg-surface text-title font-sans antialiased">
-        <header className="bg-surface shadow-header">
+      <body className="bg-bg text-title font-sans antialiased">
+        <header className="relative z-10 bg-surface shadow-header">
           <AppHeader />
         </header>
         {children}
