@@ -234,7 +234,7 @@ resource "aws_ecs_task_definition" "api" {
             # this the API falls back to contest_code as the display name.
             { name = "CONTEST_NAMES_PATH", value = "/app/data/contest-names.json" },
           ],
-          local.enable_efs ? [{ name = "PARQUET_BASE_PATH", value = var.parquet_base_path }] : []
+          local.enable_efs ? [{ name = "PARQUET_BASE_PATH", value = "${var.parquet_base_path}/current" }] : []
         )
 
         secrets = [
