@@ -22,16 +22,20 @@ interface PageItem {
   value: number | 'ellipsis';
 }
 
-function getSegmentClass(isActive: boolean): string {
-  return isActive
-    ? 'flex-1 rounded-input bg-primary text-sm font-semibold text-white'
-    : 'flex-1 rounded-input border border-border bg-surface text-sm font-semibold text-fieldValue hover:border-primary hover:text-primary';
+function getActiveSegmentClass(): string {
+  return 'flex-1 rounded-input bg-primary text-sm font-semibold text-white';
 }
 
-function getPageButtonClass(active: boolean): string {
-  return active
-    ? 'flex h-[34px] w-[34px] items-center justify-center rounded-input bg-primary text-sm font-semibold text-white'
-    : 'flex h-[34px] w-[34px] items-center justify-center rounded-input bg-surface text-sm font-semibold text-primary';
+function getInactiveSegmentClass(): string {
+  return 'flex-1 rounded-input border border-border bg-surface text-sm font-semibold text-fieldValue hover:border-primary hover:text-primary';
+}
+
+function getActivePageButtonClass(): string {
+  return 'flex h-[34px] w-[34px] items-center justify-center rounded-input bg-primary text-sm font-semibold text-white';
+}
+
+function getInactivePageButtonClass(): string {
+  return 'flex h-[34px] w-[34px] items-center justify-center rounded-input bg-surface text-sm font-semibold text-primary';
 }
 
 // Windowed page list: first/last page always shown, current page with one
@@ -137,9 +141,8 @@ export default function VoteShareChart({ data, loading }: Readonly<VoteShareChar
       </p>
 
       {/* Bar / Pie segmented toggle */}
-      <div
+      <fieldset
         className="mb-4 flex h-10 w-full rounded-card bg-surface p-1 sm:w-60"
-        role="group"
         aria-label="Chart display"
       >
         {(['bar', 'pie'] as const).map(type => (
@@ -148,12 +151,12 @@ export default function VoteShareChart({ data, loading }: Readonly<VoteShareChar
             type="button"
             onClick={() => setChartType(type)}
             aria-pressed={chartType === type}
-            className={getSegmentClass(chartType === type)}
+            className={chartType === type ? getActiveSegmentClass() : getInactiveSegmentClass()}
           >
             {type === 'bar' ? 'Bar' : 'Pie'}
           </button>
         ))}
-      </div>
+      </fieldset>
 
       <div className="h-64">
         {chartType === 'bar' ? (
@@ -225,7 +228,7 @@ export default function VoteShareChart({ data, loading }: Readonly<VoteShareChar
                 type="button"
                 onClick={() => setPage(pageNumber)}
                 aria-current={pageNumber === page ? 'page' : undefined}
-                className={getPageButtonClass(pageNumber === page)}
+                className={pageNumber === page ? getActivePageButtonClass() : getInactivePageButtonClass()}
               >
                 {pageNumber}
               </button>
