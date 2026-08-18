@@ -84,3 +84,45 @@ resource "aws_iam_role_policy" "ecr_push" {
   role   = aws_iam_role.github_actions_push.id
   policy = data.aws_iam_policy_document.ecr_push.json
 }
+
+# ------------------------------------------------------------------
+# Deploy role — assumes via OIDC ONLY from the protected GitHub Environment
+# (github_deploy_environment, e.g. "prod"), which has required reviewers.
+# Runs `terraform apply` on merge to master, so it needs broad write access
+# across the whole stack (ECS, ALB, VPC, RDS, ElastiCache, EFS, S3, IAM, KMS,
+# Lambda, Glue, SNS/SQS, CloudFront, SSM). AdministratorAccess is accepted
+# rather than a brittle least-privilege policy; the mitigation is the strict
+# Environment approval gate + master branch protection, NOT IAM scoping.
+# ------------------------------------------------------------------
+data "aws_iam_policy_document" "deploy_assume" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    # Tightened vs the push role: only workflows running inside the protected
+    # GitHub Environment can assume (sub claim carries :environment:<name>).
+    condition {
+      test     = "StringLike"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${var.github_repo_full_name}:environment:${var.github_deploy_environment}"]
+    }
+    condition {
+      test     = "StringLike"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com", "https://github.com/${var.github_repo_full_name}"]
+    }
+  }
+}
+
+resource "aws_iam_role" "github_actions_deploy" {
+  name               = "${local.name_prefix}-github-actions-deploy"
+  assume_role_policy = data.aws_iam_policy_document.deploy_assume.json
+  tags               = merge(var.tags, { Name = "${local.name_prefix}-github-actions-deploy" })
+}
+
+resource "aws_iam_role_policy_attachment" "github_actions_deploy_admin" {
+  role       = aws_iam_role.github_actions_deploy.name
+  policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
+}
