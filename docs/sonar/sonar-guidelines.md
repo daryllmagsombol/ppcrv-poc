@@ -623,6 +623,49 @@ const items: NavItem[] = [
 ];
 ```
 
+### Avoid `role="group"` — use semantic grouping elements
+
+**Rule:** `Web:S1082` / `accessibility` — `Use <details>, <fieldset>, <optgroup>, or <address> instead of the "group" role to ensure accessibility across all devices`
+
+**Detection:** A `<div role="group">` (or any element with `role="group"`) used to group related controls
+
+**Fix — replace the generic ARIA role with the semantic HTML element that carries the grouping natively:**
+```tsx
+// ❌ Wrong — generic div with ARIA group role
+<div role="group" aria-label="Chart display">
+  <button aria-pressed={isBar}>Bar</button>
+  <button aria-pressed={!isBar}>Pie</button>
+</div>
+
+// ✅ Correct — fieldset is the semantic group for related controls
+<fieldset aria-label="Chart display">
+  <button aria-pressed={isBar}>Bar</button>
+  <button aria-pressed={!isBar}>Pie</button>
+</fieldset>
+```
+
+Use `<fieldset>` for groups of form controls/buttons, `<details>` for disclosure groups, `<optgroup>` inside `<select>`, and `<address>` for contact info — each conveys the grouping to assistive tech without an explicit ARIA role.
+
+### Useless assignment / unused variable
+
+**Rule:** `cwe:570` / `unused` — `Remove this useless assignment to variable "X"`
+
+**Detection:** A variable is assigned but never read (or its value is overwritten before use)
+
+**Fix — delete the dead assignment; keep only what is consumed:**
+```typescript
+// ❌ Wrong — firstContest is never read
+const contests = results?.contests ?? [];
+const firstContest = contests.length > 0 ? contests[0] : null;
+const showEmptyState = !loading && contests.length === 0;
+
+// ✅ Correct — only keep the values that are used
+const contests = results?.contests ?? [];
+const showEmptyState = !loading && contests.length === 0;
+```
+
+If the variable was intended for future use, either wire it up or remove it until needed — dead code still triggers the quality gate.
+
 ---
 
 ## Quality Gate Checklist

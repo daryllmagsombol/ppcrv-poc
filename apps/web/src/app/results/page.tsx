@@ -3,7 +3,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { SelectionPanel } from './components/selection-panel';
 import { ResultsTable } from './components/results-table';
-import { BreadcrumbNav } from './components/breadcrumb-nav';
 
 function getApiUrl(): string {
   return (process.env.NEXT_PUBLIC_API_URL || '') + '/api';
@@ -80,7 +79,6 @@ export default function ResultsPage() {
   }, []);
 
   const contests = results?.contests ?? [];
-  const firstContest = contests.length > 0 ? contests[0] : null;
   const showEmptyState = !loading && contests.length === 0;
 
   return (

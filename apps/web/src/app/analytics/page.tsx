@@ -35,7 +35,8 @@ function getLoadedCountLabel(
     count = cities;
     noun = 'city';
   }
-  return `${count} ${count === 1 ? noun : `${noun}s`} loaded`;
+  const pluralNoun = noun + 's';
+  return `${count} ${count === 1 ? noun : pluralNoun} loaded`;
 }
 
 export default function AnalyticsPage() {

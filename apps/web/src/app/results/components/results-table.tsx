@@ -105,7 +105,7 @@ function ContestTable({ contest, positions }: Readonly<{ contest: ContestGroup; 
   const safePage = Math.min(page, totalPages);
   const start = (safePage - 1) * ROWS_PER_PAGE;
   const pageCandidates = contest.candidates.slice(start, start + ROWS_PER_PAGE);
-  const shownCount = positions != null ? Math.min(contest.candidates.length, positions) : contest.candidates.length;
+  const shownCount = positions == null ? contest.candidates.length : Math.min(contest.candidates.length, positions);
   const totalPositions = positions ?? contest.candidates.length;
 
   return (
