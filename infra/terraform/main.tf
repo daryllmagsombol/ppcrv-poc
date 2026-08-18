@@ -95,7 +95,7 @@ module "fargate_api" {
 
   cluster_name  = "${var.project}-${var.environment}"
   desired_count = var.api_desired_count
-  image_tag     = var.image_tag
+  image_tag     = data.aws_ssm_parameter.api_image_tag.insecure_value
   ecr_api_uri   = module.ecr.repository_uris["api"]
   ecr_reset_uri = module.ecr.repository_uris["reset"]
 
@@ -158,7 +158,7 @@ module "fargate_web" {
 
   cluster_name  = module.fargate_api.ecs_cluster_name
   desired_count = var.web_desired_count
-  web_image_tag = var.web_image_tag
+  web_image_tag = data.aws_ssm_parameter.web_image_tag.insecure_value
   ecr_web_uri   = module.ecr.repository_uris["web"]
 
   private_subnet_ids = module.vpc.private_subnet_ids
@@ -230,7 +230,7 @@ module "fargate_etl" {
   region      = var.region
 
   cluster_name  = module.fargate_api.ecs_cluster_name
-  etl_image_tag = var.etl_image_tag
+  etl_image_tag = data.aws_ssm_parameter.etl_image_tag.insecure_value
   ecr_etl_uri   = module.ecr.repository_uris["etl"]
 
   efs_file_system_id  = module.efs.fs_id
@@ -307,7 +307,7 @@ module "load_ref_task" {
   environment = var.environment
   region      = var.region
 
-  etl_image_tag = var.etl_image_tag
+  etl_image_tag = data.aws_ssm_parameter.etl_image_tag.insecure_value
   ecr_etl_uri   = module.ecr.repository_uris["etl"]
 
   aurora_endpoint = module.aurora.cluster_endpoint
