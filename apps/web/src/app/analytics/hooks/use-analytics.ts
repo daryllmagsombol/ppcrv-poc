@@ -3,8 +3,9 @@
 import { useState, useCallback, useEffect } from 'react';
 import { RegionStatus, ProvinceStatus, CityStatus, VoteShareResponse, UndervoteResponse, GeoSelection, ContestItem } from '../types';
 
-const API = '/api/analytics';
-const CONTESTS_API = '/api/contests';
+const API_ORIGIN = process.env.NEXT_PUBLIC_API_URL || '';
+const API = API_ORIGIN + '/api/analytics';
+const CONTESTS_API = API_ORIGIN + '/api/contests';
 
 export function useAnalytics() {
   const [geoLoading, setGeoLoading] = useState(false);

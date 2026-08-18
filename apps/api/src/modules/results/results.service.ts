@@ -59,7 +59,9 @@ export class ResultsService {
       path.resolve(__dirname, '..', '..', '..', '..', '..', 'apps', 'etl', 'output');
 
     try {
-      const namesPath = path.resolve(__dirname, '..', '..', '..', '..', '..', 'data', 'contest-names.json');
+      const namesPath =
+        process.env.CONTEST_NAMES_PATH ||
+        path.resolve(__dirname, '..', '..', '..', '..', '..', 'data', 'contest-names.json');
       this.contestNames = JSON.parse(fs.readFileSync(namesPath, 'utf-8'));
     } catch {
       console.warn('contest-names.json not found, falling back to contest_code as name');

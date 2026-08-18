@@ -52,6 +52,8 @@ function diffColorClass(diff: number): string {
   return '';
 }
 
+const API = process.env.NEXT_PUBLIC_API_URL || '';
+
 export default function PrecinctDetailPage() {
   const params = useParams();
   const precinctId = params.precinctId as string;
@@ -65,7 +67,7 @@ export default function PrecinctDetailPage() {
     setLoading(true);
     setError(null);
 
-    fetch(`/api/scan/precinct/${encodeURIComponent(precinctId)}/records`, {
+    fetch(`${API}/api/scan/precinct/${encodeURIComponent(precinctId)}/records`, {
       signal: controller.signal,
     })
       .then(async (res) => {

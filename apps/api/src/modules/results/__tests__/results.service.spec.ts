@@ -1,5 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException } from '@nestjs/common';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { ResultsService } from '../results.service';
 
 describe('ResultsService', () => {
@@ -21,6 +24,28 @@ describe('ResultsService', () => {
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  describe('contestNames', () => {
+    it('loads contest names from the bundled data file', () => {
+      expect((service as any).contestNames['00399000']).toBe('SENATOR OF PHILIPPINES');
+    });
+
+    it('prefers CONTEST_NAMES_PATH when set', async () => {
+      const tmpPath = path.join(os.tmpdir(), `contest-names-${Date.now()}.json`);
+      fs.writeFileSync(tmpPath, JSON.stringify({ '12345678': 'TEST CONTEST' }));
+      process.env.CONTEST_NAMES_PATH = tmpPath;
+      try {
+        const module = await Test.createTestingModule({
+          providers: [ResultsService],
+        }).compile();
+        const svc = module.get<ResultsService>(ResultsService);
+        expect((svc as any).contestNames['12345678']).toBe('TEST CONTEST');
+      } finally {
+        delete process.env.CONTEST_NAMES_PATH;
+        fs.unlinkSync(tmpPath);
+      }
+    });
   });
 
   describe('categoryFromCode', () => {

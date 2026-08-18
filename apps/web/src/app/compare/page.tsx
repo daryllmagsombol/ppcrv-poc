@@ -7,7 +7,7 @@ import { CategoryProgress } from './components/category-progress';
 import { ComparisonView } from './components/comparison-view';
 
 function getApiUrl(): string {
-  return '/api';
+  return (process.env.NEXT_PUBLIC_API_URL || '') + '/api';
 }
 const API_URL = getApiUrl();
 

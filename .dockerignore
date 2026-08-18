@@ -1,0 +1,55 @@
+# Build context is repo root for apps/api/Dockerfile.
+# Exclude everything not needed by the Dockerfile's COPY layers to keep
+# the context small and the build cache effective.
+
+# VCS / metadata
+.git
+.gitignore
+.gitattributes
+
+# Host node artifacts (Dockerfile runs its own pnpm install)
+node_modules
+**/node_modules
+coverage
+**/coverage
+dist
+**/dist
+.turbo
+**/.turbo
+.next
+**/.next
+*.tsbuildinfo
+
+# Docs / samples / infra (not needed by the API image)
+docs
+sample-csv
+infra
+README.md
+AGENTS.md
+**/*.md
+
+# Secrets / local env (never ship)
+.env
+.env.*
+**/.env
+**/.env.*
+certs
+**/certs
+# Reference data dirs — contest-names.json (public election ref) is bundled
+# into the API image; everything else under data/ stays out.
+data/*
+**/data/*
+!data/contest-names.json
+
+# Tests
+**/__tests__
+**/*.spec.ts
+**/*.unit.spec.ts
+
+# IDE / OS
+.commandcode
+.DS_Store
+*.swp
+*.s
+superpowers
+.superpowers

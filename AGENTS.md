@@ -33,3 +33,12 @@ When the user asks you to fix SonarQube quality gate issues:
 - Frontend (`apps/web/**`) excluded from Sonar coverage (no test framework)
 - Bootstrap files (`main.ts`, `app.module.ts`, `*.module.ts`) excluded from coverage
   via `coveragePathIgnorePatterns` in jest config
+
+## AWS Tooling
+
+For any AWS-related task (infrastructure, services, IAM, deployment), prefer the `aws` MCP server tools (configured in `opencode.jsonc`) over guessing at AWS APIs:
+
+- Use the `aws` MCP doc-search tool before writing AWS resource configurations, so you reference current API behavior rather than training-cutoff knowledge.
+- Use the `aws` MCP CLI execution tool to verify resources/state in the `ap-southeast-1` account when a read would confirm a plan (e.g., check whether a resource already exists before declaring `terraform apply` will create it).
+- Never write AWS SDK calls or Terraform resources for services newer than your training cutoff (e.g., Aurora Serverless v2 specifics, S3 Tables, Bedrock AgentCore) without first fetching current docs via the `aws` MCP.
+- Keep secrets in SSM Parameter Store (SecureString, KMS-encrypted) — never hardcode credentials or the `ChangeMeNow!2026` literal in Terraform, Dockerfiles, or env files committed to the repo.
