@@ -410,6 +410,7 @@ module "github_oidc_ecr_push" {
   ecr_repo_arns = [
     module.ecr.repository_arns["etl"],
     module.ecr.repository_arns["api"],
+    module.ecr.repository_arns["web"],
   ]
 
   depends_on = [module.ecr]
