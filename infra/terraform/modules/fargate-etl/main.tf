@@ -272,12 +272,18 @@ resource "aws_ecs_task_definition" "etl" {
         { name = "AWS_DEFAULT_REGION", value = var.region },
         # DuckDB knobs: Fargate ephemeral SSD is ~30x lower latency than EFS
         # for DuckDB spill; /tmp is per-task ephemeral (~30GB free) and needs
-        # no cleanup. threads=2 matches the USE.md local-dev benchmark (the
-        # 24M-row barangay GROUP BY OOM'd at 4 threads under the 6GB limit).
+        # no cleanup. DUCKDB_WRITE_THREADS=1 makes the Hive-partitioned COPY
+        # emit one Parquet file per contest_code partition (DuckDB writes one
+        # file per thread per directory). DUCKDB_PARTITIONED_WRITE_MAX_OPEN_FILES
+        # (default 100) would otherwise fragment ~5,645 partitions across a
+        # 100-file rotation window; with ORDER BY contest_code making each
+        # partition contiguous, this collapses ~156K files to ~34K and cuts the
+        # staging->S3 / S3->EFS / seed phases ~linearly.
         # DUCKDB_MEMORY_LIMIT raises the aggregator's memory_limit from its 6GB
         # default to 7GB (within the 8GB task alloc).
         { name = "DUCKDB_TEMP_DIR", value = "/tmp/_duckdb_temp" },
-        { name = "DUCKDB_THREADS", value = "2" },
+        { name = "DUCKDB_WRITE_THREADS", value = "1" },
+        { name = "DUCKDB_PARTITIONED_WRITE_MAX_OPEN_FILES", value = "100000" },
         { name = "DUCKDB_MEMORY_LIMIT", value = "7GB" },
         # ETL_CLOUD_MODE=1 routes the aggregator's Parquet output to /tmp/
         # parquet_staging (Fargate ephemeral SSD) during aggregation, then the

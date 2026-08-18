@@ -114,13 +114,26 @@ def aggregate_all_levels(
         try:
             # memory_limit: default 6GB (USE.md local-dev contract). The 24M-row
             # barangay GROUP BY at 4 threads exceeded 6GB in-cloud (OOM), so the
-            # task def overrides DUCKDB_MEMORY_LIMIT=7GB while threads drop to 2.
+            # task def overrides DUCKDB_MEMORY_LIMIT=7GB while the write runs
+            # single-threaded (DUCKDB_WRITE_THREADS=1) to keep the file count low.
             memory_limit = os.environ.get("DUCKDB_MEMORY_LIMIT", "6GB")
             con.execute(f"SET memory_limit='{memory_limit.replace(chr(39), chr(39) * 2)}'")
-            # threads: default 2 (USE.md benchmark was 2); override via DUCKDB_THREADS.
-            con.execute(f"SET threads={int(os.environ.get('DUCKDB_THREADS', '2'))}")
+            # threads: default 1 for the Hive-partitioned COPY — DuckDB writes
+            # "one file per thread per directory", so higher thread counts
+            # multiply the Parquet file count (the cloud sync bottleneck)
+            # without speeding the CSV-read/JOIN-bound aggregation.
+            con.execute(f"SET threads={int(os.environ.get('DUCKDB_WRITE_THREADS', '1'))}")
             con.execute("SET preserve_insertion_order=false")
             con.execute(f"SET temp_directory='{str(temp_dir).replace(chr(39), chr(39)*2)}'")
+            # partitioned_write_max_open_files defaults to 100; with ~5,645
+            # contest_code partitions DuckDB rotates through a 100-file window
+            # and fragments each partition into many data_N.parquet files.
+            # ORDER BY contest_code below keeps each partition contiguous, and
+            # raising this ceiling ensures it is flushed to exactly one file.
+            con.execute(
+                f"SET partitioned_write_max_open_files="
+                f"{int(os.environ.get('DUCKDB_PARTITIONED_WRITE_MAX_OPEN_FILES', '100000'))}"
+            )
 
             select_exprs = ", ".join(group_cols)
             join_source = _join_query(csv_path, precincts_path, sample)
@@ -133,6 +146,7 @@ def aggregate_all_levels(
                 f"    SUM(under_votes) AS total_under_votes "
                 f"  FROM ({join_source}) sub "
                 f"  GROUP BY {', '.join(group_cols)}"
+                f"  ORDER BY contest_code"
                 f") TO '{level_dir}' "
                 f"(FORMAT PARQUET, PARTITION_BY contest_code)"
             )
