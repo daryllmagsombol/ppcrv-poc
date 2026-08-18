@@ -38,13 +38,13 @@ function getNavItems(isVolunteer: boolean, isAdmin: boolean): NavItem[] {
 // the layout doesn't shift. Desktop nav items stretch to the full header
 // height so the border sits flush with the header bottom; the mobile menu
 // uses a plain bottom border under each stacked link.
-function getNavLinkClass(href: string, pathname: string, mobile = false): string {
+function getNavLinkClass(href: string, pathname: string, isMobile = false): string {
   const isActive = pathname === href;
   // border-b-title sets ONLY the bottom border color (avoids conflict with
   // border-transparent which sets all four sides and wins the cascade).
   const barColor = isActive ? 'border-b-title' : 'border-b-transparent';
-  if (mobile) {
-    return `font-semibold text-base text-title border-b-[3px] ${barColor} pb-1`;
+  if (isMobile) {
+      return `font-semibold text-title border-b-[0.5px] text-border`;
   }
   return `h-full flex items-center font-semibold text-base text-title border-b-[3px] ${barColor}`;
 }
@@ -105,10 +105,10 @@ function LogoutIcon() {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-      <polyline points="16 17 21 12 16 7" />
-      <line x1="21" y1="12" x2="9" y2="12" />
-    </svg>
+    <path d="M8.90002 7.56C9.21002 3.96 11.06 2.49 15.11 2.49H15.24C19.71 2.49 21.5 4.28 21.5 8.75V15.27C21.5 19.74 19.71 21.53 15.24 21.53H15.11C11.09 21.53 9.24002 20.08 8.91002 16.54" />
+    <path d="M15 12H3.62" />
+    <path d="M5.85 8.65L2.5 12L5.85 15.35" />
+  </svg>
   );
 }
 
@@ -126,9 +126,9 @@ function LoginIcon() {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
-      <polyline points="10 17 15 12 10 7" />
-      <line x1="15" y1="12" x2="3" y2="12" />
+    <path d="M8.8999 7.56C9.2099 3.96 11.0599 2.49 15.1099 2.49H15.2399C19.7099 2.49 21.4999 4.28 21.4999 8.75V15.27C21.4999 19.74 19.7099 21.53 15.2399 21.53H15.1099C11.0899 21.53 9.2399 20.08 8.9099 16.54" />
+    <path d="M2 12H14.88" />
+    <path d="M12.6499 8.65L15.9999 12L12.6499 15.35" />
     </svg>
   );
 }
@@ -149,7 +149,7 @@ function LogoutButton({ onClick }: Readonly<{ onClick: () => void }>) {
     <button
       type="button"
       onClick={onClick}
-      className="flex h-10 items-center gap-2 rounded-card border-2 border-primary bg-primary px-4 text-sm font-semibold text-white hover:opacity-90"
+      className="flex h-10 w-full md:w-[97px] items-center justify-center px-1.5 py-3 gap-1 rounded-card border-2 border-primary bg-primary text-sm font-semibold text-white hover:opacity-90"
     >
       <LogoutIcon />
       Logout
@@ -157,12 +157,12 @@ function LogoutButton({ onClick }: Readonly<{ onClick: () => void }>) {
   );
 }
 
-// Guest CTA: same button treatment as Logout, fixed 93×40 per design.
+// Guest CTA: same button treatment as Logout.
 function LoginLink() {
   return (
     <Link
       href="/login"
-      className="flex h-10 w-[93px] items-center justify-center gap-2 rounded-card border-2 border-primary bg-primary text-sm font-semibold text-white hover:opacity-90"
+      className="flex h-10 w-full md:w-[93px] items-center justify-center px-1.5 py-3 gap-1 rounded-card border-2 border-primary bg-primary text-sm font-semibold text-white hover:opacity-90"
     >
       <LoginIcon />
       Login
@@ -175,15 +175,17 @@ function LoginLink() {
 function AuthControls({
   user,
   onLogout,
+  isMobile,
 }: Readonly<{
   user: SafeUser | null | undefined;
   onLogout: () => void;
+  isMobile?: boolean
 }>) {
   if (user) {
     return (
       <>
-        <RoleChip user={user} />
-        <LogoutButton onClick={onLogout} />
+      {!isMobile && <RoleChip user={user} />}
+      <LogoutButton onClick={onLogout} />
       </>
     );
   }
@@ -193,8 +195,9 @@ function AuthControls({
   return null;
 }
 
-// Mobile menu overlay (§5.7): ~2/3-width white panel sliding in from the
-// right over a scrim backdrop. Closes on X, backdrop click, Escape, and
+
+// Mobile menu overlay (§5.7): full-width white panel sliding from the top
+// over a scrim backdrop. Closes on X, backdrop click, Escape, and
 // pathname change. Kept mounted so the slide transition can play; `inert` +
 // `aria-hidden` + `pointer-events-none` keep it fully inert when closed.
 function MobileMenu({
@@ -232,44 +235,56 @@ function MobileMenu({
       aria-hidden={!open}
       inert={!open}
     >
-      {/* Full-width centered overlay — matches Mobile/Login/Overlay (402px Figma): X top-left, logo retained, centered nav/auth */}
       <div
-        className={`absolute inset-0 flex h-full w-full flex-col items-center overflow-y-auto bg-surface px-6 pb-8 pt-4 transition-opacity duration-200 ${open ? 'opacity-100' : 'opacity-0'}`}
+        className={`absolute inset-0 bg-black/50 transition-opacity duration-200 ${open ? 'opacity-100' : 'opacity-0'}`}
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      {/* Fit height overlay sliding from top */}
+      <div
+        className={`absolute inset-0 flex h-fit w-full flex-col items-center overflow-y-auto bg-surface px-0 pb-8 pt-0 transition-transform duration-200 ${open ? 'translate-y-0' : '-translate-y-full'}`}
       >
-        <div className="flex w-full items-center">
+        <div className="flex w-full items-center justify-between h-14 px-6">
           <button
             type="button"
             onClick={onClose}
             aria-label="Close menu"
-            className="flex h-10 w-10 items-center justify-center text-title"
+            className="flex h-10 w-10 items-center justify-center text-primary"
           >
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <line x1="5" y1="5" x2="19" y2="19" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-              <line x1="19" y1="5" x2="5" y2="19" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            <svg
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+              className="stroke-current"
+              strokeWidth="2"
+              strokeLinecap="round"
+            >
+              <line x1="5" y1="5" x2="19" y2="19" />
+              <line x1="19" y1="5" x2="5" y2="19" />
             </svg>
           </button>
-          <div className="flex flex-1 justify-center">
-            <LogoLink compact />
-          </div>
-          <span className="h-10 w-10" aria-hidden="true" />
+          {user && <RoleChip user={user} />}
         </div>
 
-        <nav className="mt-10 flex w-full max-w-[320px] flex-col items-center gap-6 text-center" aria-label="Mobile">
+        {/* Divider */}
+        <div className="w-full border-t text-border" />
+        
+        <nav className="flex w-full flex-col items-center text-center" aria-label="Mobile">
           {items.map((item) => (
             <Link
               key={item.href}
               href={item.href}
-              className={`${getNavLinkClass(item.href, pathname, true)} text-center`}
+              className={`${getNavLinkClass(item.href, pathname, true)} text-center w-full py-6`}
             >
               {item.label}
             </Link>
           ))}
         </nav>
 
-        <div className="mt-8 w-full max-w-[320px] border-t border-divider" />
-
-        <div className="mt-6 flex w-full max-w-[320px] flex-col items-center gap-4 text-center">
-          <AuthControls user={user} onLogout={onLogout} />
+        <div className="mt-6 flex w-full justify-center px-6">
+          <AuthControls user={user} onLogout={onLogout} isMobile/>
         </div>
       </div>
     </div>
@@ -373,7 +388,7 @@ export default function AppHeader() {
       </div>
 
       {/* Desktop header: 76px tall, logo left, nav center, auth right (§5.1) */}
-      <div className="hidden h-[76px] items-center gap-8 px-32 md:flex">
+      <div className="hidden h-[76px] items-center gap-8 md:flex md:px-8 lg:px-16 xl:px-32">
         <LogoLink />
 
         {/* Center: nav links — stretch full header height so the active
