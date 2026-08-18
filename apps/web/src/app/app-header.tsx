@@ -44,7 +44,7 @@ function getNavLinkClass(href: string, pathname: string, isMobile = false): stri
   // border-transparent which sets all four sides and wins the cascade).
   const barColor = isActive ? 'border-b-title' : 'border-b-transparent';
   if (isMobile) {
-      return `font-semibold text-title border-b-[0.5px] text-border`;
+    return `font-semibold text-title border-b-[0.5px] text-border`;
   }
   return `h-full flex items-center font-semibold text-base text-title border-b-[3px] ${barColor}`;
 }
@@ -105,10 +105,10 @@ function LogoutIcon() {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-    <path d="M8.90002 7.56C9.21002 3.96 11.06 2.49 15.11 2.49H15.24C19.71 2.49 21.5 4.28 21.5 8.75V15.27C21.5 19.74 19.71 21.53 15.24 21.53H15.11C11.09 21.53 9.24002 20.08 8.91002 16.54" />
-    <path d="M15 12H3.62" />
-    <path d="M5.85 8.65L2.5 12L5.85 15.35" />
-  </svg>
+      <path d="M8.90002 7.56C9.21002 3.96 11.06 2.49 15.11 2.49H15.24C19.71 2.49 21.5 4.28 21.5 8.75V15.27C21.5 19.74 19.71 21.53 15.24 21.53H15.11C11.09 21.53 9.24002 20.08 8.91002 16.54" />
+      <path d="M15 12H3.62" />
+      <path d="M5.85 8.65L2.5 12L5.85 15.35" />
+    </svg>
   );
 }
 
@@ -126,9 +126,9 @@ function LoginIcon() {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-    <path d="M8.8999 7.56C9.2099 3.96 11.0599 2.49 15.1099 2.49H15.2399C19.7099 2.49 21.4999 4.28 21.4999 8.75V15.27C21.4999 19.74 19.7099 21.53 15.2399 21.53H15.1099C11.0899 21.53 9.2399 20.08 8.9099 16.54" />
-    <path d="M2 12H14.88" />
-    <path d="M12.6499 8.65L15.9999 12L12.6499 15.35" />
+      <path d="M8.8999 7.56C9.2099 3.96 11.0599 2.49 15.1099 2.49H15.2399C19.7099 2.49 21.4999 4.28 21.4999 8.75V15.27C21.4999 19.74 19.7099 21.53 15.2399 21.53H15.1099C11.0899 21.53 9.2399 20.08 8.9099 16.54" />
+      <path d="M2 12H14.88" />
+      <path d="M12.6499 8.65L15.9999 12L12.6499 15.35" />
     </svg>
   );
 }
@@ -179,7 +179,7 @@ function AuthControls({
 }: Readonly<{
   user: SafeUser | null | undefined;
   onLogout: () => void;
-  isMobile?: boolean
+  isMobile?: boolean,
 }>) {
   if (user) {
     return (
@@ -352,34 +352,19 @@ export default function AppHeader() {
           aria-controls="mobile-menu"
           className="flex h-5 w-5 items-center justify-center text-primary"
         >
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <line
-              x1="2"
-              y1="5"
-              x2="18"
-              y2="5"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-            <line
-              x1="2"
-              y1="10"
-              x2="18"
-              y2="10"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-            <line
-              x1="2"
-              y1="15"
-              x2="18"
-              y2="15"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 20 20"
+            fill="none"
+            aria-hidden="true"
+            className="stroke-current"
+            strokeWidth="2"
+            strokeLinecap="round"
+          >
+            <line x1="2" y1="5" x2="18" y2="5" />
+            <line x1="2" y1="10" x2="18" y2="10" />
+            <line x1="2" y1="15" x2="18" y2="15" />
           </svg>
         </button>
         <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
