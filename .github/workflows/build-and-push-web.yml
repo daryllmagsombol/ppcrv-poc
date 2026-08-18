@@ -10,7 +10,7 @@ name: Build & push web image to ECR (Phase B.0)
 # was added alongside prod-api/prod-etl.
 on:
   push:
-    branches: [feature/aws-planning, master]
+    branches: [master]
     paths:
       - 'apps/web/**'
       - 'package.json'
