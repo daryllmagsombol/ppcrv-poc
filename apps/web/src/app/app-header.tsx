@@ -41,15 +41,12 @@ function getNavLinkClass(href: string, pathname: string): string {
   return `font-semibold text-base text-title h-full flex items-center border-b-[3px] ${underlineColor}`;
 }
 
-// 36×36 rounded-square logo placeholder (§5.1) + Arial Black wordmark.
-// No logo image exists in apps/web/public, so the mark renders "PPCRV"
-// initials on `primary` (placeholder for the Figma logo image).
 function LogoLink() {
   return (
     <Link href="/" aria-label="PPCRV home" className="flex items-center gap-1">
       <span className="flex h-9 w-9 items-center justify-center">
         <img width="50" height="50"
-          src="https://ppcrv.org/wp-content/uploads/2024/08/cropped-logo.png" alt="PPCRV Logo">
+          src="/images/ppcrv-logo.png" alt="PPCRV">
         </img>
       </span>
       <span className="font-display text-[28px] leading-[39px] text-logo">PPCRV</span>
