@@ -154,3 +154,8 @@ output "github_actions_push_role_arn" {
   description = "Role ARN to set as the GitHub repo secret AWS_DEPLOY_ROLE_ARN for aws-actions/configure-aws-credentials@v4 in build+push workflows."
   value       = module.github_oidc_ecr_push.role_arn
 }
+
+output "github_actions_deploy_role_arn" {
+  description = "Deploy role ARN to set as the GitHub Environment secret AWS_APPLY_ROLE_ARN for the terraform apply deploy job (gated by the protected prod environment)."
+  value       = module.github_oidc_ecr_push.deploy_role_arn
+}

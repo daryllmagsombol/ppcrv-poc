@@ -22,18 +22,6 @@ variable "environment" {
   default     = "prod"
 }
 
-variable "image_tag" {
-  description = "Git SHA tag of the API Docker image in ECR (bumped per deploy)"
-  type        = string
-  default     = "latest"
-}
-
-variable "web_image_tag" {
-  description = "Git SHA tag of the web (Next.js) Docker image in ECR (bumped per UI deploy, set in terraform.tfvars)"
-  type        = string
-  default     = "latest"
-}
-
 variable "aurora_min_acu" {
   description = "Aurora Serverless v2 minimum ACU (0.5 keeps the cluster warm; avoids cold-start)"
   type        = number
@@ -80,12 +68,6 @@ variable "parquet_base_path" {
   description = "Container path the EFS Parquet volume is mounted at on the API task (and ETL task). Default matches the API's existing local default; S3.8 wires the EFS ids that activate the mount."
   type        = string
   default     = "/mnt/parquet"
-}
-
-variable "etl_image_tag" {
-  description = "Git SHA tag of the ETL Docker image in ECR (bumped per ETL deploy). Placeholder default so root `terraform validate` stays green without tfvars; S3.8 sets the real value in terraform.tfvars."
-  type        = string
-  default     = "placeholder"
 }
 
 variable "alert_email" {

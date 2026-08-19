@@ -12,6 +12,12 @@ variable "github_repo_full_name" {
   default     = "novare-technologies/sqe-ppcrv-revamp"
 }
 
+variable "github_deploy_environment" {
+  description = "GitHub Environment name the deploy role's OIDC trust is scoped to (only workflows running in this protected environment can assume the deploy role)."
+  type        = string
+  default     = "prod"
+}
+
 variable "ecr_repo_arns" {
   description = "List of ECR repo ARNs GitHub Actions is allowed to push images to. Scoped rather than account-wide wildcards."
   type        = list(string)

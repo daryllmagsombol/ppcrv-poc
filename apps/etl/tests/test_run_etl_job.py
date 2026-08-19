@@ -310,7 +310,7 @@ def test_cloud_mode_skips_clean_and_syncs_before_seed(monkeypatch, tmp_path, bas
 
     events = []
     sync_mock = MagicMock(name="_aws_s3_sync")
-    sync_mock.side_effect = lambda **kw: events.append(("sync", kw["label"]))
+    sync_mock.side_effect = lambda **kw: events.append(("sync", kw["label"], kw["dest"]))
     monkeypatch.setattr(run_etl_job, "_aws_s3_sync", sync_mock)
 
     run_seed_mock = MagicMock(name="run_seed")
@@ -322,15 +322,87 @@ def test_cloud_mode_skips_clean_and_syncs_before_seed(monkeypatch, tmp_path, bas
 
     assert exc.value.code == 0
 
-    # EFS is NOT cleared up-front in cloud mode (backsync --delete swaps it).
+    # EFS is NOT cleared up-front in cloud mode (versioned symlink swap).
     clean_mock.assert_not_called()
 
     assert sync_mock.call_count == 2
     labels = [c.kwargs["label"] for c in sync_mock.call_args_list]
     assert labels == ["staging->S3", "S3->EFS"]
 
+    # S3->EFS sync targets a NEW versioned dir (never the live path).
+    efs_dest = sync_mock.call_args_list[1].kwargs["dest"]
+    versions_root = Path(tmp_path / "parquet" / run_etl_job.VERSIONS_DIR_NAME)
+    assert efs_dest.startswith(str(versions_root / "v"))
+    assert efs_dest.endswith("/")
+
+    # The `current` symlink is flipped atomically BEFORE the seed.
+    assert (Path(tmp_path / "parquet" / run_etl_job.CURRENT_LINK_NAME)).is_symlink()
+
     # Seed runs LAST so results:version bumps after EFS is populated.
     assert [e[0] for e in events] == ["sync", "sync", "seed"]
 
     seed_env = run_seed_mock.call_args.args[0]
     assert seed_env["PARQUET_BASE_PATH"] == "/tmp/parquet_staging"
+
+
+def test_migrate_legacy_layout_moves_level_dirs_and_symlinks(tmp_path):
+    base = tmp_path / "parquet"
+    for level in run_etl_job.LEVEL_NAMES:
+        (base / level / "contest_code=1").mkdir(parents=True)
+        (base / level / "contest_code=1" / "data_0.parquet").write_bytes(b"PAR1")
+    (base / "operator_blob.bin").write_bytes(b"x")
+
+    run_etl_job._migrate_legacy_layout(str(base))
+
+    current = base / run_etl_job.CURRENT_LINK_NAME
+    assert current.is_symlink()
+    assert (current.resolve() / "national" / "contest_code=1" / "data_0.parquet").exists()
+    for level in run_etl_job.LEVEL_NAMES:
+        assert not (base / level).exists(), f"legacy {level} not moved"
+    assert (base / "operator_blob.bin").exists()
+
+
+def test_migrate_legacy_layout_idempotent(tmp_path):
+    base = tmp_path / "parquet"
+    base.mkdir(parents=True)
+    current = base / run_etl_job.CURRENT_LINK_NAME
+    target = base / "versions" / "v9"
+    target.mkdir(parents=True)
+    current.symlink_to(run_etl_job.VERSIONS_DIR_NAME + "/v9")
+
+    run_etl_job._migrate_legacy_layout(str(base))
+
+    assert current.is_symlink()
+    assert current.resolve() == target.resolve()
+
+
+def test_gc_old_versions_keeps_most_recent_and_active(tmp_path):
+    base = tmp_path / "parquet"
+    versions = base / run_etl_job.VERSIONS_DIR_NAME
+    old = versions / "v0"
+    active = versions / "v1"
+    newest = versions / "v2"
+    for d in (old, active, newest):
+        d.mkdir(parents=True)
+
+    current = base / run_etl_job.CURRENT_LINK_NAME
+    current.symlink_to(run_etl_job.VERSIONS_DIR_NAME + "/v1")
+
+    run_etl_job._gc_old_versions(str(base), keep=2)
+
+    assert not old.exists()
+    assert active.exists()
+    assert newest.exists()
+
+
+def test_gc_old_versions_never_removes_active(tmp_path):
+    base = tmp_path / "parquet"
+    versions = base / run_etl_job.VERSIONS_DIR_NAME
+    active = versions / "v1"
+    active.mkdir(parents=True)
+    current = base / run_etl_job.CURRENT_LINK_NAME
+    current.symlink_to(run_etl_job.VERSIONS_DIR_NAME + "/v1")
+
+    run_etl_job._gc_old_versions(str(base), keep=0)
+
+    assert active.exists()
