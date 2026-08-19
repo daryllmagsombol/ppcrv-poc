@@ -10,7 +10,7 @@ name: Build & push API image to ECR (Phase B.0)
 # has scoped ECR push policies for both ppcrv/prod-etl and ppcrv/prod-api.
 on:
   push:
-    branches: [feature/aws-planning, master]
+    branches: [master]
     paths:
       - 'apps/api/**'
       - 'packages/shared/**'
