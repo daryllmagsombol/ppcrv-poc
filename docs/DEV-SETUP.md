@@ -107,7 +107,7 @@ python3 apps/etl/scripts/load_ref_data.py
 brew install redis && brew services start redis
 echo "REDIS_URL=redis://localhost:6379" >> apps/api/.env
 
-# 5. Run ETL aggregation + seed Redis (full CSV, ~1m 40s)
+# 5. Run ETL aggregation + seed Redis (full CSV)
 bash scripts/run-aggregation-and-seed.sh \
   sample-csv/results.csv \
   sample-csv/precincts.csv \
@@ -216,7 +216,7 @@ pip install duckdb pytest pyarrow psycopg2-binary python-dotenv
 
 ### Run aggregation
 
-Full run (~1m 40s for 24M rows):
+Full run (24M rows):
 
 ```bash
 python3 apps/etl/scripts/run_aggregation.py \
@@ -254,11 +254,27 @@ bash scripts/run-aggregation-and-seed.sh \
 
 Passes all flags through (`--sample`, `--refresh`, etc.). Skips seeding if `REDIS_URL` is not set.
 
+### DuckDB configuration
+
+The aggregator reads the following environment variables (all optional, with
+sane defaults):
+
+| Env var | Default | Description |
+|---|---|---|
+| `DUCKDB_WRITE_THREADS` | `1` | Threads for the aggregation + Parquet write. `1` writes **one Parquet file per contest partition**; raise to `2` for a faster full run (more files). |
+| `DUCKDB_PARTITIONED_WRITE_MAX_OPEN_FILES` | `100000` | Max open partition files during the Hive-partitioned `COPY`. Low values fragment each partition into many tiny files. |
+| `DUCKDB_MEMORY_LIMIT` | `6GB` | DuckDB `memory_limit`. |
+| `DUCKDB_TEMP_DIR` | `<output>/_duckdb_temp` | DuckDB spill directory. |
+
+The full run takes ~1m 40s with `DUCKDB_WRITE_THREADS=2`; the default of 1
+write thread runs slightly slower but writes one Parquet file per contest
+partition.
+
 ### Verify
 
 ```bash
-ls apps/etl/output/national/*.parquet
-# → e.g. output/national/00399000_0.parquet
+ls apps/etl/output/national/contest_code=*/data_0.parquet
+# → e.g. output/national/contest_code=00399000/data_0.parquet
 ```
 
 Six level directories are created:

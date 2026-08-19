@@ -27,6 +27,10 @@ LEVEL_NAMES = (
     "precinct",
 )
 
+VERSIONS_DIR_NAME = "versions"
+CURRENT_LINK_NAME = "current"
+KEEP_EFS_VERSIONS = 2
+
 DEFAULT_REGION = "ap-southeast-1"
 DEFAULT_CONTEST_NAMES_KEY = "ref/contest-names.json"
 DEFAULT_PARQUET_BASE_PATH = "/mnt/parquet"
@@ -192,6 +196,78 @@ def _aws_s3_sync(source: str, dest: str, region: str, label: str) -> int:
     return 0
 
 
+def _atomic_activate_version(base: str, new_version_dir: str) -> None:
+    """Atomically repoint the `current` symlink at *new_version_dir*.
+
+    POSIX rename(2) over an existing symlink is atomic, so readers resolving
+    `current` switch from the old dataset to the new one without ever observing
+    a partially-synced tree."""
+    base_path = Path(base)
+    target = Path(new_version_dir).name
+    link = base_path / CURRENT_LINK_NAME
+    tmp = base_path / f".{CURRENT_LINK_NAME}.tmp"
+    if tmp.is_symlink() or tmp.exists():
+        tmp.unlink()
+    os.symlink(f"{VERSIONS_DIR_NAME}/{target}", str(tmp))
+    os.replace(str(tmp), str(link))
+
+
+def _migrate_legacy_layout(base: str) -> None:
+    """One-time migration to the versioned + symlink EFS layout.
+
+    Moves the legacy top-level level dirs (national/, region/, ...) into
+    versions/v0/ and points `current` at it, so the API can switch to reading
+    via <base>/current without a data outage. No-op once `current` exists."""
+    base_path = Path(base)
+    current = base_path / CURRENT_LINK_NAME
+    if current.is_symlink() or current.exists():
+        return
+    legacy = [base_path / lvl for lvl in LEVEL_NAMES if (base_path / lvl).is_dir()]
+    if not legacy:
+        return
+    v0 = base_path / VERSIONS_DIR_NAME / "v0"
+    v0.mkdir(parents=True, exist_ok=True)
+    for level_dir in legacy:
+        os.replace(str(level_dir), str(v0 / level_dir.name))
+    _atomic_activate_version(base, str(v0))
+
+
+def _prepare_efs_version_dir(base: str) -> str:
+    """Ensure the versioned layout exists and return a fresh version dir path."""
+    _migrate_legacy_layout(base)
+    base_path = Path(base)
+    versions_dir = base_path / VERSIONS_DIR_NAME
+    versions_dir.mkdir(parents=True, exist_ok=True)
+    name = f"v{int(time.time())}"
+    new_dir = versions_dir / name
+    if new_dir.exists():
+        name = f"{name}-{uuid.uuid4().hex[:8]}"
+        new_dir = versions_dir / name
+    new_dir.mkdir(parents=True, exist_ok=True)
+    return str(new_dir)
+
+
+def _gc_old_versions(base: str, keep: int = KEEP_EFS_VERSIONS) -> None:
+    """Remove retired version dirs, keeping the *keep* most recent (and never
+    the active one) so operators retain a rollback target."""
+    base_path = Path(base)
+    versions_dir = base_path / VERSIONS_DIR_NAME
+    if not versions_dir.is_dir():
+        return
+    current = base_path / CURRENT_LINK_NAME
+    active = str(current.resolve()) if current.is_symlink() else None
+    entries = sorted(
+        [p for p in versions_dir.iterdir() if p.is_dir()],
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for p in entries[keep:]:
+        if active is not None and str(p.resolve()) == active:
+            continue
+        shutil.rmtree(p, ignore_errors=True)
+        _log(f"GC removed retired EFS version {p.name}")
+
+
 def publish_failure(sns_client, topic_arn: str, job_id: str, exc: BaseException) -> None:
     if not topic_arn:
         return
@@ -265,17 +341,21 @@ def main() -> None:
                 region=region,
                 label="staging->S3",
             )
-            # Phase 2: populate the API's read mount (EFS /mnt/parquet) by
-            # syncing from S3 BEFORE seeding. Seed bumps results:version, which
-            # invalidates the API's version-keyed results cache, so EFS must
-            # already be full here or the API would 400 on every cache miss
-            # between the bump and the backsync.
+            # Phase 2: populate the API's read mount (EFS) by syncing from S3
+            # into a NEW versioned dir (never the live path), then atomically
+            # flip the `current` symlink. `aws s3 sync` mutates files one-by-one,
+            # so syncing into a fresh versions/vN dir keeps the API reading the
+            # old dataset through `current` until the atomic swap — no partial
+            # reads, and the seed (results:version bump) still runs LAST.
+            new_version_dir = _prepare_efs_version_dir(cfg["parquet_base_path"])
             _aws_s3_sync(
                 source=f"s3://{cfg['s3_bucket']}/parquet/",
-                dest=f"{cfg['parquet_base_path']}/",
+                dest=f"{new_version_dir}/",
                 region=region,
                 label="S3->EFS",
             )
+            _atomic_activate_version(cfg["parquet_base_path"], new_version_dir)
+            _gc_old_versions(cfg["parquet_base_path"])
             # Phase 3: seed-redis LAST (reads the staging SSD, so it stays fast;
             # bumps results:version only after EFS is populated — atomic switch).
             seed_env = build_seed_env(cfg)
@@ -285,7 +365,7 @@ def main() -> None:
             for level_name in LEVEL_NAMES:
                 level = result.levels.get(level_name)
                 if level:
-                    level_dir = Path(cfg["parquet_base_path"]) / level_name
+                    level_dir = Path(new_version_dir) / level_name
                     level.output_files = _collect_parquet_files_live(level_dir)
         else:
             s3_count = sync_parquet_to_s3(s3, cfg["parquet_base_path"], cfg["s3_bucket"])

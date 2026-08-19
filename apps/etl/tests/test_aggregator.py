@@ -154,3 +154,36 @@ def test_memory_limit_env_override(monkeypatch, tmp_path: Path):
     memory_sets = [s for s in executed if "SET memory_limit=" in s]
     assert memory_sets, "no SET memory_limit executed"
     assert all("7GB" in s for s in memory_sets)
+
+
+def test_partitioned_write_knobs_and_order_by(monkeypatch, tmp_path: Path):
+    """COPY uses ORDER BY contest_code + env-driven write threads and
+    partitioned_write_max_open_files to emit one file per partition."""
+    import src.etl.aggregator as agg
+
+    executed: list[str] = []
+
+    class FakeConn:
+        def execute(self, sql: str):
+            executed.append(sql)
+            return self
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(agg.duckdb, "connect", lambda: FakeConn())
+    monkeypatch.setenv("DUCKDB_WRITE_THREADS", "1")
+    monkeypatch.setenv("DUCKDB_PARTITIONED_WRITE_MAX_OPEN_FILES", "100000")
+    monkeypatch.delenv("DUCKDB_MEMORY_LIMIT", raising=False)
+
+    agg.aggregate_all_levels(
+        csv_path=FIXTURES / "multiple.csv",
+        precincts_path=FIXTURES / "precincts.csv",
+        output_dir=tmp_path,
+    )
+
+    assert any("SET threads=1" in s for s in executed)
+    assert any("SET partitioned_write_max_open_files=100000" in s for s in executed)
+    copies = [s for s in executed if s.startswith("COPY (")]
+    assert copies, "no COPY executed"
+    assert all("ORDER BY contest_code" in s for s in copies)
