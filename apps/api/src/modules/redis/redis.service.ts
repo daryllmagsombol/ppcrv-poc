@@ -113,7 +113,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
   // --- Results Cache ---
 
-  async getCachedResult(key: string): Promise<any | null> {
+  async getCachedResult(key: string): Promise<unknown> {
     const c = await this.ensureClient();
     if (!c) return null;
     const raw = await c.get(key);
@@ -137,7 +137,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     if (!c) return 1;
     const raw = await c.get('results:version');
     if (!raw) return 1;
-    return parseInt(raw, 10);
+    return Number.parseInt(raw, 10);
   }
 
   async onModuleDestroy() {

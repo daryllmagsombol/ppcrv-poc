@@ -16,14 +16,12 @@ interface NativeBarcodeDetector {
   getSupportedFormats?: () => Promise<string[]>;
 }
 
-interface BarcodeDetectorConstructor {
-  new (options?: { formats?: string[] }): NativeBarcodeDetector;
-}
+type BarcodeDetectorConstructor = new (options?: { formats?: string[] }) => NativeBarcodeDetector;
 
 function getCtor(): BarcodeDetectorConstructor | undefined {
-  if (typeof window === 'undefined') return undefined;
+  if (globalThis.window === undefined) return undefined;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return (window as any).BarcodeDetector as BarcodeDetectorConstructor | undefined;
+  return (globalThis as any).BarcodeDetector as BarcodeDetectorConstructor | undefined;
 }
 
 export class BarcodeDetectorDecoder implements QrDecoder {
@@ -33,12 +31,12 @@ export class BarcodeDetectorDecoder implements QrDecoder {
 
   isSupported(): boolean {
     if (this.supported !== null) return this.supported;
-    if (typeof window === 'undefined') {
+    if (globalThis.window === undefined) {
       this.supported = false;
       return false;
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    if (typeof (window as any).BarcodeDetector !== 'function') {
+    if (typeof (globalThis as any).BarcodeDetector !== 'function') {
       this.supported = false;
       return false;
     }
@@ -81,7 +79,7 @@ export class BarcodeDetectorDecoder implements QrDecoder {
         const aArea = a.boundingBox.width * a.boundingBox.height;
         const bArea = b.boundingBox.width * b.boundingBox.height;
         return aArea >= bArea ? a : b;
-      });
+      }, results[0]);
       const pts: Point[] = largest.cornerPoints
         ? largest.cornerPoints.map((p) => ({ x: p.x, y: p.y }))
         : [

@@ -129,6 +129,38 @@ export function useQrDecoder({ enabled, videoRef, onDecode, onDecoderReady }: Us
       const loop: ActiveLoop = { raf: null, lastDecodeAt: 0, stopped: false };
       loopRef.current = loop;
 
+      /** Attempt one decode; decode errors and empty results become null. */
+      const safeDecode = async (video: HTMLVideoElement): Promise<DetectedQr | null> => {
+        let result: DetectedQr | null = null;
+        try {
+          const r = await chosen.decode(video);
+          if (r?.text) result = r;
+        } catch {
+          // ignore decode errors → treat as null
+        }
+        return result;
+      };
+
+      /** Advance the steady-state back-off counters based on the latest decode. */
+      const updateSteadyState = (result: DetectedQr | null): void => {
+        if (trackingModeRef.current && result) {
+          if (pointsEqualWithin(result.cornerPoints, lastPointsRef.current, STEADY_TOLERANCE_PX)) {
+            stableCountRef.current += 1;
+            if (stableCountRef.current >= STEADY_MIN_CONSECUTIVE) {
+              usingSteadyIntervalRef.current = true;
+            }
+          } else {
+            stableCountRef.current = 0;
+            usingSteadyIntervalRef.current = false;
+          }
+          lastPointsRef.current = result.cornerPoints;
+        } else if (!result) {
+          // Lost the QR — reset steady-state so we aggressively re-acquire
+          stableCountRef.current = 0;
+          usingSteadyIntervalRef.current = false;
+        }
+      };
+
       const run = async (now: number) => {
         if (loop.stopped) return;
         const video = videoRef.current;
@@ -141,31 +173,10 @@ export function useQrDecoder({ enabled, videoRef, onDecode, onDecoderReady }: Us
           : baseInterval;
         if (now - loop.lastDecodeAt >= interval) {
           loop.lastDecodeAt = now;
-          let result: DetectedQr | null = null;
-          try {
-            const r = await chosen.decode(video);
-            if (r?.text) result = r;
-          } catch {
-            // ignore decode errors → treat as null
-          }
+          const result = await safeDecode(video);
           if (!loop.stopped) {
             // Steady-state back-off: only relevant in tracking mode
-            if (trackingModeRef.current && result) {
-              if (pointsEqualWithin(result.cornerPoints, lastPointsRef.current, STEADY_TOLERANCE_PX)) {
-                stableCountRef.current += 1;
-                if (stableCountRef.current >= STEADY_MIN_CONSECUTIVE) {
-                  usingSteadyIntervalRef.current = true;
-                }
-              } else {
-                stableCountRef.current = 0;
-                usingSteadyIntervalRef.current = false;
-              }
-              lastPointsRef.current = result.cornerPoints;
-            } else if (!result) {
-              // Lost the QR — reset steady-state so we aggressively re-acquire
-              stableCountRef.current = 0;
-              usingSteadyIntervalRef.current = false;
-            }
+            updateSteadyState(result);
             onDecodeRef.current(result);
           }
         }

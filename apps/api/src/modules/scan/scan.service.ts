@@ -1,14 +1,14 @@
 import { Injectable, OnModuleInit, ConflictException, NotFoundException } from '@nestjs/common';
 import { Pool } from 'pg';
-import { execFileSync } from 'child_process';
-import * as path from 'path';
+import { execFileSync } from 'node:child_process';
+import * as path from 'node:path';
 import { ScanCompareDto } from './dto/scan-compare.dto';
 import { ScanUploadDto } from './dto/scan-upload.dto';
 import { ComparisonResult, ContestResult, CandidateVote, Discrepancy, VcmMetadata } from './interfaces';
 
 @Injectable()
 export class ScanService implements OnModuleInit {
-  private pool: Pool;
+  private readonly pool: Pool;
   private readonly parquetBase: string;
 
   constructor() {
@@ -257,42 +257,57 @@ export class ScanService implements OnModuleInit {
       // Skip metadata QR — it's parsed separately as VcmMetadata
       if (this.parseMetadataQr(raw)) continue;
 
-      // Try VCM format: "CATEGORY\ncontest_code:pos=votes|pos=votes|..."
-      const vcmResult = this.parseVcmFormat(raw);
-      if (vcmResult) {
-        results.push(vcmResult);
-        continue;
-      }
+      results.push(...this.parseSingleQr(raw));
+    }
+    return results;
+  }
 
-      // Try JSON format (legacy/test data)
-      try {
-        const parsed = JSON.parse(raw);
-        const items = Array.isArray(parsed) ? parsed : [parsed];
-        for (const item of items) {
-          if (item.contest_code && item.candidates) {
-            results.push({
-              contest_code: String(item.contest_code).padStart(8, '0'),
-              contest_name: item.contest_name || String(item.contest_code),
-              category: item.category || 'Unknown',
-              candidates: item.candidates.map((c: any) => ({
-                candidate: c.candidate || c.name,
-                party: c.party || '',
-                votes: Number(c.votes) || 0,
-              })),
-            });
-          }
-        }
-      } catch {
-        // Store raw if nothing else works
-        results.push({
+  /**
+   * Parse a single raw QR string: VCM format first, then JSON format
+   * (legacy/test data), falling back to a RAW entry when both fail.
+   */
+  private parseSingleQr(raw: string): ContestResult[] {
+    const vcmResult = this.parseVcmFormat(raw);
+    if (vcmResult) return [vcmResult];
+    return this.parseJsonFormat(raw);
+  }
+
+  private parseJsonFormat(raw: string): ContestResult[] {
+    try {
+      const parsed = JSON.parse(raw);
+      const items = Array.isArray(parsed) ? parsed : [parsed];
+      return items
+        .map(item => this.jsonItemToContestResult(item))
+        .filter((item): item is ContestResult => item !== null);
+    } catch {
+      // Store raw if nothing else works
+      return [
+        {
           contest_code: 'RAW',
           contest_name: 'Unparsed QR Data',
           category: 'Raw',
           candidates: [{ candidate: raw, party: '', votes: 0 }],
-        });
-      }
+        },
+      ];
     }
-    return results;
+  }
+
+  private jsonItemToContestResult(item: any): ContestResult | null {
+    if (!item.contest_code || !item.candidates) return null;
+    return {
+      contest_code: String(item.contest_code).padStart(8, '0'),
+      contest_name: item.contest_name || String(item.contest_code),
+      category: item.category || 'Unknown',
+      candidates: item.candidates.map((c: any) => this.jsonCandidateToVote(c)),
+    };
+  }
+
+  private jsonCandidateToVote(c: any): CandidateVote {
+    return {
+      candidate: c.candidate || c.name,
+      party: c.party || '',
+      votes: Number(c.votes) || 0,
+    };
   }
 
   /**
@@ -323,8 +338,8 @@ export class ScanService implements OnModuleInit {
       const eqIdx = pair.indexOf('=');
       if (eqIdx === -1) continue;
       const key = pair.slice(0, eqIdx).trim();
-      const val = parseFloat(pair.slice(eqIdx + 1).trim());
-      if (!isNaN(val) && key in stats) {
+      const val = Number.parseFloat(pair.slice(eqIdx + 1).trim());
+      if (!Number.isNaN(val) && key in stats) {
         stats[key] = val;
       }
     }
@@ -365,7 +380,7 @@ export class ScanService implements OnModuleInit {
       dataLine = lines[1].trim();
     } else {
       // Format B: single line — find where "contest_code:" starts
-      const colonMatch = text.match(/\s(\d+:[0-9|=|]+)$/);
+      const colonMatch = /\s(\d+:[0-9|=]+)$/.exec(text);
       if (!colonMatch) return null;
 
       const colonIndex = text.lastIndexOf(colonMatch[0]);
@@ -374,7 +389,7 @@ export class ScanService implements OnModuleInit {
     }
 
     // Match: contest_code:pos1=votes1|pos2=votes2|...
-    const match = dataLine.match(/^(\d+):(.+)$/);
+    const match = /^(\d+):(.+)$/.exec(dataLine);
     if (!match) return null;
 
     const contestCode = match[1].padStart(8, '0');
@@ -383,12 +398,12 @@ export class ScanService implements OnModuleInit {
     const candidates = pairs
       .map(pair => {
         const [pos, votes] = pair.split('=');
-        const positionNum = parseInt(pos, 10);
+        const positionNum = Number.parseInt(pos, 10);
         return {
           candidate: `Position ${pos}`,
           party: '',
           votes: Number(votes) || 0,
-          position: isNaN(positionNum) ? undefined : positionNum,
+          position: Number.isNaN(positionNum) ? undefined : positionNum,
         };
       })
       .filter(c => c.votes > 0);
@@ -440,11 +455,11 @@ export class ScanService implements OnModuleInit {
     const sql = [
       `SELECT contest_code, candidate_name, party_code, SUM(total_votes) as votes`,
       `FROM read_parquet('${glob}')`,
-      `WHERE reg_name = '${reg_name.replace(/'/g, "''")}'`,
-      `  AND prv_name = '${prv_name.replace(/'/g, "''")}'`,
-      `  AND mun_name = '${mun_name.replace(/'/g, "''")}'`,
-      `  AND brgy_name = '${brgy_name.replace(/'/g, "''")}'`,
-      `  AND pollplace = '${pollplace.replace(/'/g, "''")}'`,
+      `WHERE reg_name = '${reg_name.replaceAll("'", "''")}'`,
+      `  AND prv_name = '${prv_name.replaceAll("'", "''")}'`,
+      `  AND mun_name = '${mun_name.replaceAll("'", "''")}'`,
+      `  AND brgy_name = '${brgy_name.replaceAll("'", "''")}'`,
+      `  AND pollplace = '${pollplace.replaceAll("'", "''")}'`,
       `GROUP BY contest_code, candidate_name, party_code`,
       `ORDER BY contest_code, candidate_name`,
     ].join('\n');
@@ -519,8 +534,8 @@ export class ScanService implements OnModuleInit {
 
         // Replace "Position X" with the name at index (X-1), preserve position
         for (const c of contest.candidates) {
-          const pos = parseInt(c.candidate.replace('Position ', ''), 10);
-          if (!isNaN(pos) && pos >= 1 && pos <= result.rows.length) {
+          const pos = Number.parseInt(c.candidate.replace('Position ', ''), 10);
+          if (!Number.isNaN(pos) && pos >= 1 && pos <= result.rows.length) {
             c.candidate = result.rows[pos - 1].candidate_name;
             c.position = pos; // preserve for position-based fallback matching
           }
@@ -532,137 +547,176 @@ export class ScanService implements OnModuleInit {
   }
 
   private findDiscrepancies(qr: ContestResult[], db: ContestResult[]): Discrepancy[] {
-    const discrepancies: Discrepancy[] = [];
+    return [
+      ...this.findQrToDbDiscrepancies(qr, db),
+      ...this.findDbToQrDiscrepancies(db, qr),
+    ];
+  }
 
-    /**
-     * Find a DB candidate matching a QR candidate. Tries name match first,
-     * then falls back to position-based matching when the QR candidate has
-     * a stored position number.
-     */
-    const matchDbCandidate = (
-      dbList: CandidateVote[],
-      qrCandidate: CandidateVote,
-    ): CandidateVote | undefined => {
-      // 1. Exact name match
-      const byName = dbList.find(c => c.candidate === qrCandidate.candidate);
-      if (byName) return byName;
+  /**
+   * Find a DB candidate matching a QR candidate. Tries name match first,
+   * then falls back to position-based matching when the QR candidate has
+   * a stored position number.
+   */
+  private matchDbCandidate(
+    dbList: CandidateVote[],
+    qrCandidate: CandidateVote,
+  ): CandidateVote | undefined {
+    // 1. Exact name match
+    const byName = dbList.find(c => c.candidate === qrCandidate.candidate);
+    if (byName) return byName;
 
-      // 2. Position-based fallback (QR position X → DB index X-1)
-      if (qrCandidate.position !== undefined) {
-        const idx = qrCandidate.position - 1;
-        const byPosition = dbList[idx];
-        if (byPosition && byPosition.votes === qrCandidate.votes) {
-          // Same position + same vote count → same candidate, different name
-          return byPosition;
-        }
-      }
-
-      return undefined;
-    };
-
-    /**
-     * Find a QR candidate matching a DB candidate. Same strategy.
-     */
-    const matchQrCandidate = (
-      qrList: CandidateVote[],
-      dbCandidate: CandidateVote,
-      index: number, // position in the DB list (used for fallback)
-    ): CandidateVote | undefined => {
-      // 1. Exact name match
-      const byName = qrList.find(c => c.candidate === dbCandidate.candidate);
-      if (byName) return byName;
-
-      // 2. Position-based fallback (DB index X → QR position X+1)
-      const byPosition = qrList.find(c => c.position === index + 1);
-      if (byPosition && byPosition.votes === dbCandidate.votes) {
+    // 2. Position-based fallback (QR position X → DB index X-1)
+    if (qrCandidate.position !== undefined) {
+      const idx = qrCandidate.position - 1;
+      const byPosition = dbList[idx];
+      if (byPosition && byPosition.votes === qrCandidate.votes) {
+        // Same position + same vote count → same candidate, different name
         return byPosition;
       }
+    }
 
-      return undefined;
+    return undefined;
+  }
+
+  /**
+   * Find a QR candidate matching a DB candidate. Same strategy.
+   */
+  private matchQrCandidate(
+    qrList: CandidateVote[],
+    dbCandidate: CandidateVote,
+    index: number, // position in the DB list (used for fallback)
+  ): CandidateVote | undefined {
+    // 1. Exact name match
+    const byName = qrList.find(c => c.candidate === dbCandidate.candidate);
+    if (byName) return byName;
+
+    // 2. Position-based fallback (DB index X → QR position X+1)
+    const byPosition = qrList.find(c => c.position === index + 1);
+    if (byPosition && byPosition.votes === dbCandidate.votes) {
+      return byPosition;
+    }
+
+    return undefined;
+  }
+
+  private flagQrCandidateDiscrepancy(contest: ContestResult, candidate: CandidateVote): Discrepancy {
+    return {
+      contest_code: contest.contest_code,
+      contest_name: contest.contest_name,
+      candidate: candidate.candidate,
+      qr_votes: candidate.votes,
+      db_votes: 0,
     };
+  }
 
-    // Check QR → DB: flag QR candidates missing or mismatched in DB
+  private flagDbCandidateDiscrepancy(contest: ContestResult, candidate: CandidateVote): Discrepancy {
+    return {
+      contest_code: contest.contest_code,
+      contest_name: contest.contest_name,
+      candidate: candidate.candidate,
+      qr_votes: 0,
+      db_votes: candidate.votes,
+    };
+  }
+
+  private flagVoteMismatch(
+    contest: ContestResult,
+    qrCandidate: CandidateVote,
+    dbCandidate: CandidateVote,
+  ): Discrepancy {
+    return {
+      contest_code: contest.contest_code,
+      contest_name: contest.contest_name,
+      candidate: qrCandidate.candidate,
+      qr_votes: qrCandidate.votes,
+      db_votes: dbCandidate.votes,
+    };
+  }
+
+  /**
+   * Check QR → DB: flag QR candidates missing or mismatched in DB.
+   */
+  private findQrToDbDiscrepancies(qr: ContestResult[], db: ContestResult[]): Discrepancy[] {
+    const discrepancies: Discrepancy[] = [];
     for (const qrContest of qr) {
       // Skip RAW entries — they're unparsed text, not structured vote data
       if (qrContest.contest_code === 'RAW') continue;
       const dbContest = db.find(c => c.contest_code === qrContest.contest_code);
-      if (!dbContest) {
+      if (dbContest) {
+        discrepancies.push(...this.findQrContestDiscrepancies(qrContest, dbContest));
+      } else {
         // QR contest not found in DB at all → flag every candidate
-        for (const qrCandidate of qrContest.candidates) {
-          if (qrCandidate.candidate === 'Unparsed QR Data') continue;
-          discrepancies.push({
-            contest_code: qrContest.contest_code,
-            contest_name: qrContest.contest_name,
-            candidate: qrCandidate.candidate,
-            qr_votes: qrCandidate.votes,
-            db_votes: 0,
-          });
-        }
-        continue;
-      }
-
-      for (const qrCandidate of qrContest.candidates) {
-        if (qrCandidate.candidate === 'Unparsed QR Data') continue;
-        const dbCandidate = matchDbCandidate(dbContest.candidates, qrCandidate);
-        if (!dbCandidate) {
-          // QR candidate missing from DB → flag with db_votes: 0
-          discrepancies.push({
-            contest_code: qrContest.contest_code,
-            contest_name: qrContest.contest_name,
-            candidate: qrCandidate.candidate,
-            qr_votes: qrCandidate.votes,
-            db_votes: 0,
-          });
-        } else if (dbCandidate.votes !== qrCandidate.votes) {
-          discrepancies.push({
-            contest_code: qrContest.contest_code,
-            contest_name: qrContest.contest_name,
-            candidate: qrCandidate.candidate,
-            qr_votes: qrCandidate.votes,
-            db_votes: dbCandidate.votes,
-          });
-        }
+        discrepancies.push(...this.findQrContestMissingInDb(qrContest));
       }
     }
+    return discrepancies;
+  }
 
-    // Check DB → QR: flag DB candidates not found in QR
-    // Skip zero-vote DB candidates — VCM receipts omit them, so they are
-    // expected to be absent from the QR data.
+  private findQrContestMissingInDb(qrContest: ContestResult): Discrepancy[] {
+    const discrepancies: Discrepancy[] = [];
+    for (const qrCandidate of qrContest.candidates) {
+      if (qrCandidate.candidate === 'Unparsed QR Data') continue;
+      discrepancies.push(this.flagQrCandidateDiscrepancy(qrContest, qrCandidate));
+    }
+    return discrepancies;
+  }
+
+  private findQrContestDiscrepancies(qrContest: ContestResult, dbContest: ContestResult): Discrepancy[] {
+    const discrepancies: Discrepancy[] = [];
+    for (const qrCandidate of qrContest.candidates) {
+      if (qrCandidate.candidate === 'Unparsed QR Data') continue;
+      const dbCandidate = this.matchDbCandidate(dbContest.candidates, qrCandidate);
+      if (!dbCandidate) {
+        // QR candidate missing from DB → flag with db_votes: 0
+        discrepancies.push(this.flagQrCandidateDiscrepancy(qrContest, qrCandidate));
+      } else if (dbCandidate.votes !== qrCandidate.votes) {
+        discrepancies.push(this.flagVoteMismatch(qrContest, qrCandidate, dbCandidate));
+      }
+    }
+    return discrepancies;
+  }
+
+  /**
+   * Check DB → QR: flag DB candidates not found in QR.
+   * Skip zero-vote DB candidates — VCM receipts omit them, so they are
+   * expected to be absent from the QR data.
+   */
+  private findDbToQrDiscrepancies(db: ContestResult[], qr: ContestResult[]): Discrepancy[] {
+    const discrepancies: Discrepancy[] = [];
     for (const dbContest of db) {
       const qrContest = qr.find(c => c.contest_code === dbContest.contest_code);
-      if (!qrContest) {
+      if (qrContest) {
+        discrepancies.push(...this.findDbContestDiscrepancies(dbContest, qrContest));
+      } else {
         // DB contest not found in QR → flag only non-zero candidates
-        for (const dbCandidate of dbContest.candidates) {
-          if (dbCandidate.votes === 0) continue;
-          discrepancies.push({
-            contest_code: dbContest.contest_code,
-            contest_name: dbContest.contest_name,
-            candidate: dbCandidate.candidate,
-            qr_votes: 0,
-            db_votes: dbCandidate.votes,
-          });
-        }
-        continue;
-      }
-
-      for (let idx = 0; idx < dbContest.candidates.length; idx++) {
-        const dbCandidate = dbContest.candidates[idx];
-        if (dbCandidate.candidate === 'Unparsed QR Data') continue;
-        if (dbCandidate.votes === 0) continue;
-        const qrCandidate = matchQrCandidate(qrContest.candidates, dbCandidate, idx);
-        if (!qrCandidate) {
-          // DB candidate missing from QR → flag with qr_votes: 0
-          discrepancies.push({
-            contest_code: dbContest.contest_code,
-            contest_name: dbContest.contest_name,
-            candidate: dbCandidate.candidate,
-            qr_votes: 0,
-            db_votes: dbCandidate.votes,
-          });
-        }
+        discrepancies.push(...this.findDbContestMissingInQr(dbContest));
       }
     }
+    return discrepancies;
+  }
 
+  private findDbContestMissingInQr(dbContest: ContestResult): Discrepancy[] {
+    const discrepancies: Discrepancy[] = [];
+    for (const dbCandidate of dbContest.candidates) {
+      if (dbCandidate.votes === 0) continue;
+      discrepancies.push(this.flagDbCandidateDiscrepancy(dbContest, dbCandidate));
+    }
+    return discrepancies;
+  }
+
+  private findDbContestDiscrepancies(dbContest: ContestResult, qrContest: ContestResult): Discrepancy[] {
+    const discrepancies: Discrepancy[] = [];
+    for (let idx = 0; idx < dbContest.candidates.length; idx++) {
+      const dbCandidate = dbContest.candidates[idx];
+      if (dbCandidate.candidate === 'Unparsed QR Data') continue;
+      if (dbCandidate.votes === 0) continue;
+      const qrCandidate = this.matchQrCandidate(qrContest.candidates, dbCandidate, idx);
+      if (!qrCandidate) {
+        // DB candidate missing from QR → flag with qr_votes: 0
+        discrepancies.push(this.flagDbCandidateDiscrepancy(dbContest, dbCandidate));
+      }
+    }
     return discrepancies;
   }
 }

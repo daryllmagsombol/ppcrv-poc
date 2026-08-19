@@ -13,7 +13,7 @@ export interface QrOverlayProps {
   viewSize: Size;
 }
 
-export function QrOverlay({ state, pointsRef, cameraSize, viewSize }: QrOverlayProps) {
+export function QrOverlay({ state, pointsRef, cameraSize, viewSize }: Readonly<QrOverlayProps>) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Mirror props into refs so a single rAF loop can read fresh values without
@@ -35,7 +35,7 @@ export function QrOverlay({ state, pointsRef, cameraSize, viewSize }: QrOverlayP
     let phase = 0;
     let lastState: OverlayState | null = null;
     // Cached DPR + canvas size — recomputed only when container resizes
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
     let cw = 0;
     let ch = 0;
     // Cached search-line gradient (only Y depends on phase — recompute lazily)
@@ -45,7 +45,7 @@ export function QrOverlay({ state, pointsRef, cameraSize, viewSize }: QrOverlayP
     let lastSignature = '';
 
     const resize = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
       const vs = viewSizeRef.current;
       cw = Math.max(1, Math.floor(vs.width * dpr));
       ch = Math.max(1, Math.floor(vs.height * dpr));
@@ -71,7 +71,7 @@ export function QrOverlay({ state, pointsRef, cameraSize, viewSize }: QrOverlayP
       // handled by signature comparison below).
       // tracking: redraw only if state or corner points changed
       let sig = s;
-      if (points && points.length === 4) {
+      if (points?.length === 4) {
         // Round to 1px to ignore sub-pixel jitter
         sig += `|${Math.round(points[0].x)},${Math.round(points[0].y)},${Math.round(points[1].x)},${Math.round(points[1].y)},${Math.round(points[2].x)},${Math.round(points[2].y)},${Math.round(points[3].x)},${Math.round(points[3].y)}`;
       }
@@ -118,12 +118,12 @@ export function QrOverlay({ state, pointsRef, cameraSize, viewSize }: QrOverlayP
 
       if (s !== lastState) lastState = s;
 
-      if (s === 'tracking' && points && points.length === 4) {
+      if (s === 'tracking' && points?.length === 4) {
         drawTrackingQuad(ctx, points, cameraSizeRef.current, vs, dpr);
         return;
       }
 
-      if (s === 'acquiring' && points && points.length === 4) {
+      if (s === 'acquiring' && points?.length === 4) {
         drawAcquiringQuad(ctx, points, cameraSizeRef.current, vs, dpr);
         return;
       }
@@ -164,7 +164,6 @@ export function QrOverlay({ state, pointsRef, cameraSize, viewSize }: QrOverlayP
   return (
     <canvas
       ref={canvasRef}
-      aria-hidden="true"
       style={{
         position: 'absolute',
         inset: 0,
@@ -204,11 +203,11 @@ function drawTrackingQuad(
   ctx.fillStyle = 'rgba(34, 197, 94, 0.18)';
   ctx.fill();
   ctx.lineWidth = 3 * dpr;
-  ctx.strokeStyle = '#22c55e';
+  ctx.strokeStyle = 'rgb(34 197 94)'; // green-500
   ctx.stroke();
   // Corner brackets (constant style — no pulse)
   const bracket = 14 * dpr;
-  ctx.strokeStyle = '#16a34a';
+  ctx.strokeStyle = 'rgb(22 163 74)'; // green-600
   ctx.lineWidth = 4 * dpr;
   pts.forEach((p, i) => {
     const next = pts[(i + 1) % pts.length];
@@ -247,7 +246,7 @@ function drawAcquiringQuad(
   ctx.fillStyle = 'rgba(234, 179, 8, 0.25)';
   ctx.fill();
   ctx.lineWidth = 3 * dpr;
-  ctx.strokeStyle = '#eab308';
+  ctx.strokeStyle = 'rgb(234 179 8)'; // yellow-500
   ctx.stroke();
 }
 

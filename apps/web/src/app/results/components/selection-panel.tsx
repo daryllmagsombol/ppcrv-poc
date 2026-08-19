@@ -29,7 +29,7 @@ const CATEGORY_ORDER = [
   'Provincial Board','Mayor','Vice Mayor','Councilor','BARMM Party Rep','BARMM Parliament',
 ];
 
-export function SelectionPanel({ onSelectionChange }: SelectionPanelProps) {
+export function SelectionPanel({ onSelectionChange }: Readonly<SelectionPanelProps>) {
   const [regions, setRegions] = useState<string[]>([]);
   const [provinces, setProvinces] = useState<string[]>([]);
   const [municipalities, setMunicipalities] = useState<string[]>([]);
@@ -54,8 +54,6 @@ export function SelectionPanel({ onSelectionChange }: SelectionPanelProps) {
     barangays: false,
     vcs: false,
   });
-
-  const [collapsed, setCollapsed] = useState(false);
 
   // Generation counter to discard stale fetchContests responses
   const fetchGen = useRef(0);
@@ -162,9 +160,11 @@ export function SelectionPanel({ onSelectionChange }: SelectionPanelProps) {
       .finally(() => { if (gen === geoGen.current) setLoading(prev => ({ ...prev, vcs: false })); });
   }, [selectedBarangay, selectedRegion, selectedProvince, selectedMunicipality]);
 
-  // Auto-load national results on initial mount
+  // Auto-load national results on initial mount.
+  // national_only=true keeps the first fetch to just the 2 national contests
+  // (Senator + Party List) instead of all 5,624 contests.
   useEffect(() => {
-    onSelectionChange({ level: 'national' });
+    onSelectionChange({ level: 'national', national_only: 'true' });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const buildFilters = useCallback((): Record<string, string> => {
@@ -205,146 +205,149 @@ export function SelectionPanel({ onSelectionChange }: SelectionPanelProps) {
     onSelectionChange(buildFilters());
   }, [selectedContest, selectedCategory, buildFilters, onSelectionChange]);
 
-  const handleClear = useCallback(() => {
-    setSelectedRegion('');
-    setSelectedProvince('');
-    setSelectedMunicipality('');
-    setSelectedBarangay('');
-    setSelectedVC('');
-    setSelectedContest('');
-    setSelectedCategory('All');
-    setProvinces([]);
-    setMunicipalities([]);
-    setBarangays([]);
-    setVotingCenters([]);
-    void fetchContests({});
-  }, [fetchContests]);
-
   return (
-    <div className="rounded border border-gray-200 bg-[#F8F6F0]">
-      <button
-        onClick={() => setCollapsed(!collapsed)}
-        className="flex w-full items-center justify-between bg-[#1B3A5C] px-4 py-3 text-sm font-semibold uppercase tracking-wider text-[#F8F6F0]"
-      >
-        <span>SELECTION</span>
-        {/* m6: Use Tailwind classes instead of inline style */}
-        <span className={`transition-transform duration-200 ${collapsed ? '-rotate-90' : 'rotate-0'}`}>
-          ▼
-        </span>
-      </button>
-      {!collapsed && (
-        <div className="px-4 py-2">
+    // Design: filter card — white surface, radius 8, 0.5px border-border, shadow, padding 16
+    <div className="rounded-card border border-border bg-surface p-4 shadow-card">
+      <h2 className="text-2xl font-bold text-title">Selection</h2>
+
+      {/* Design: 5 geography dropdowns stacked, title-case labels */}
+      <div className="mt-4 flex flex-col gap-4">
+        <CascadingDropdown
+          label="Region"
+          options={regions.map(r => ({ value: r, label: r }))}
+          value={selectedRegion}
+          onChange={(e) => {
+            setSelectedRegion(e.target.value);
+            setSelectedProvince('');
+            setSelectedMunicipality('');
+            setSelectedBarangay('');
+            setSelectedVC('');
+            setSelectedContest('');
+            void fetchContests({ reg: e.target.value });
+          }}
+          loading={loading.regions}
+        />
+        <CascadingDropdown
+          label="Province"
+          options={provinces.map(p => ({ value: p, label: p }))}
+          value={selectedProvince}
+          onChange={(e) => {
+            setSelectedProvince(e.target.value);
+            setSelectedMunicipality('');
+            setSelectedBarangay('');
+            setSelectedVC('');
+            setSelectedContest('');
+            void fetchContests({ reg: selectedRegion, prv: e.target.value });
+          }}
+          disabled={!selectedRegion}
+          loading={loading.provinces}
+        />
+        <CascadingDropdown
+          label="Municipality"
+          options={municipalities.map(m => ({ value: m, label: m }))}
+          value={selectedMunicipality}
+          onChange={(e) => {
+            setSelectedMunicipality(e.target.value);
+            setSelectedBarangay('');
+            setSelectedVC('');
+            setSelectedContest('');
+            void fetchContests({ reg: selectedRegion, prv: selectedProvince, mun: e.target.value });
+          }}
+          disabled={!selectedProvince}
+          loading={loading.municipalities}
+        />
+        <CascadingDropdown
+          label="Barangay"
+          options={barangays.map(b => ({ value: b, label: b }))}
+          value={selectedBarangay}
+          onChange={(e) => {
+            setSelectedBarangay(e.target.value);
+            setSelectedVC('');
+            setSelectedContest('');
+            void fetchContests({ reg: selectedRegion, prv: selectedProvince, mun: selectedMunicipality, brgy: e.target.value });
+          }}
+          disabled={!selectedMunicipality}
+          loading={loading.barangays}
+        />
+        <CascadingDropdown
+          label="Voting Center"
+          options={votingCenters.map(v => ({ value: v, label: v }))}
+          value={selectedVC}
+          // M2: Clear selectedContest on VC change (consistent with other handlers)
+          onChange={(e) => {
+            setSelectedVC(e.target.value);
+            setSelectedContest('');
+          }}
+          disabled={!selectedBarangay}
+          loading={loading.vcs}
+        />
+      </div>
+
+      {/* Design: 0.5px divider between geography and election-type sections */}
+      <div className="my-4 border-t border-border" />
+
+      <h2 className="text-2xl font-bold text-title">Election Type</h2>
+      <div className="mt-4 flex flex-col gap-4">
+        {/* Category dropdown */}
+        <CascadingDropdown
+          label="Type"
+          options={categories.map(c => ({ value: c, label: c }))}
+          value={selectedCategory}
+          onChange={(e) => {
+            setSelectedCategory(e.target.value);
+            setSelectedContest('');
+          }}
+          disabled={categories.length === 0}
+        />
+        {selectedCategory !== 'All' && (
           <CascadingDropdown
-            label="REGION"
-            options={regions.map(r => ({ value: r, label: r }))}
-            value={selectedRegion}
-            onChange={(e) => {
-              setSelectedRegion(e.target.value);
-              setSelectedProvince('');
-              setSelectedMunicipality('');
-              setSelectedBarangay('');
-              setSelectedVC('');
-              setSelectedContest('');
-              void fetchContests({ reg: e.target.value });
-            }}
-            loading={loading.regions}
+            label="Contest"
+            options={contestInfos
+              .filter(c => c.category === selectedCategory || !selectedCategory)
+              .map(c => ({ value: c.code, label: c.name }))}
+            value={selectedContest}
+            onChange={(e) => setSelectedContest(e.target.value)}
+            disabled={contestInfos.length === 0 && !loadingContests}
+            loading={loadingContests}
+            placeholder={loadingContests ? 'Loading...' : 'Select Contest'}
           />
-          <CascadingDropdown
-            label="PROVINCE"
-            options={provinces.map(p => ({ value: p, label: p }))}
-            value={selectedProvince}
-            onChange={(e) => {
-              setSelectedProvince(e.target.value);
-              setSelectedMunicipality('');
-              setSelectedBarangay('');
-              setSelectedVC('');
-              setSelectedContest('');
-              void fetchContests({ reg: selectedRegion, prv: e.target.value });
-            }}
-            disabled={!selectedRegion}
-            loading={loading.provinces}
-          />
-          <CascadingDropdown
-            label="MUNICIPALITY"
-            options={municipalities.map(m => ({ value: m, label: m }))}
-            value={selectedMunicipality}
-            onChange={(e) => {
-              setSelectedMunicipality(e.target.value);
-              setSelectedBarangay('');
-              setSelectedVC('');
-              setSelectedContest('');
-              void fetchContests({ reg: selectedRegion, prv: selectedProvince, mun: e.target.value });
-            }}
-            disabled={!selectedProvince}
-            loading={loading.municipalities}
-          />
-          <CascadingDropdown
-            label="BARANGAY"
-            options={barangays.map(b => ({ value: b, label: b }))}
-            value={selectedBarangay}
-            onChange={(e) => {
-              setSelectedBarangay(e.target.value);
-              setSelectedVC('');
-              setSelectedContest('');
-              void fetchContests({ reg: selectedRegion, prv: selectedProvince, mun: selectedMunicipality, brgy: e.target.value });
-            }}
-            disabled={!selectedMunicipality}
-            loading={loading.barangays}
-          />
-          <CascadingDropdown
-            label="VOTING CENTER"
-            options={votingCenters.map(v => ({ value: v, label: v }))}
-            value={selectedVC}
-            // M2: Clear selectedContest on VC change (consistent with other handlers)
-            onChange={(e) => {
-              setSelectedVC(e.target.value);
-              setSelectedContest('');
-            }}
-            disabled={!selectedBarangay}
-            loading={loading.vcs}
-          />
-          {/* Category dropdown */}
-          <CascadingDropdown
-            label="TYPE"
-            options={categories.map(c => ({ value: c, label: c }))}
-            value={selectedCategory}
-            onChange={(e) => {
-              setSelectedCategory(e.target.value);
-              setSelectedContest('');
-            }}
-            disabled={categories.length === 0}
-          />
-          {selectedCategory !== 'All' && (
-            <CascadingDropdown
-              label="CONTEST"
-              options={contestInfos
-                .filter(c => c.category === selectedCategory || !selectedCategory)
-                .map(c => ({ value: c.code, label: c.name }))}
-              value={selectedContest}
-              onChange={(e) => setSelectedContest(e.target.value)}
-              disabled={contestInfos.length === 0 && !loadingContests}
-              loading={loadingContests}
-              placeholder={loadingContests ? 'Loading...' : 'Select Contest'}
+        )}
+      </div>
+
+      {/* Design: Apply (primary, full width) */}
+      <div className="mt-5">
+        <button
+          type="button"
+          onClick={handleSearch}
+          className="flex h-10 w-full items-center justify-center gap-2 rounded-card border-2 border-primary bg-primary px-3 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
+        >
+          {/* Design: optional 24px login icon */}
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true" className="h-6 w-6 shrink-0">
+            <path
+              d="M15 3h4a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-4"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
             />
-          )}
-          <div className="mt-3 flex justify-end gap-2 border-t border-gray-200 pt-3">
-            <button
-              type="button"
-              onClick={handleClear}
-              className="rounded border border-gray-400 px-3 py-1.5 text-sm font-semibold uppercase tracking-wider text-[#1B3A5C] transition-colors hover:bg-gray-200 disabled:opacity-50"
-            >
-              Clear
-            </button>
-            <button
-              type="button"
-              onClick={handleSearch}
-              className="rounded bg-[#2A4A6C] px-3 py-1.5 text-sm font-semibold uppercase tracking-wider text-[#F8F6F0] transition-colors hover:bg-[#3A5A7C] disabled:opacity-50"
-            >
-              Search
-            </button>
-          </div>
-        </div>
-      )}
+            <path
+              d="m10 17 5-5-5-5"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M15 12H3"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          Apply
+        </button>
+      </div>
     </div>
   );
 }

@@ -3,7 +3,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { SelectionPanel } from './components/selection-panel';
 import { ResultsTable } from './components/results-table';
-import { BreadcrumbNav } from './components/breadcrumb-nav';
 
 function getApiUrl(): string {
   return (process.env.NEXT_PUBLIC_API_URL || '') + '/api';
@@ -23,6 +22,20 @@ interface ResultsData {
   level: string;
   filters: Record<string, string>;
   contests: ContestGroup[];
+}
+
+// Senator seats — "X out of 12 positions shown"
+const POSITIONS = 12;
+
+/** Title-case an ALL-CAPS string: "SENATOR OF PHILIPPINES" → "Senator of the Philippines"
+ *  Lowercases articles/prepositions (of, the, and, for, etc.) unless they start the string. */
+function titleCase(s: string): string {
+  const small = new Set(['of', 'the', 'and', 'for', 'in', 'on', 'to', 'a', 'an']);
+  return s
+    .toLowerCase()
+    .split(' ')
+    .map((w, i) => (i > 0 && small.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(' ');
 }
 
 export default function ResultsPage() {
@@ -46,7 +59,7 @@ export default function ResultsPage() {
   const handleSelectionChange = useCallback(async (filters: Record<string, string>) => {
     // Cancel any in-flight request
     abortRef.current?.abort();
-    const controller = new AbortController();
+    const controller = new AbortController(); 
     abortRef.current = controller;
 
     setLoading(true);
@@ -65,27 +78,60 @@ export default function ResultsPage() {
     }
   }, []);
 
+  const contests = results?.contests ?? [];
+  const showEmptyState = !loading && contests.length === 0;
+
   return (
-    <main className="mx-auto max-w-5xl px-4 py-8">
-      <h1 className="mb-2 font-serif text-2xl font-bold text-[#1B3A5C]">
-        Election Results <span className="text-sm font-normal text-gray-400">(test deploy)</span>
-      </h1>
+    // §6 layout: desktop page margins 128 (xl, the 1440px reference),
+    // progressive margins below so the layout never crushes mid-width.
+    // bg-bg keeps the results content area on the design page background.
+    <main className="mx-auto w-full max-w-[1440px] bg-bg px-4 pb-8 pt-10 md:px-8 lg:px-16 xl:px-32">
+      {/* Design: page title row — ExtraBold primary, "Data last updated" right-aligned
+           (below on mobile). The 3px title/active-nav underline lives in the header. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h1 className="text-[32px] font-extrabold leading-tight text-primary md:text-[40px] md:leading-[54px]">
+          Election Results
+        </h1>
+        {lastUpdated && (
+          <p className="text-[15px] font-medium text-body md:text-base">
+            Data last updated: {lastUpdated}
+          </p>
+        )}
+      </div>
 
-      {lastUpdated && (
-        <p className="mb-6 text-sm text-gray-500">
-          Last Updated: {lastUpdated}
-        </p>
-      )}
+      {/* §6 two-column layout: selection sidebar + results content */}
+      <div className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[372px_minmax(0,1fr)]">
+        <SelectionPanel onSelectionChange={handleSelectionChange} />
 
-      <SelectionPanel onSelectionChange={handleSelectionChange} />
-
-      {results?.filters && <BreadcrumbNav filters={results.filters} />}
-
-      {/* m3: Keep stale results visible while loading (no flash) */}
-      <ResultsTable
-        contests={results?.contests || []}
-        loading={loading}
-      />
+        <div>
+          {showEmptyState ? (
+            // Design: no-results empty state — heading + centered card
+            <div className="mt-6">
+              <h2 className="text-[32px] font-bold leading-tight text-primary">
+                Can&apos;t View Election Results
+              </h2>
+              <div className="mx-auto mt-4 flex max-w-[788px] flex-col items-center rounded-card border border-border bg-surface p-8 text-center shadow-card">
+                <p className="text-[28px] font-bold text-title">
+                  No results found!
+                </p>
+                <p className="mt-2 text-lg text-body">
+                  Select a contest to view results.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* m3: Keep stale results visible while loading (no flash).
+                  ContestTable renders subtitle + heading card + table card per contest. */}
+              <ResultsTable
+                contests={contests}
+                loading={loading}
+                positions={POSITIONS}
+              />
+            </>
+          )}
+        </div>
+      </div>
     </main>
   );
 }

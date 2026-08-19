@@ -1,7 +1,13 @@
-import Link from "next/link";
 import type { Metadata } from "next";
-import NavAuth from "./nav-auth";
+import { Open_Sans } from "next/font/google";
+import AppHeader from "./app-header";
 import "./globals.css";
+
+const openSans = Open_Sans({
+  subsets: ["latin"],
+  variable: "--font-open-sans",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "PPCRV Election Results",
@@ -11,14 +17,12 @@ export const metadata: Metadata = {
 
 export default function RootLayout({
   children,
-}: {
-  children: React.ReactNode;
-}) {
+}: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en-PH">
-      <body className="bg-ballot text-ink font-body antialiased">
-        <header className="border-b border-gray-200 bg-white">
-          <NavAuth />
+    <html lang="en-PH" className={openSans.variable}>
+      <body className="bg-bg text-title font-sans antialiased">
+        <header className="relative z-40 bg-surface shadow-header">
+          <AppHeader />
         </header>
         {children}
       </body>

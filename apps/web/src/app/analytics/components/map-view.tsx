@@ -9,7 +9,7 @@ import { RegionStatus, ProvinceStatus, CityStatus, GeoSelection } from '../types
 function Spinner() {
   return (
     <div className="flex items-center gap-2">
-      <svg className="h-4 w-4 animate-spin text-gray-400" viewBox="0 0 24 24" fill="none">
+      <svg className="h-4 w-4 animate-spin text-legend" viewBox="0 0 24 24" fill="none">
         <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
         <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
       </svg>
@@ -31,10 +31,10 @@ interface MapViewProps {
 }
 
 function getColor(rate: number): string {
-  if (rate >= 80) return '#22c55e';
-  if (rate >= 50) return '#eab308';
-  if (rate >= 20) return '#f97316';
-  return '#ef4444';
+  if (rate >= 80) return 'rgb(34 197 94)'; // green-500
+  if (rate >= 50) return 'rgb(234 179 8)'; // yellow-500
+  if (rate >= 20) return 'rgb(249 115 22)'; // orange-500
+  return 'rgb(239 68 68)'; // red-500
 }
 
 function getStyle(rate: number, isSelected: boolean) {
@@ -42,7 +42,7 @@ function getStyle(rate: number, isSelected: boolean) {
     fillColor: getColor(rate),
     weight: isSelected ? 3 : 1,
     opacity: 1,
-    color: isSelected ? '#1B3A5C' : '#6b7280',
+    color: isSelected ? 'rgb(27 58 92)' : 'rgb(107 114 128)', // selected outline / default border
     fillOpacity: 0.7,
   };
 }
@@ -50,7 +50,7 @@ function getStyle(rate: number, isSelected: boolean) {
 function MapContent({
   loading, geoSelection, regionStatuses, provinceStatuses, cityStatuses,
   onSelectRegion, onSelectProvince, onSelectCity,
-}: Omit<MapViewProps, 'onBack'>) {
+}: Readonly<Omit<MapViewProps, 'onBack'>>) {
   const map = useMap();
   const [geoJsonData, setGeoJsonData] = useState<any>(null);
   const [geoKey, setGeoKey] = useState(0);
@@ -71,15 +71,15 @@ function MapContent({
 
   useEffect(() => {
     if (geoSelection.level === 'national') {
-      map.setView([12.8797, 121.7740], 6);
+      map.setView([12.8797, 121.774], 6);
     }
   }, [geoSelection.level, map]);
 
   // Show fallback list when GeoJSON is not available or has no features
-  if (!geoJsonData || !geoJsonData.features?.length) {
+  if (!geoJsonData?.features?.length) {
     if (loading) {
       return (
-        <div className="flex h-80 items-center justify-center text-sm text-gray-400">
+        <div className="flex h-80 items-center justify-center text-sm text-legend">
           <Spinner />
         </div>
       );
@@ -87,15 +87,15 @@ function MapContent({
     if (geoSelection.level === 'national') {
       return (
         <div className="h-80 overflow-y-auto">
-          <h3 className="mb-2 text-sm font-semibold text-gray-500">REGIONS</h3>
+          <h3 className="mb-2 text-sm font-semibold text-body">REGIONS</h3>
           {regionStatuses.map(r => (
             <button
               key={r.name}
               onClick={() => onSelectRegion(r.name)}
-              className="flex w-full items-center justify-between border-b px-2 py-1.5 text-left text-sm hover:bg-gray-50"
+              className="flex min-h-[40px] w-full items-center justify-between border-b border-divider px-2 py-1.5 text-left text-sm hover:bg-zebra"
             >
               <span>{r.name}</span>
-              <span className="text-xs text-gray-400">{r.completionRate}%</span>
+              <span className="text-xs text-legend">{r.completionRate}%</span>
             </button>
           ))}
         </div>
@@ -103,15 +103,15 @@ function MapContent({
     } else if (geoSelection.level === 'region') {
       return (
         <div className="h-80 overflow-y-auto">
-          <h3 className="mb-2 text-sm font-semibold text-gray-500">PROVINCES</h3>
+          <h3 className="mb-2 text-sm font-semibold text-body">PROVINCES</h3>
           {provinceStatuses.map(r => (
             <button
               key={r.name}
               onClick={() => geoSelection.region && onSelectProvince(geoSelection.region, r.name)}
-              className="flex w-full items-center justify-between border-b px-2 py-1.5 text-left text-sm hover:bg-gray-50"
+              className="flex min-h-[40px] w-full items-center justify-between border-b border-divider px-2 py-1.5 text-left text-sm hover:bg-zebra"
             >
               <span>{r.name}</span>
-              <span className="text-xs text-gray-400">{r.completionRate}%</span>
+              <span className="text-xs text-legend">{r.completionRate}%</span>
             </button>
           ))}
         </div>
@@ -119,15 +119,15 @@ function MapContent({
     } else if (geoSelection.level === 'province') {
       return (
         <div className="h-80 overflow-y-auto">
-          <h3 className="mb-2 text-sm font-semibold text-gray-500">CITIES</h3>
+          <h3 className="mb-2 text-sm font-semibold text-body">CITIES</h3>
           {cityStatuses.map(r => (
             <button
               key={r.name}
               onClick={() => geoSelection.region && geoSelection.province && onSelectCity(geoSelection.region, geoSelection.province, r.name)}
-              className="flex w-full items-center justify-between border-b px-2 py-1.5 text-left text-sm hover:bg-gray-50"
+              className="flex min-h-[40px] w-full items-center justify-between border-b border-divider px-2 py-1.5 text-left text-sm hover:bg-zebra"
             >
               <span>{r.name}</span>
-              <span className="text-xs text-gray-400">{r.completionRate}%</span>
+              <span className="text-xs text-legend">{r.completionRate}%</span>
             </button>
           ))}
         </div>
@@ -161,8 +161,9 @@ function MapContent({
                      feature?.properties?.ADM3_EN ||
                      '';
         const rate = statusMap.get(name);
+        const rateLabel = rate === undefined ? 'No data' : `${rate}%`;
 
-        layer.bindTooltip(`${name}: ${rate !== undefined ? `${rate}%` : 'No data'}`, {
+        layer.bindTooltip(`${name}: ${rateLabel}`, {
           sticky: true,
         });
 
@@ -182,11 +183,11 @@ function MapContent({
   );
 }
 
-export default function MapView(props: MapViewProps) {
+export default function MapView(props: Readonly<MapViewProps>) {
   return (
-    <div className="h-80 overflow-hidden rounded-lg">
+    <div className="relative z-0 h-80 overflow-hidden rounded-card">
       <MapContainer
-        center={[12.8797, 121.7740]}
+        center={[12.8797, 121.774]}
         zoom={6}
         className="h-full w-full"
         zoomControl={true}

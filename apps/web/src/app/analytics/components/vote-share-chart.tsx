@@ -1,70 +1,167 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  PieChart, Pie, Cell, Legend,
+  PieChart, Pie,
 } from 'recharts';
 import { VoteShareResponse } from '../types';
+import { chartPalette } from '@/design-tokens';
+
+const PAGE_SIZE = 10;
+
+type ChartType = 'bar' | 'pie';
 
 interface VoteShareChartProps {
   data: VoteShareResponse | null;
   loading: boolean;
 }
 
-const COLORS = ['#1B3A5C', '#2E6F95', '#4A9EBC', '#7EC8E3', '#B3DFF2', '#D4A843', '#C17A3A', '#8B5A2B', '#5C4033', '#3E2723'];
+interface PageItem {
+  id: string;
+  value: number | 'ellipsis';
+}
 
-export default function VoteShareChart({ data, loading }: VoteShareChartProps) {
-  const [chartType, setChartType] = useState<'bar' | 'pie'>('bar');
+function getActiveSegmentClass(): string {
+  return 'flex-1 rounded-input bg-primary text-sm font-semibold text-white';
+}
 
-  if (loading) {
-    return (
-      <div className="flex h-64 flex-col items-center justify-center gap-2 text-sm text-gray-400">
-        <svg className="h-5 w-5 animate-spin" viewBox="0 0 24 24" fill="none">
-          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-        </svg>
-        Loading...
-      </div>
-    );
+function getInactiveSegmentClass(): string {
+  return 'flex-1 rounded-input border border-border bg-surface text-sm font-semibold text-fieldValue hover:border-primary hover:text-primary';
+}
+
+function getActivePageButtonClass(): string {
+  return 'flex h-[34px] w-[34px] items-center justify-center rounded-input bg-primary text-sm font-semibold text-white';
+}
+
+function getInactivePageButtonClass(): string {
+  return 'flex h-[34px] w-[34px] items-center justify-center rounded-input bg-surface text-sm font-semibold text-primary';
+}
+
+// Windowed page list: first/last page always shown, current page with one
+// neighbor on each side, "…" placeholders in between.
+function buildPageItems(current: number, total: number): PageItem[] {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => ({ id: `page-${i + 1}`, value: i + 1 }));
   }
+  const items: PageItem[] = [{ id: 'page-1', value: 1 }];
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  if (start > 2) items.push({ id: 'ellipsis-left', value: 'ellipsis' });
+  for (let i = start; i <= end; i += 1) items.push({ id: `page-${i}`, value: i });
+  if (end < total - 1) items.push({ id: 'ellipsis-right', value: 'ellipsis' });
+  items.push({ id: `page-${total}`, value: total });
+  return items;
+}
 
-  if (!data || data.candidates.length === 0) {
-    return (
-      <div className="flex h-64 items-center justify-center text-sm text-gray-400">
-        Select a geography to view vote share
-      </div>
-    );
-  }
+function PageArrow({
+  direction,
+  disabled,
+  onNavigate,
+}: Readonly<{
+  direction: 'prev' | 'next';
+  disabled: boolean;
+  onNavigate: () => void;
+}>) {
+  const isPrev = direction === 'prev';
+  const label = isPrev ? 'Previous page' : 'Next page';
+  return (
+    <button
+      type="button"
+      onClick={onNavigate}
+      disabled={disabled}
+      aria-label={label}
+      className="flex h-6 w-6 items-center justify-center text-primary transition-opacity disabled:cursor-not-allowed disabled:opacity-30"
+    >
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.5" />
+        <path
+          d={isPrev ? 'M14 8l-4 4 4 4' : 'M10 8l4 4-4 4'}
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </button>
+  );
+}
 
-  const topCandidates = data.candidates.slice(0, 10);
+function Spinner() {
+  return (
+    <div className="flex h-64 flex-col items-center justify-center gap-2 text-sm text-legend">
+      <svg className="h-5 w-5 animate-spin" viewBox="0 0 24 24" fill="none">
+        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+      </svg>
+      Loading...
+    </div>
+  );
+}
+
+function EmptyState() {
+  return (
+    <div className="flex h-64 items-center justify-center text-sm text-legend">
+      Select a geography to view vote share
+    </div>
+  );
+}
+
+export default function VoteShareChart({ data, loading }: Readonly<VoteShareChartProps>) {
+  const [chartType, setChartType] = useState<ChartType>('bar');
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    setPage(1);
+  }, [data]);
+
+  if (loading) return <Spinner />;
+  if (!data || data.candidates.length === 0) return <EmptyState />;
+
+  const totalCandidates = data.candidates.length;
+  const totalPages = Math.max(1, Math.ceil(totalCandidates / PAGE_SIZE));
+  const pageStart = (page - 1) * PAGE_SIZE;
+  const pageCandidates = data.candidates.slice(pageStart, pageStart + PAGE_SIZE);
+  const pieData = pageCandidates.map((candidate, index) => ({
+    ...candidate,
+    fill: chartPalette[(pageStart + index) % chartPalette.length],
+  }));
 
   return (
     <div>
-      <div className="mb-3 flex items-center justify-between">
-        <span className="text-xs text-gray-500">
-          Total votes: {data.totalVotes.toLocaleString()}
+      <div className="mb-1 flex flex-wrap items-center gap-2">
+        <h3 className="text-[22px] font-bold leading-[30px] text-darkTitle">Performance Overview</h3>
+        <span className="flex items-center gap-2 rounded-input bg-legendPillBg px-2.5 py-1">
+          <span className="h-2 w-2 rounded-full bg-legendDot" aria-hidden="true" />
+          <span className="text-xs font-semibold text-legendLabel">Contribution Score</span>
         </span>
-        <div className="flex gap-1">
-          <button
-            onClick={() => setChartType('bar')}
-            className={`rounded px-2 py-0.5 text-xs ${chartType === 'bar' ? 'bg-[#1B3A5C] text-white' : 'bg-gray-100 text-gray-600'}`}
-          >
-            Bar
-          </button>
-          <button
-            onClick={() => setChartType('pie')}
-            className={`rounded px-2 py-0.5 text-xs ${chartType === 'pie' ? 'bg-[#1B3A5C] text-white' : 'bg-gray-100 text-gray-600'}`}
-          >
-            Pie
-          </button>
-        </div>
       </div>
+      <p className="mb-4 text-sm text-soft">
+        {pageCandidates.length} out of {totalCandidates} positions shown
+      </p>
+
+      {/* Bar / Pie segmented toggle */}
+      <fieldset
+        className="mb-4 flex h-10 w-full rounded-card bg-surface p-1 sm:w-60"
+        aria-label="Chart display"
+      >
+        {(['bar', 'pie'] as const).map(type => (
+          <button
+            key={type}
+            type="button"
+            onClick={() => setChartType(type)}
+            aria-pressed={chartType === type}
+            className={chartType === type ? getActiveSegmentClass() : getInactiveSegmentClass()}
+          >
+            {type === 'bar' ? 'Bar' : 'Pie'}
+          </button>
+        ))}
+      </fieldset>
 
       <div className="h-64">
         {chartType === 'bar' ? (
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={topCandidates} layout="vertical" margin={{ left: 20, right: 20 }}>
+            <BarChart data={pageCandidates} layout="vertical" margin={{ left: 20, right: 20 }}>
               <CartesianGrid strokeDasharray="3 3" />
               <XAxis type="number" tick={{ fontSize: 11 }} />
               <YAxis
@@ -79,14 +176,14 @@ export default function VoteShareChart({ data, loading }: VoteShareChartProps) {
                   'Votes',
                 ]}
               />
-              <Bar dataKey="votes" fill="#1B3A5C" radius={[0, 4, 4, 0]} />
+              <Bar dataKey="votes" fill={chartPalette[0]} radius={[0, 4, 4, 0]} />
             </BarChart>
           </ResponsiveContainer>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               <Pie
-                data={topCandidates}
+                data={pieData}
                 dataKey="votes"
                 nameKey="name"
                 cx="50%"
@@ -94,11 +191,7 @@ export default function VoteShareChart({ data, loading }: VoteShareChartProps) {
                 outerRadius={80}
                 label={({ name, percent }: any) => `${name} ${(percent * 100).toFixed(0)}%`}
                 labelLine={true}
-              >
-                {topCandidates.map((_, index) => (
-                  <Cell key={index} fill={COLORS[index % COLORS.length]} />
-                ))}
-              </Pie>
+              />
               <Tooltip
                 formatter={(value: any, _name: any, props: any) => [
                   `${typeof value === 'number' ? value.toLocaleString() : value} (${props.payload.percentage}%)`,
@@ -109,6 +202,45 @@ export default function VoteShareChart({ data, loading }: VoteShareChartProps) {
           </ResponsiveContainer>
         )}
       </div>
+
+      {totalPages > 1 && (
+        <div className="mt-4 flex items-center justify-center gap-2">
+          <PageArrow
+            direction="prev"
+            disabled={page === 1}
+            onNavigate={() => setPage(prev => Math.max(1, prev - 1))}
+          />
+          {buildPageItems(page, totalPages).map(item => {
+            if (typeof item.value !== 'number') {
+              return (
+                <span
+                  key={item.id}
+                  className="flex h-[34px] w-[34px] items-center justify-center text-sm text-body"
+                >
+                  …
+                </span>
+              );
+            }
+            const pageNumber = item.value;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setPage(pageNumber)}
+                aria-current={pageNumber === page ? 'page' : undefined}
+                className={pageNumber === page ? getActivePageButtonClass() : getInactivePageButtonClass()}
+              >
+                {pageNumber}
+              </button>
+            );
+          })}
+          <PageArrow
+            direction="next"
+            disabled={page === totalPages}
+            onNavigate={() => setPage(prev => Math.min(totalPages, prev + 1))}
+          />
+        </div>
+      )}
     </div>
   );
 }

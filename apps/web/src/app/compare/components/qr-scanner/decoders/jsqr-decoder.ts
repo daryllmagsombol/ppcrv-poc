@@ -55,7 +55,7 @@ export class JsQrDecoder implements QrDecoder {
       return null;
     }
     const result = jsQR(imageData.data, cw, ch, { inversionAttempts: 'dontInvert' });
-    if (!result || !result.data) return null;
+    if (!result?.data) return null;
     const loc = result.location as QrLocation;
     const invScale = 1 / scale;
     const map = (p: { x: number; y: number }): Point => ({

@@ -21,6 +21,9 @@ output.txt
 *.swp
 *.s
 
+# AI
+.serena/
+
 # Terraform
 *.tfstate
 *.tfstate.*

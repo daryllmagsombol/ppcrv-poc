@@ -1,8 +1,8 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import * as fs from 'fs';
-import * as path from 'path';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { ResultQueryDto } from './dto/result-query.dto';
 import { ResultsResponse, CandidateResult, ContestGroup } from './dto/results-response.dto';
 import { ContestInfo } from './dto/contest-info.dto';
@@ -37,20 +37,20 @@ function padContestCode(code: string | number): string {
 
 /** Strip leading zeros and parse as integer. */
 function cleanContestCode(code: string): number {
-  return parseInt(code, 10) || 0;
+  return Number.parseInt(code, 10) || 0;
 }
 
 /** Escape single quotes for DuckDB SQL string literals. */
 function esc(val: string): string {
-  return val.replace(/'/g, "''");
+  return val.replaceAll("'", "''");
 }
 
-const VALID_LEVELS = ['national', 'region', 'province', 'municipality', 'barangay', 'precinct'];
+const VALID_LEVELS = new Set<string>(['national', 'region', 'province', 'municipality', 'barangay', 'precinct']);
 
 @Injectable()
 export class ResultsService {
   private readonly parquetBase: string;
-  private contestNames: Record<string, string> = {};
+  private readonly contestNames: Record<string, string> = {};
 
   constructor() {
     // Default: resolve relative to project root (2 levels up from apps/api/)
@@ -155,9 +155,6 @@ export class ResultsService {
   }
 
   private buildContestQuery(params: ContestQueryParams): { sql: string; level: string } {
-    const filters: string[] = [];
-    let level = 'national';
-
     // M4: Validate partial geo params — reject incomplete ancestor chains
     if (params.brgy && (!params.mun || !params.prv || !params.reg)) {
       throw new BadRequestException(
@@ -175,37 +172,35 @@ export class ResultsService {
       );
     }
 
-    if (params.brgy) {
-      level = 'barangay';
-      filters.push(`brgy_name = '${esc(params.brgy)}'`);
-      filters.push(`mun_name = '${esc(params.mun!)}'`);
-      filters.push(`prv_name = '${esc(params.prv!)}'`);
-      filters.push(`reg_name = '${esc(params.reg!)}'`);
-    } else if (params.mun) {
-      level = 'municipality';
-      filters.push(`mun_name = '${esc(params.mun)}'`);
-      filters.push(`prv_name = '${esc(params.prv!)}'`);
-      filters.push(`reg_name = '${esc(params.reg!)}'`);
-    } else if (params.prv) {
-      level = 'province';
-      filters.push(`prv_name = '${esc(params.prv)}'`);
-      filters.push(`reg_name = '${esc(params.reg!)}'`);
-    } else if (params.reg) {
-      level = 'region';
-      filters.push(`reg_name = '${esc(params.reg)}'`);
-    }
+    let level = 'national';
+    if (params.brgy) level = 'barangay';
+    else if (params.mun) level = 'municipality';
+    else if (params.prv) level = 'province';
+    else if (params.reg) level = 'region';
+
+    // Build geo filters in ancestor order (brgy -> mun -> prv -> reg). Only the
+    // levels present in the request are included; validation above guarantees
+    // the ancestor chain is complete, so non-null assertion is not required.
+    const geoValues: Record<string, string> = {};
+    if (params.brgy) geoValues.brgy_name = params.brgy;
+    if (params.mun) geoValues.mun_name = params.mun;
+    if (params.prv) geoValues.prv_name = params.prv;
+    if (params.reg) geoValues.reg_name = params.reg;
+    const filters = Object.entries(geoValues).map(
+      ([col, value]) => `${col} = '${esc(value)}'`,
+    );
 
     const whereClause = filters.length > 0 ? `WHERE ${filters.join(' AND ')}` : '';
     const glob = `${this.parquetBase}/${level}/**/*.parquet`;
 
     const sql = `SELECT DISTINCT contest_code FROM '${glob}' ${whereClause} ORDER BY contest_code`
-      .trim().replace(/\s+/g, ' ');
+      .trim().replaceAll(/\s+/g, ' ');
 
     return { sql, level };
   }
 
   async getDistinctValues(level: string, column: string, parents?: Record<string, string>): Promise<string[]> {
-    if (!VALID_LEVELS.includes(level)) {
+    if (!VALID_LEVELS.has(level)) {
       throw new BadRequestException(`Invalid level: ${level}`);
     }
 
@@ -262,7 +257,7 @@ export class ResultsService {
       ${whereClause}
       GROUP BY contest_code, candidate_name, party_code
       ORDER BY contest_code, votes DESC
-    `.trim().replace(/\s+/g, ' ');
+    `.trim().replaceAll(/\s+/g, ' ');
 
     return { sql, level };
   }
