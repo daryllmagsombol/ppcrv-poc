@@ -46,6 +46,14 @@ interface PageItem {
   label: number | '…';
 }
 
+// "Showing 1–10 of 66" summary label, derived from the first/last rank on the
+// current page and the total row count. Single-row pages collapse to "Showing 5 of 66".
+function getShownRangeLabel(start: number | undefined, end: number | undefined, total: number): string {
+  if (start == null || end == null) return `Showing 0 of ${total}`;
+  if (start === end) return `Showing ${start} of ${total}`;
+  return `Showing ${start}\u2013${end} of ${total}`;
+}
+
 // Page pill window: first, current ± 1, ellipsis, last.
 function getPageItems(current: number, total: number): PageItem[] {
   if (total <= 7) {
@@ -105,8 +113,9 @@ function ContestTable({ contest, positions }: Readonly<{ contest: ContestGroup; 
   const safePage = Math.min(page, totalPages);
   const start = (safePage - 1) * ROWS_PER_PAGE;
   const pageCandidates = contest.candidates.slice(start, start + ROWS_PER_PAGE);
-  const shownCount = positions == null ? contest.candidates.length : Math.min(contest.candidates.length, positions);
-  const totalPositions = positions ?? contest.candidates.length;
+  const totalCandidates = contest.candidates.length;
+  const pageStartRank = pageCandidates[0]?.rank;
+  const pageEndRank = pageCandidates.at(-1)?.rank;
 
   return (
     // content-visibility skips layout/paint of off-screen tables, keeping the
@@ -126,7 +135,7 @@ function ContestTable({ contest, positions }: Readonly<{ contest: ContestGroup; 
           {contest.category} Candidate List
         </h3>
         <p className="mt-1 text-lg text-body">
-          {shownCount} out of {totalPositions} positions shown
+          {getShownRangeLabel(pageStartRank, pageEndRank, totalCandidates)}
         </p>
       </div>
 
