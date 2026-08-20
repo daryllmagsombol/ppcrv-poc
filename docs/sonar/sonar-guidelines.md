@@ -83,6 +83,23 @@ it('delegates to service', async () => {
 
 ## Code Smells (TypeScript)
 
+### Prefer `.at()` over negative array indexing
+
+**Rule:** `typescript:S7755`
+
+**Detection:** `arr[arr.length - 1]` / `arr[arr.length - 2]` style access from the end of an array
+
+**Fix:**
+```ts
+// ❌ Wrong
+const last = pageCandidates[pageCandidates.length - 1]?.rank;
+
+// ✅ Correct
+const last = pageCandidates.at(-1)?.rank;
+```
+
+`.at()` is part of the `esnext` lib (web tsconfig includes it) and reads clearer when indexing from the end. Note: `arr[0]` is not flagged — only `[length - index]` patterns.
+
 ### `parseInt` should be `Number.parseInt`
 
 **Rule:** `typescript:S6551`
