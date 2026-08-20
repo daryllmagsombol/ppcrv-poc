@@ -115,7 +115,7 @@ function ContestTable({ contest, positions }: Readonly<{ contest: ContestGroup; 
   const pageCandidates = contest.candidates.slice(start, start + ROWS_PER_PAGE);
   const totalCandidates = contest.candidates.length;
   const pageStartRank = pageCandidates[0]?.rank;
-  const pageEndRank = pageCandidates[pageCandidates.length - 1]?.rank;
+  const pageEndRank = pageCandidates.at(-1)?.rank;
 
   return (
     // content-visibility skips layout/paint of off-screen tables, keeping the
