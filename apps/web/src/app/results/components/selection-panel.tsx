@@ -27,6 +27,7 @@ interface ContestInfo {
 const CATEGORY_ORDER = [
   'All','Senator','Party List','Governor','Vice Governor','House of Reps',
   'Provincial Board','Mayor','Vice Mayor','Councilor','BARMM Party Rep','BARMM Parliament',
+  'BARMM Sectoral Rep','BARMM District Rep',
 ];
 
 export function SelectionPanel({ onSelectionChange }: Readonly<SelectionPanelProps>) {
@@ -59,6 +60,8 @@ export function SelectionPanel({ onSelectionChange }: Readonly<SelectionPanelPro
   const fetchGen = useRef(0);
   // Generation counter to discard stale geography fetch responses
   const geoGen = useRef(0);
+  // Guards the dataset-aware initial auto-load so it runs only once on mount
+  const didAutoLoad = useRef(false);
 
   useEffect(() => {
     setLoading(prev => ({ ...prev, regions: true }));
@@ -160,12 +163,23 @@ export function SelectionPanel({ onSelectionChange }: Readonly<SelectionPanelPro
       .finally(() => { if (gen === geoGen.current) setLoading(prev => ({ ...prev, vcs: false })); });
   }, [selectedBarangay, selectedRegion, selectedProvince, selectedMunicipality]);
 
-  // Auto-load national results on initial mount.
-  // national_only=true keeps the first fetch to just the 2 national contests
-  // (Senator + Party List) instead of all 5,624 contests.
+  // Auto-load results on initial mount, dataset-aware:
+  // - national datasets: national_only=true → just Senator + Party List
+  //   (avoids loading all 5,624 contests).
+  // - BARMM (no national contests): load all national-level contests.
+  const hasNationalContests = contestInfos.some(
+    (c) => c.category === 'Senator' || c.category === 'Party List',
+  );
+
   useEffect(() => {
-    onSelectionChange({ level: 'national', national_only: 'true' });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    if (didAutoLoad.current || loadingContests || contestInfos.length === 0) return;
+    didAutoLoad.current = true;
+    onSelectionChange(
+      hasNationalContests
+        ? { level: 'national', national_only: 'true' }
+        : { level: 'national' },
+    );
+  }, [hasNationalContests, contestInfos, loadingContests, onSelectionChange]);
 
   const buildFilters = useCallback((): Record<string, string> => {
     const filters: Record<string, string> = {};
@@ -174,7 +188,9 @@ export function SelectionPanel({ onSelectionChange }: Readonly<SelectionPanelPro
       filters.contest = selectedContest;
     } else if (selectedCategory === 'All') {
       if (!selectedRegion && !selectedProvince && !selectedMunicipality && !selectedBarangay && !selectedVC) {
-        filters.national_only = 'true';
+        if (hasNationalContests) {
+          filters.national_only = 'true';
+        }
       }
     }
 
@@ -198,7 +214,7 @@ export function SelectionPanel({ onSelectionChange }: Readonly<SelectionPanelPro
     }
 
     return filters;
-  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, selectedVC, selectedContest, selectedCategory]);
+  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, selectedVC, selectedContest, selectedCategory, hasNationalContests]);
 
   const handleSearch = useCallback(() => {
     if (!selectedContest && selectedCategory !== 'All') return;

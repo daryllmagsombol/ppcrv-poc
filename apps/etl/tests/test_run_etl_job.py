@@ -60,6 +60,7 @@ def base_env(monkeypatch):
     monkeypatch.setenv("PGUSER", "etl")
     monkeypatch.setenv("PGPASSWORD", "s3cr3t")
     monkeypatch.delenv("CONTEST_NAMES_KEY", raising=False)
+    monkeypatch.delenv("CANDIDATES_KEY", raising=False)
     monkeypatch.delenv("PARQUET_BASE_PATH", raising=False)
     monkeypatch.delenv("ETL_VERSION", raising=False)
     monkeypatch.delenv("SNS_TOPIC_ARN", raising=False)
@@ -100,6 +101,7 @@ def test_missing_redis_url_exits_2(monkeypatch, base_env):
 def test_default_contest_names_key(monkeypatch, base_env):
     cfg = run_etl_job.get_config()
     assert cfg["contest_names_key"] == "ref/contest-names.json"
+    assert cfg["candidates_key"] == "ref/candidates.csv"
     assert cfg["parquet_base_path"] == "/mnt/parquet"
     assert cfg["etl_version"] == "1"
 
@@ -130,17 +132,18 @@ def test_happy_path(monkeypatch, tmp_path, base_env):
 
     assert exc.value.code == 0
 
-    assert S3_CLIENT.download_file.call_count == 3
+    assert S3_CLIENT.download_file.call_count == 4
     dl = S3_CLIENT.download_file.call_args_list
     keys = sorted(c.args[1] for c in dl)
-    assert keys == ["ref/contest-names.json", "uploads/precincts.csv", "uploads/results.csv"]
+    assert keys == ["ref/candidates.csv", "ref/contest-names.json", "uploads/precincts.csv", "uploads/results.csv"]
     dests = sorted(c.args[2] for c in dl)
-    assert dests == ["/tmp/contest-names.json", "/tmp/precincts.csv", "/tmp/results.csv"]
+    assert dests == ["/tmp/candidates.csv", "/tmp/contest-names.json", "/tmp/precincts.csv", "/tmp/results.csv"]
 
     AGG_MOD.aggregate_all_levels.assert_called_once()
     call_kw = AGG_MOD.aggregate_all_levels.call_args.kwargs
     assert call_kw["csv_path"] == Path("/tmp/results.csv")
     assert call_kw["precincts_path"] == Path("/tmp/precincts.csv")
+    assert call_kw["candidates_path"] == Path("/tmp/candidates.csv")
     assert call_kw["output_dir"] == Path(parquet_base)
 
     assert S3_CLIENT.upload_file.call_count == len(run_etl_job.LEVEL_NAMES)

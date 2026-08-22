@@ -127,6 +127,53 @@ def test_unmatched_precincts(tmp_path: Path):
     assert result.levels["region"].total_votes == 883
 
 
+def test_candidate_code_join_resolves_names(tmp_path: Path):
+    """BARMM-format results (CANDIDATE_CODE) resolve candidate_name via candidates.csv."""
+    result = aggregate_all_levels(
+        csv_path=FIXTURES / "results-code.csv",
+        precincts_path=FIXTURES / "precincts.csv",
+        candidates_path=FIXTURES / "candidates-code.csv",
+        output_dir=tmp_path,
+    )
+
+    assert result.levels["national"].total_votes == 60
+
+    pf = pq.ParquetFile(result.levels["national"].output_files[0])
+    table = pf.read()
+    assert "candidate_name" in table.column_names
+    names = set(table.to_pydict()["candidate_name"])
+    assert names == {"ALPHA", "BRAVO", "CHARLIE"}
+
+
+def test_candidate_code_requires_candidates_path(tmp_path: Path):
+    """BARMM-format results without candidates.csv must fail loudly."""
+    with pytest.raises(ValueError):
+        aggregate_all_levels(
+            csv_path=FIXTURES / "results-code.csv",
+            precincts_path=FIXTURES / "precincts.csv",
+            output_dir=tmp_path,
+        )
+
+
+def test_candidate_code_join_restores_leading_zero(tmp_path: Path):
+    """District candidate codes read as BIGINT lose leading zeros; the join
+    must LPAD them back so names resolve (BARMM region-07 district codes)."""
+    result = aggregate_all_levels(
+        csv_path=FIXTURES / "results-code-leading-zero.csv",
+        precincts_path=FIXTURES / "precincts.csv",
+        candidates_path=FIXTURES / "candidates-code-leading-zero.csv",
+        output_dir=tmp_path,
+    )
+
+    assert result.levels["national"].total_votes == 5
+    names = set(
+        pq.ParquetFile(result.levels["national"].output_files[0])
+        .read()
+        .to_pydict()["candidate_name"]
+    )
+    assert names == {"DELTA"}
+
+
 def test_memory_limit_env_override(monkeypatch, tmp_path: Path):
     """DUCKDB_MEMORY_LIMIT overrides the aggregator's memory_limit (default 6GB)."""
     import src.etl.aggregator as agg

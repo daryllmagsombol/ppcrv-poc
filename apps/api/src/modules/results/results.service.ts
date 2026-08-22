@@ -20,7 +20,12 @@ const CATEGORY_MAP: Record<string, string> = {
   '010': 'Councilor',
   '011': 'Party List',
   '012': 'BARMM Party Rep',
+  '013': 'BARMM Sectoral Rep',
   '014': 'BARMM Parliament',
+  '015': 'BARMM Sectoral Rep',
+  '016': 'BARMM Sectoral Rep',
+  '017': 'BARMM Sectoral Rep',
+  '018': 'BARMM District Rep',
 };
 
 interface ContestQueryParams {

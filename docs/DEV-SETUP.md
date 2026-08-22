@@ -27,6 +27,10 @@ brew install duckdb
 
 **Google Drive:** Download `results.csv` (2 GB) and place it at `sample-csv/results.csv`. The file is gitignored — you need to obtain it separately.
 
+> **Two `results.csv` formats.** The ETL auto-detects the schema at run time:
+> - **Legacy (national):** column 3 is `CANDIDATE_NAME` (the candidate's name inline).
+> - **BARMM:** column 3 is `CANDIDATE_CODE` (a foreign key into `candidates.csv`). This format **requires** passing `--candidates sample-csv/candidates.csv` to the aggregation step, otherwise it raises `ValueError: candidates.csv is required when the results CSV uses CANDIDATE_CODE`.
+
 ---
 
 ## Project Structure
@@ -46,12 +50,14 @@ pprcv-poc/
 │   │   ├── src/etl/
 │   │   │   ├── aggregator.py       # Multi-level aggregation
 │   │   │   ├── models.py           # Dataclass models
-│   │   │   └── processor.py        # Simple aggregation
+│   │   │   ├── processor.py        # Simple aggregation
+│   │   │   └── schema.py           # CSV schema detection (CANDIDATE_NAME vs CANDIDATE_CODE)
 │   │   ├── scripts/
 │   │   │   ├── run_aggregation.py        # CLI entry point
 │   │   │   ├── load_ref_data.py          # Postgres loader
+│   │   │   ├── run_etl_job.py            # Cloud orchestrator
 │   │   │   └── generate-contest-names.mjs
-│   │   ├── tests/                  # Pytest (13 tests)
+│   │   ├── tests/                  # Pytest
 │   │   │   └── fixtures/
 │   │   ├── output/                 # Generated Parquet (gitignored)
 │   │   ├── .env.example
@@ -102,33 +108,44 @@ cp apps/etl/.env.example apps/etl/.env          # macOS/Linux
 
 # 3. Scaffold reference database
 python3 apps/etl/scripts/load_ref_data.py
+# Use --fresh to drop + reload (required when swapping datasets, e.g. BARMM):
+# python3 apps/etl/scripts/load_ref_data.py --fresh
 
-# 4. (Optional) Install & start Redis for fast analytics
+# 4. Regenerate the contest-name lookup (reads sample-csv/contest.csv)
+node apps/etl/scripts/generate-contest-names.mjs
+
+# 5. (Optional) Install & start Redis for fast analytics
 brew install redis && brew services start redis
 echo "REDIS_URL=redis://localhost:6379" >> apps/api/.env
 
-# 5. Run ETL aggregation + seed Redis (full CSV)
+# 6. Run ETL aggregation + seed Redis (full CSV)
+#    --candidates is REQUIRED when results.csv uses CANDIDATE_CODE (BARMM).
+#    --refresh wipes stale Parquet from a previous dataset.
 bash scripts/run-aggregation-and-seed.sh \
   sample-csv/results.csv \
   sample-csv/precincts.csv \
-  apps/etl/output
+  apps/etl/output \
+  --candidates sample-csv/candidates.csv \
+  --refresh
 
 # For dev iteration (100k rows, ~5s), add --sample 100000:
 # bash scripts/run-aggregation-and-seed.sh \
 #   sample-csv/results.csv \
 #   sample-csv/precincts.csv \
-#   apps/etl/output --sample 100000
+#   apps/etl/output \
+#   --candidates sample-csv/candidates.csv --sample 100000
 
 # If you don't use Redis, run aggregation directly:
 # python3 apps/etl/scripts/run_aggregation.py \
 #   sample-csv/results.csv \
 #   sample-csv/precincts.csv \
-#   apps/etl/output
+#   apps/etl/output \
+#   --candidates sample-csv/candidates.csv --refresh
 
 # Windows — bash wrapper doesn't work, run Python directly:
-# python apps/etl/scripts/run_aggregation.py sample-csv/results.csv sample-csv/precincts.csv apps/etl/output --sample 100000
+# python apps/etl/scripts/run_aggregation.py sample-csv/results.csv sample-csv/precincts.csv apps/etl/output --candidates sample-csv/candidates.csv --refresh --sample 100000
 
-# 6. Start API + Frontend
+# 7. Start API + Frontend
 pnpm dev
 ```
 
@@ -202,6 +219,13 @@ Re-run with `--fresh` to drop and reload:
 python3 apps/etl/scripts/load_ref_data.py --fresh
 ```
 
+> **Swapping datasets (e.g. loading BARMM):** the loader skips silently when
+> `ref_parties` already has rows (`already_loaded`), so **always pass `--fresh`**
+> after replacing the files in `sample-csv/`. Expected row counts are dataset
+> dependent (national ≈ 339 parties / 5645 contests / 93629 precincts /
+> 41647 candidates; BARMM ≈ 291 parties / 38 contests / 5212 precincts /
+> 147 candidates).
+
 ---
 
 ## 2. ETL Pipeline (apps/etl)
@@ -222,7 +246,8 @@ Full run (24M rows):
 python3 apps/etl/scripts/run_aggregation.py \
   sample-csv/results.csv \
   sample-csv/precincts.csv \
-  apps/etl/output
+  apps/etl/output \
+  --candidates sample-csv/candidates.csv
 ```
 
 Dev iteration (100k rows, ~5s):
@@ -231,7 +256,8 @@ Dev iteration (100k rows, ~5s):
 python3 apps/etl/scripts/run_aggregation.py \
   sample-csv/results.csv \
   sample-csv/precincts.csv \
-  apps/etl/output --sample 100000
+  apps/etl/output \
+  --candidates sample-csv/candidates.csv --sample 100000
 ```
 
 Use `--refresh` to wipe the output directory first (clean slate after code changes):
@@ -240,7 +266,8 @@ Use `--refresh` to wipe the output directory first (clean slate after code chang
 python3 apps/etl/scripts/run_aggregation.py \
   sample-csv/results.csv \
   sample-csv/precincts.csv \
-  apps/etl/output --refresh
+  apps/etl/output \
+  --candidates sample-csv/candidates.csv --refresh
 ```
 
 **With Redis seeding:** Use the wrapper script to run aggregation and seed Redis in one step:
@@ -249,10 +276,32 @@ python3 apps/etl/scripts/run_aggregation.py \
 bash scripts/run-aggregation-and-seed.sh \
   sample-csv/results.csv \
   sample-csv/precincts.csv \
-  apps/etl/output
+  apps/etl/output \
+  --candidates sample-csv/candidates.csv
 ```
 
-Passes all flags through (`--sample`, `--refresh`, etc.). Skips seeding if `REDIS_URL` is not set.
+Passes all flags through (`--sample`, `--refresh`, `--candidates`, etc.). Skips seeding if `REDIS_URL` is not set.
+
+### `--candidates` and the two results formats
+
+The ETL inspects the `results.csv` header to decide how to resolve the candidate:
+
+| Column 3 | Format | `--candidates` flag |
+|---|---|---|
+| `CANDIDATE_NAME` | Legacy national | optional (ignored) |
+| `CANDIDATE_CODE` | BARMM | **required** — the pipeline joins `candidates.csv` (on `CONTEST_CODE` + `CANDIDATE_CODE`) to resolve `candidate_name` |
+
+The Parquet output always exposes `candidate_name`, so `seed-redis.ts` and the
+API are unaffected by which format the source CSV uses. If `CANDIDATE_CODE` is
+present and `--candidates` is omitted, aggregation fails with
+`ValueError: candidates.csv is required when the results CSV uses CANDIDATE_CODE`.
+
+> **When testing the BARMM dataset**, remember to also:
+> 1. `python3 apps/etl/scripts/load_ref_data.py --fresh` (reload reference tables), and
+> 2. `node apps/etl/scripts/generate-contest-names.mjs` (the bundled `contest-names.json`
+>    only contains national contest codes — BARMM codes like `01395000`, `01807001`
+>    render as raw codes until it is regenerated), and
+> 3. pass `--refresh` to the aggregation so stale national partitions are wiped.
 
 ### DuckDB configuration
 
@@ -293,7 +342,7 @@ apps/etl/output/
 
 ```bash
 cd apps/etl && pytest tests/ -v
-# → 13 passed
+# → 52 passed
 ```
 
 ---
@@ -348,7 +397,8 @@ The recommended way is the wrapper script, which auto-detects `REDIS_URL` from `
 bash scripts/run-aggregation-and-seed.sh \
   sample-csv/results.csv \
   sample-csv/precincts.csv \
-  apps/etl/output
+  apps/etl/output \
+  --candidates sample-csv/candidates.csv
 ```
 
 To seed Redis manually (e.g. after changing only the `.env` or re-running ETL without the wrapper):
@@ -487,6 +537,8 @@ This uses Turborepo to run `dev` in both `apps/api` and `apps/web` concurrently.
 | Frontend shows blank page / 404 | API not running | Wait for `pnpm dev` to finish starting both services |
 | `Module not found: Can't resolve` | Node deps not installed | `pnpm install` |
 | API returns stale results | DuckDB querying old Parquet | Re-run ETL aggregation |
+| `ValueError: candidates.csv is required when the results CSV uses CANDIDATE_CODE` | results.csv is in BARMM format but `--candidates` was not passed | Add `--candidates sample-csv/candidates.csv` to `run_aggregation.py` / `run-aggregation-and-seed.sh` |
+| Contest names show as raw 8-digit codes | `contest-names.json` not regenerated for the current dataset | `node apps/etl/scripts/generate-contest-names.mjs` |
 | `python: command not found` | macOS has no `python` alias by default | Use `python3` instead of `python` |
 | `'cp' is not recognized` | Windows uses `copy` instead of `cp` | Use `copy apps\etl\.env.example apps\etl\.env` |
 | `'createdb' is not recognized` | PostgreSQL `bin/` not in PATH | Add `C:\Program Files\PostgreSQL\16\bin` to your system PATH |

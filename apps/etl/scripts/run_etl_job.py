@@ -33,6 +33,7 @@ KEEP_EFS_VERSIONS = 2
 
 DEFAULT_REGION = "ap-southeast-1"
 DEFAULT_CONTEST_NAMES_KEY = "ref/contest-names.json"
+DEFAULT_CANDIDATES_KEY = "ref/candidates.csv"
 DEFAULT_PARQUET_BASE_PATH = "/mnt/parquet"
 
 
@@ -51,6 +52,7 @@ def get_config() -> dict:
         "results_key": os.environ["RESULTS_KEY"],
         "precincts_key": os.environ["PRECINCTS_KEY"],
         "contest_names_key": os.environ.get("CONTEST_NAMES_KEY", DEFAULT_CONTEST_NAMES_KEY),
+        "candidates_key": os.environ.get("CANDIDATES_KEY", DEFAULT_CANDIDATES_KEY),
         "parquet_base_path": os.environ.get("PARQUET_BASE_PATH", DEFAULT_PARQUET_BASE_PATH),
         "redis_url": os.environ["REDIS_URL"],
         "etl_version": os.environ.get("ETL_VERSION", "1"),
@@ -64,11 +66,12 @@ def get_config() -> dict:
     }
 
 
-def download_inputs(s3_client, bucket: str, results_key: str, precincts_key: str, contest_key: str) -> None:
+def download_inputs(s3_client, bucket: str, results_key: str, precincts_key: str, contest_key: str, candidates_key: str) -> None:
     targets = (
         (results_key, "/tmp/results.csv"),
         (precincts_key, "/tmp/precincts.csv"),
         (contest_key, "/tmp/contest-names.json"),
+        (candidates_key, "/tmp/candidates.csv"),
     )
     for key, dest in targets:
         _log(f"Downloading s3://{bucket}/{key} -> {dest}")
@@ -291,6 +294,7 @@ def main() -> None:
             cfg["results_key"],
             cfg["precincts_key"],
             cfg["contest_names_key"],
+            cfg["candidates_key"],
         )
 
         # ETL_CLOUD_MODE=1 (set in the in-cloud ETL task def) routes Parquet
@@ -327,6 +331,7 @@ def main() -> None:
             precincts_path=Path("/tmp/precincts.csv"),
             output_dir=Path(staging_dir),
             sample=cfg["sample"],
+            candidates_path=Path("/tmp/candidates.csv"),
         )
 
         if cloud_mode:
