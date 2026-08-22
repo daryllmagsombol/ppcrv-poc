@@ -153,11 +153,11 @@ jobs:
       - name: Terraform init
         working-directory: infra/terraform
         run: |
-          terraform init -input=false \
+          terraform init -input=false -lock-timeout=15m \
             -backend-config="bucket=ppcrv-tfstate-${{ secrets.AWS_ACCOUNT_ID }}-ap-southeast-1" \
             -backend-config="region=ap-southeast-1" \
             -backend-config="dynamodb_table=ppcrv-tfstate-lock"
 
       - name: Terraform apply
         working-directory: infra/terraform
-        run: terraform apply -auto-approve -input=false -var="aws_profile="
+        run: terraform apply -auto-approve -input=false -var="aws_profile=" -lock-timeout=15m
