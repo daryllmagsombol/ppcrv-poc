@@ -28,7 +28,7 @@ describe('ResultsService', () => {
 
   describe('contestNames', () => {
     it('loads contest names from the bundled data file', () => {
-      expect((service as any).contestNames['00399000']).toBe('SENATOR OF PHILIPPINES');
+      expect((service as any).contestNames['01295000']).toBe('BARMM REGIONAL PARLIAMENTARY POLITICAL PARTY');
     });
 
     it('prefers CONTEST_NAMES_PATH when set', async () => {
