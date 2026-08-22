@@ -28,7 +28,7 @@ describe('ResultsService', () => {
 
   describe('contestNames', () => {
     it('loads contest names from the bundled data file', () => {
-      expect((service as any).contestNames['00399000']).toBe('SENATOR OF PHILIPPINES');
+      expect((service as any).contestNames['01295000']).toBe('BARMM REGIONAL PARLIAMENTARY POLITICAL PARTY');
     });
 
     it('prefers CONTEST_NAMES_PATH when set', async () => {
@@ -92,6 +92,31 @@ describe('ResultsService', () => {
     it('should return Party List for code 011', () => {
       const result = (service as any).categoryFromCode('01101000');
       expect(result).toBe('Party List');
+    });
+
+    it('should return BARMM Sectoral Rep for code 013', () => {
+      const result = (service as any).categoryFromCode('01395000');
+      expect(result).toBe('BARMM Sectoral Rep');
+    });
+
+    it('should return BARMM Sectoral Rep for code 015', () => {
+      const result = (service as any).categoryFromCode('01595000');
+      expect(result).toBe('BARMM Sectoral Rep');
+    });
+
+    it('should return BARMM Sectoral Rep for code 016', () => {
+      const result = (service as any).categoryFromCode('01695000');
+      expect(result).toBe('BARMM Sectoral Rep');
+    });
+
+    it('should return BARMM Sectoral Rep for code 017', () => {
+      const result = (service as any).categoryFromCode('01795000');
+      expect(result).toBe('BARMM Sectoral Rep');
+    });
+
+    it('should return BARMM District Rep for code 018', () => {
+      const result = (service as any).categoryFromCode('01807001');
+      expect(result).toBe('BARMM District Rep');
     });
   });
 

@@ -25,6 +25,11 @@ def main() -> None:
     parser.add_argument("precincts_path", type=Path, help="Path to precincts reference CSV")
     parser.add_argument("output_dir", type=Path, help="Output directory for Parquet files")
     parser.add_argument(
+        "--candidates", type=Path, default=None, dest="candidates_path",
+        help="Optional: path to candidates.csv (required for the BARMM "
+        "CANDIDATE_CODE results format to resolve candidate names)",
+    )
+    parser.add_argument(
         "--sample", type=int, default=None,
         help="Optional: number of rows to sample (for fast dev iteration)"
     )
@@ -43,6 +48,7 @@ def main() -> None:
         precincts_path=args.precincts_path,
         output_dir=args.output_dir,
         sample=args.sample,
+        candidates_path=args.candidates_path,
     )
 
     print("=== Aggregation Complete ===")

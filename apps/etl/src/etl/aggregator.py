@@ -8,6 +8,7 @@ from typing import Optional
 import duckdb
 
 from .models import LevelResult, MultiLevelAggregationResult
+from .schema import detect_candidate_column
 
 
 def _collect_parquet_files(root: Path) -> list[str]:
@@ -54,17 +55,39 @@ LEVEL_CONFIG = [
 ]
 
 
-def _join_query(csv_path: str | Path, precincts_path: str | Path, sample: Optional[int] = None) -> str:
-    """Return a SQL subquery that joins results with precincts on the fly."""
+def _join_query(csv_path: str | Path, precincts_path: str | Path, sample: Optional[int] = None, candidates_path: Optional[str | Path] = None) -> str:
+    """Return a SQL subquery that joins results with precincts (and, for the
+    BARMM CANDIDATE_CODE format, candidates) on the fly."""
     csv_source = (
         f"read_csv_auto('{csv_path}')"
         if sample is None
         else f"(SELECT * FROM read_csv_auto('{csv_path}') USING SAMPLE {sample} ROWS)"
     )
+
+    if detect_candidate_column(csv_path) == "candidate_code":
+        if candidates_path is None:
+            raise ValueError(
+                "candidates.csv is required when the results CSV uses "
+                "CANDIDATE_CODE (BARMM format); pass candidates_path to "
+                "aggregate_all_levels()"
+            )
+        candidate_expr = (
+            "COALESCE(c.candidate_name::VARCHAR, r.candidate_code::VARCHAR) "
+            "AS candidate_name"
+        )
+        candidates_join = (
+            f"LEFT JOIN read_csv_auto('{candidates_path}') c "
+            f"  ON LPAD(r.contest_code::VARCHAR, 8, '0') = LPAD(c.contest_code::VARCHAR, 8, '0') "
+            f" AND LPAD(r.candidate_code::VARCHAR, 10, '0') = LPAD(c.candidate_code::VARCHAR, 10, '0')"
+        )
+    else:
+        candidate_expr = "r.candidate_name::VARCHAR AS candidate_name"
+        candidates_join = ""
+
     return (
         f"SELECT "
         f"  r.contest_code::VARCHAR AS contest_code, "
-        f"  r.candidate_name::VARCHAR AS candidate_name, "
+        f"  {candidate_expr}, "
         f"  r.party_code::VARCHAR AS party_code, "
         f"  CAST(r.votes_amount AS INTEGER) AS votes_amount, "
         f"  CAST(r.over_votes AS INTEGER) AS over_votes, "
@@ -76,7 +99,8 @@ def _join_query(csv_path: str | Path, precincts_path: str | Path, sample: Option
         f"  p.pollplace::VARCHAR AS pollplace "
         f"FROM {csv_source} r "
         f"LEFT JOIN read_csv_auto('{precincts_path}') p "
-        f"  ON LPAD(r.precinct_code::VARCHAR, 8, '0') = LPAD(p.clustered_prec::VARCHAR, 8, '0')"
+        f"  ON LPAD(r.precinct_code::VARCHAR, 8, '0') = LPAD(p.clustered_prec::VARCHAR, 8, '0') "
+        f"{candidates_join}"
     )
 
 
@@ -85,6 +109,7 @@ def aggregate_all_levels(
     precincts_path: str | Path,
     output_dir: str | Path,
     sample: Optional[int] = None,
+    candidates_path: Optional[str | Path] = None,
 ) -> MultiLevelAggregationResult:
     """Read results CSV, join with precinct hierarchy, aggregate at 6 levels.
 
@@ -136,7 +161,7 @@ def aggregate_all_levels(
             )
 
             select_exprs = ", ".join(group_cols)
-            join_source = _join_query(csv_path, precincts_path, sample)
+            join_source = _join_query(csv_path, precincts_path, sample, candidates_path)
 
             agg_and_copy_sql = (
                 f"COPY ("

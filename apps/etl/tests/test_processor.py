@@ -101,3 +101,52 @@ def test_real_results_csv(tmp_path: Path):
     assert result.contest_count == 1
     # Use >= 1 to tolerate DuckDB splitting a partition into multiple files
     assert len(result.output_files) >= 1
+
+
+def test_candidate_code_join_resolves_names(tmp_path: Path):
+    """BARMM-format results (CANDIDATE_CODE) resolve names via candidates.csv."""
+    import pyarrow.parquet as pq
+
+    result = parse_and_aggregate(
+        csv_path=FIXTURES / "results-code.csv",
+        output_dir=tmp_path,
+        candidates_path=FIXTURES / "candidates-code.csv",
+    )
+
+    assert result.total_votes == 60
+    assert result.precinct_count == 1
+    assert result.contest_count == 1
+
+    names = set()
+    for f in result.output_files:
+        table = pq.ParquetFile(f).read()
+        assert "candidate_name" in table.column_names
+        names.update(table.to_pydict()["candidate_name"])
+    assert names == {"ALPHA", "BRAVO", "CHARLIE"}
+
+
+def test_candidate_code_requires_candidates_path(tmp_path: Path):
+    """BARMM-format results without candidates.csv must fail loudly."""
+    with pytest.raises(ValueError):
+        parse_and_aggregate(
+            csv_path=FIXTURES / "results-code.csv",
+            output_dir=tmp_path,
+        )
+
+
+def test_candidate_code_join_restores_leading_zero(tmp_path: Path):
+    """District candidate codes read as BIGINT lose leading zeros; the join
+    must LPAD them back so names resolve (BARMM region-07 district codes)."""
+    import pyarrow.parquet as pq
+
+    result = parse_and_aggregate(
+        csv_path=FIXTURES / "results-code-leading-zero.csv",
+        output_dir=tmp_path,
+        candidates_path=FIXTURES / "candidates-code-leading-zero.csv",
+    )
+
+    assert result.total_votes == 5
+    names = set()
+    for f in result.output_files:
+        names.update(pq.ParquetFile(f).read().to_pydict()["candidate_name"])
+    assert names == {"DELTA"}
