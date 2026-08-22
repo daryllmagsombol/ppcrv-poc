@@ -1,4 +1,6 @@
 import sys
+import threading
+import time
 import types
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -409,3 +411,68 @@ def test_gc_old_versions_never_removes_active(tmp_path):
     run_etl_job._gc_old_versions(str(base), keep=0)
 
     assert active.exists()
+
+
+def test_gc_best_effort_removes_retired_versions(tmp_path):
+    base = tmp_path / "parquet"
+    versions = base / run_etl_job.VERSIONS_DIR_NAME
+    old = versions / "v0"
+    active = versions / "v1"
+    newest = versions / "v2"
+    for d in (old, active, newest):
+        d.mkdir(parents=True)
+    current = base / run_etl_job.CURRENT_LINK_NAME
+    current.symlink_to(run_etl_job.VERSIONS_DIR_NAME + "/v1")
+
+    run_etl_job._gc_old_versions_best_effort(str(base), keep=2)
+
+    assert not old.exists()
+    assert active.exists()
+    assert newest.exists()
+
+
+def test_gc_best_effort_returns_without_blocking_on_slow_gc(monkeypatch, tmp_path, capsys):
+    blocker = threading.Event()
+
+    def slow_gc(base, keep=2):
+        blocker.wait()
+
+    monkeypatch.setattr(run_etl_job, "_gc_old_versions", slow_gc)
+
+    start = time.monotonic()
+    run_etl_job._gc_old_versions_best_effort(str(tmp_path), keep=2, timeout=0.1)
+    elapsed = time.monotonic() - start
+    blocker.set()
+
+    assert elapsed < 1.0
+    assert "deferring to next run" in capsys.readouterr().out
+
+
+def test_cloud_mode_seed_precedes_gc_and_exits_zero(monkeypatch, tmp_path, base_env):
+    monkeypatch.setenv("ETL_CLOUD_MODE", "1")
+    monkeypatch.setenv("PARQUET_BASE_PATH", str(tmp_path / "parquet"))
+
+    S3_CLIENT.reset_mock()
+    SNS_CLIENT.reset_mock()
+    AGG_MOD.aggregate_all_levels.reset_mock()
+    AGG_MOD.aggregate_all_levels.side_effect = None
+    run_result = MagicMock()
+    run_result.levels = {lvl: _make_level_result() for lvl in run_etl_job.LEVEL_NAMES}
+    AGG_MOD.aggregate_all_levels.return_value = run_result
+
+    monkeypatch.setattr(run_etl_job, "clean_parquet_base", MagicMock())
+    monkeypatch.setattr(run_etl_job, "_aws_s3_sync", MagicMock())
+
+    order = []
+    monkeypatch.setattr(run_etl_job, "run_seed", lambda env: order.append("seed"))
+    monkeypatch.setattr(
+        run_etl_job,
+        "_gc_old_versions_best_effort",
+        lambda base, keep=run_etl_job.KEEP_EFS_VERSIONS, timeout=run_etl_job.GC_TIMEOUT_SECONDS: order.append("gc"),
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        run_etl_job.main()
+
+    assert exc.value.code == 0
+    assert order == ["seed", "gc"]

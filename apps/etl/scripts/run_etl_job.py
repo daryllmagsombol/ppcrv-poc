@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -30,6 +31,7 @@ LEVEL_NAMES = (
 VERSIONS_DIR_NAME = "versions"
 CURRENT_LINK_NAME = "current"
 KEEP_EFS_VERSIONS = 2
+GC_TIMEOUT_SECONDS = 60.0
 
 DEFAULT_REGION = "ap-southeast-1"
 DEFAULT_CONTEST_NAMES_KEY = "ref/contest-names.json"
@@ -271,6 +273,26 @@ def _gc_old_versions(base: str, keep: int = KEEP_EFS_VERSIONS) -> None:
         _log(f"GC removed retired EFS version {p.name}")
 
 
+def _gc_old_versions_best_effort(
+    base: str, keep: int = KEEP_EFS_VERSIONS, timeout: float = GC_TIMEOUT_SECONDS
+) -> None:
+    """Run version GC in a daemon thread bounded by *timeout*.
+
+    Deleting a large legacy version dir (tens of thousands of Parquet files)
+    is one NFS metadata round-trip per file, so it can take far longer than
+    the ETL itself. GC is cleanup, not correctness — it must never block the
+    seed (results:version bump) or the SUCCESS marker. On timeout the daemon
+    thread is abandoned and the retired dirs are retried on the next run.
+    """
+    t = threading.Thread(
+        target=_gc_old_versions, args=(base, keep), name="efs-gc", daemon=True
+    )
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        _log(f"WARNING: EFS GC exceeded {timeout:.0f}s — deferring to next run")
+
+
 def publish_failure(sns_client, topic_arn: str, job_id: str, exc: BaseException) -> None:
     if not topic_arn:
         return
@@ -360,9 +382,10 @@ def main() -> None:
                 label="S3->EFS",
             )
             _atomic_activate_version(cfg["parquet_base_path"], new_version_dir)
-            _gc_old_versions(cfg["parquet_base_path"])
             # Phase 3: seed-redis LAST (reads the staging SSD, so it stays fast;
             # bumps results:version only after EFS is populated — atomic switch).
+            # GC of retired versions runs AFTER the seed + success marker (see
+            # below) so a slow EFS delete can never block the version bump.
             seed_env = build_seed_env(cfg)
             seed_env["PARQUET_BASE_PATH"] = staging_dir
             run_seed(seed_env)
@@ -388,6 +411,13 @@ def main() -> None:
                     f"{len(level.output_files):>3d} files"
                 )
         _log(f"  s3_objects_synced={s3_count}")
+
+        # Best-effort GC AFTER the success marker + seed. Retired version dirs
+        # are cleaned in the background; a slow/hung EFS rmtree is deferred to
+        # the next run rather than blocking deploy completion.
+        if cloud_mode:
+            _gc_old_versions_best_effort(cfg["parquet_base_path"])
+
         sys.exit(0)
     except SystemExit:
         raise
