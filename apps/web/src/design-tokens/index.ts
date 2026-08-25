@@ -49,6 +49,23 @@ export const chartPalette = [
   '#00C8B3', // mint
 ] as const;
 
+// One distinct color per pie slice (PAGE_SIZE = 10 in vote-share-chart) — no
+// two slices on a page share a color; ordered to alternate hues for
+// adjacent-slice contrast. Separate from chartPalette so existing indexed
+// consumers (bar fill, compare success color) keep their assignments.
+export const pieChartPalette = [
+  '#62B2FD', // blue
+  '#FFD166', // yellow
+  '#9BDFC4', // green
+  '#F99BAB', // pink
+  '#FFB44F', // orange
+  '#9F97F7', // lavender
+  '#00C8B3', // teal
+  '#EF6461', // red
+  '#A3E635', // lime
+  '#B08968', // tan
+] as const;
+
 export const radii = {
   card: 8,
   input: 6,

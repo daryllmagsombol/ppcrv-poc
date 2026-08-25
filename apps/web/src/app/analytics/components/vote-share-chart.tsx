@@ -6,7 +6,7 @@ import {
   PieChart, Pie,
 } from 'recharts';
 import { VoteShareResponse } from '../types';
-import { chartPalette } from '@/design-tokens';
+import { chartPalette, colors, pieChartPalette } from '@/design-tokens';
 
 const PAGE_SIZE = 10;
 
@@ -107,6 +107,40 @@ function EmptyState() {
   );
 }
 
+// Bullet-style legend row: color swatch + truncated name + votes + share %.
+// Fixed-width numeric columns keep rows aligned; the name truncates so long
+// candidate names can never blow out the card (issue #60).
+function PieLegendRow({
+  name,
+  votes,
+  percentage,
+  fill,
+}: Readonly<{
+  name: string;
+  votes: number;
+  percentage: number;
+  fill: string;
+}>) {
+  return (
+    <li className="flex items-center gap-2 text-sm">
+      <span
+        className="h-2 w-2 shrink-0 rounded-full"
+        style={{ backgroundColor: fill }}
+        aria-hidden="true"
+      />
+      <span className="min-w-0 flex-1 truncate text-body" title={name}>
+        {name}
+      </span>
+      <span className="w-16 shrink-0 text-right tabular-nums text-body">
+        {votes.toLocaleString()}
+      </span>
+      <span className="w-11 shrink-0 text-right font-semibold tabular-nums text-title">
+        {percentage.toFixed(1)}%
+      </span>
+    </li>
+  );
+}
+
 export default function VoteShareChart({ data, loading }: Readonly<VoteShareChartProps>) {
   const [chartType, setChartType] = useState<ChartType>('bar');
   const [page, setPage] = useState(1);
@@ -124,7 +158,8 @@ export default function VoteShareChart({ data, loading }: Readonly<VoteShareChar
   const pageCandidates = data.candidates.slice(pageStart, pageStart + PAGE_SIZE);
   const pieData = pageCandidates.map((candidate, index) => ({
     ...candidate,
-    fill: chartPalette[(pageStart + index) % chartPalette.length],
+    // 10-color palette ÷ 10 slices per page ⇒ every slice on a page is unique
+    fill: pieChartPalette[(pageStart + index) % pieChartPalette.length],
   }));
 
   return (
@@ -158,8 +193,8 @@ export default function VoteShareChart({ data, loading }: Readonly<VoteShareChar
         ))}
       </fieldset>
 
-      <div className="h-64">
-        {chartType === 'bar' ? (
+      {chartType === 'bar' ? (
+        <div className="h-64">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={pageCandidates} layout="vertical" margin={{ left: 20, right: 20 }}>
               <CartesianGrid strokeDasharray="3 3" />
@@ -179,29 +214,51 @@ export default function VoteShareChart({ data, loading }: Readonly<VoteShareChar
               <Bar dataKey="votes" fill={chartPalette[0]} radius={[0, 4, 4, 0]} />
             </BarChart>
           </ResponsiveContainer>
-        ) : (
-          <ResponsiveContainer width="100%" height="100%">
-            <PieChart>
-              <Pie
-                data={pieData}
-                dataKey="votes"
-                nameKey="name"
-                cx="50%"
-                cy="50%"
-                outerRadius={80}
-                label={({ name, percent }: any) => `${name} ${(percent * 100).toFixed(0)}%`}
-                labelLine={true}
+        </div>
+      ) : (
+        /* Issue #60: bullet legend beside the pie (below on mobile) replaces
+           leader-line labels that overlapped and clipped at small sizes. */
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+          <div className="h-56 w-full sm:h-64 sm:w-1/2 lg:h-72">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={pieData}
+                  dataKey="votes"
+                  nameKey="name"
+                  cx="50%"
+                  cy="50%"
+                  outerRadius="78%"
+                  // White slice borders keep adjacent slices separable for
+                  // low-vision and elderly users (issue #60 accessibility).
+                  stroke={colors.surface}
+                  strokeWidth={1.5}
+                />
+                <Tooltip
+                  formatter={(value: any, _name: any, props: any) => [
+                    `${typeof value === 'number' ? value.toLocaleString() : value} (${props.payload.percentage}%)`,
+                    'Votes',
+                  ]}
+                />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+          <ul
+            className="w-full flex-1 space-y-1.5 sm:max-h-64 sm:overflow-y-auto lg:max-h-72"
+            aria-label="Vote share legend"
+          >
+            {pieData.map(candidate => (
+              <PieLegendRow
+                key={candidate.name}
+                name={candidate.name}
+                votes={candidate.votes}
+                percentage={candidate.percentage}
+                fill={candidate.fill}
               />
-              <Tooltip
-                formatter={(value: any, _name: any, props: any) => [
-                  `${typeof value === 'number' ? value.toLocaleString() : value} (${props.payload.percentage}%)`,
-                  'Votes',
-                ]}
-              />
-            </PieChart>
-          </ResponsiveContainer>
-        )}
-      </div>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {totalPages > 1 && (
         <div className="mt-4 flex items-center justify-center gap-2">
