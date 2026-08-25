@@ -8,6 +8,7 @@ interface PasswordFieldProps {
   onChange: (v: string) => void;
   autoComplete?: string;
   required?: boolean;
+  asterisk?: boolean;
   hint?: string;
   minLength?: number;
   autoFocus?: boolean;
@@ -51,6 +52,7 @@ export default function PasswordField({
   onChange,
   autoComplete,
   required = false,
+  asterisk = false,
   hint,
   minLength,
   autoFocus,
@@ -64,6 +66,7 @@ export default function PasswordField({
     <div>
       <label htmlFor={id} className={labelClassName}>
         {label}
+        {asterisk && <span className="text-alert"> *</span>}
       </label>
       <div className="relative mt-2">
         <input

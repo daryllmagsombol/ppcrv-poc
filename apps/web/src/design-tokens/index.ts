@@ -29,6 +29,8 @@ export const colors = {
   alert: '#DC2627', // Over Votes value, "Not Validated" status
   successBg: '#E8F7EB', // "(100%)" coverage pill background
   successText: '#22C55F', // "(100%)" coverage pill text
+  statusActiveBg: '#DCFCE7', // Registered Users "Active" status pill background (Frame 10)
+  statusActiveText: '#00991C', // Registered Users "Active" status pill text (Frame 10)
   // Chart support
   darkTitle: '#0F172A', // "Performance Overview" heading
   barTrack: '#F1F5F9', // horizontal bar track
