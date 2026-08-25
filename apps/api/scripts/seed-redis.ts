@@ -337,6 +337,45 @@ function levelGlob(level: string): string {
   return `${PARQUET_BASE}/${level}/**/*.parquet`;
 }
 
+// ── Self-cleaning ───────────────────────────────────────────────────
+//
+// INVARIANT: the seeder's output must be a pure function of the Parquet
+// input — swapping datasets (e.g. national → BARMM) must never leak keys
+// from the previous dataset. The seed functions only OVERWRITE (HSET/SET),
+// so stale keys/fields from the old dataset would survive every re-seed.
+// We therefore delete this script's key families up front.
+//
+// Scoped DELs — never FLUSHDB — so unrelated keys in a shared Redis survive.
+// SCAN (not KEYS) keeps iteration non-blocking on large production DBs.
+//
+// NOTE FOR MAINTAINERS: this file is vendored into the ETL image at build
+// time (apps/etl/Dockerfile COPY → /seed/seed-redis.ts), so cloud seeding
+// picks up this behavior on the next image build. Keep it ioredis-only.
+
+const ANALYTICS_SCAN_FAMILIES = [
+  'analytics:geo:*',
+  'analytics:votes:*',
+  'analytics:undervotes:*',
+];
+
+async function deletePreviousAnalyticsKeys(redis: Redis): Promise<number> {
+  // analytics:contests is a HASH — stale fields survive HSET overwrites,
+  // so drop the whole key and let seedContestList rebuild it.
+  let deleted = await redis.del('analytics:contests');
+
+  for (const pattern of ANALYTICS_SCAN_FAMILIES) {
+    let cursor = '0';
+    do {
+      const [next, keys] = await redis.scan(cursor, 'MATCH', pattern, 'COUNT', 500);
+      cursor = next;
+      if (keys.length > 0) {
+        deleted += await redis.del(...keys);
+      }
+    } while (cursor !== '0');
+  }
+  return deleted;
+}
+
 // ── Main ────────────────────────────────────────────────────────────
 
 const PARSE_HISTORY_DDL = `
@@ -401,6 +440,9 @@ async function main() {
 
   try {
     const start = Date.now();
+
+    const removed = await deletePreviousAnalyticsKeys(redis);
+    console.log(`Cleared ${removed} keys from previous datasets before seeding.`);
 
     await seedContestList(redis);
     await seedGeographyStatus(redis);

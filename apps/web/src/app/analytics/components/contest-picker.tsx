@@ -18,6 +18,12 @@ export default function ContestPicker({ contests, selectedContest, onSelectConte
         onChange={e => onSelectContest(e.target.value)}
         className="h-10 w-full appearance-none rounded-input border-[0.5px] border-border bg-surface px-3 pr-9 text-sm font-medium text-fieldValue focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
       >
+        {/* Shown only while the contest list is loading / no contest auto-selected yet */}
+        {selectedContest === '' && (
+          <option value="" disabled>
+            Select contest
+          </option>
+        )}
         {contests.map(c => (
           <option key={c.code} value={c.code}>
             {c.name}
