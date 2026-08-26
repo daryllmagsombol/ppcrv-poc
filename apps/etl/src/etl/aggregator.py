@@ -43,6 +43,7 @@ LEVEL_CONFIG = [
         "precinct",
         [
             "contest_code",
+            "precinct_code",
             "reg_name",
             "prv_name",
             "mun_name",
@@ -87,6 +88,7 @@ def _join_query(csv_path: str | Path, precincts_path: str | Path, sample: Option
     return (
         f"SELECT "
         f"  r.contest_code::VARCHAR AS contest_code, "
+        f"  r.precinct_code::VARCHAR AS precinct_code, "
         f"  {candidate_expr}, "
         f"  r.party_code::VARCHAR AS party_code, "
         f"  CAST(r.votes_amount AS INTEGER) AS votes_amount, "

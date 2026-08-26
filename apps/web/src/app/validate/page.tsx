@@ -187,6 +187,42 @@ function FilterSelect({
 }
 
 /* ------------------------------------------------------------------ */
+/* Text filter input — matches FilterSelect styling (h-10, radius 6)    */
+/* ------------------------------------------------------------------ */
+
+interface FilterInputProps {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+}
+
+function FilterInput({
+  id,
+  label,
+  value,
+  onChange,
+  placeholder,
+}: Readonly<FilterInputProps>) {
+  return (
+    <div>
+      <label htmlFor={id} className="mb-2 block text-base font-semibold text-body">
+        {label}
+      </label>
+      <input
+        type="text"
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className="h-10 w-full rounded-input border-[0.5px] border-border bg-surface px-3 text-sm font-medium text-body placeholder:text-legend focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+      />
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Mobile precinct card (rendered below md instead of the table)        */
 /* ------------------------------------------------------------------ */
 
@@ -303,6 +339,10 @@ export default function ValidatePage() {
   const [selectedBarangay, setSelectedBarangay] = useState('');
   const [validatedFilter, setValidatedFilter] = useState('');
 
+  // Precinct Id search — debounced so typing doesn't fire a request per key
+  const [precinctSearchInput, setPrecinctSearchInput] = useState('');
+  const [precinctSearch, setPrecinctSearch] = useState('');
+
   const [loading, setLoading] = useState({
     regions: false,
     provinces: false,
@@ -355,8 +395,13 @@ export default function ValidatePage() {
   }, [selectedMunicipality, selectedProvince, selectedRegion]);
 
   useEffect(() => {
+    const timer = setTimeout(() => setPrecinctSearch(precinctSearchInput.trim()), 500);
+    return () => clearTimeout(timer);
+  }, [precinctSearchInput]);
+
+  useEffect(() => {
     setPage(1);
-  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, validatedFilter]);
+  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, validatedFilter, precinctSearch]);
 
   const fetchPrecincts = useCallback(async (currentPage: number) => {
     abortRef.current?.abort();
@@ -366,6 +411,7 @@ export default function ValidatePage() {
     setLoadingData(true);
     try {
       const params = new URLSearchParams();
+      if (precinctSearch) params.set('search', precinctSearch);
       if (selectedRegion) params.set('reg', selectedRegion);
       if (selectedProvince) params.set('prv', selectedProvince);
       if (selectedMunicipality) params.set('mun', selectedMunicipality);
@@ -385,7 +431,7 @@ export default function ValidatePage() {
     } finally {
       if (!controller.signal.aborted) setLoadingData(false);
     }
-  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, validatedFilter]);
+  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, validatedFilter, precinctSearch]);
 
   useEffect(() => {
     void fetchPrecincts(page);
@@ -405,6 +451,16 @@ export default function ValidatePage() {
       <section className="mt-6 rounded-card border-[0.5px] border-border bg-surface shadow-card">
         <div className="p-4 md:p-6">
           <h2 className="text-2xl font-bold text-title">Selection</h2>
+
+          <div className="mt-4">
+            <FilterInput
+              id="precinct-id-input"
+              label="Precinct Id"
+              value={precinctSearchInput}
+              onChange={setPrecinctSearchInput}
+              placeholder="Enter precinct id to search"
+            />
+          </div>
 
           {/* 2×2 dropdown grid (~559px columns on desktop, 16px gap) */}
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">

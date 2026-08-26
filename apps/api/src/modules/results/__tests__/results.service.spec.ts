@@ -224,6 +224,11 @@ describe('ResultsService', () => {
       expect(sql).toContain("brgy_name = 'SAN ISIDRO'");
       expect(sql).toContain("pollplace = 'VC001'");
     });
+
+    it('should add WHERE clause for precinct code filter', () => {
+      const { sql } = (service as any).buildQuery({ level: 'precinct', pc: '70080006' });
+      expect(sql).toContain("precinct_code = '70080006'");
+    });
   });
 
   describe('getDistinctValues', () => {

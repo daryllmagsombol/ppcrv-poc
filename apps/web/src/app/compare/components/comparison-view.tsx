@@ -1,5 +1,7 @@
 'use client';
 
+import { useState } from 'react';
+
 /** Derive a human-readable contest label from the contest code */
 function contestLabel(code: string): string {
   const prefix = code.slice(0, 3);
@@ -76,6 +78,33 @@ function isDiscrepant(
   );
 }
 
+/** Candidates under the same contest grouped for summary display. */
+interface DiscrepancyGroup {
+  contest_code: string;
+  contest_name: string;
+  items: Discrepancy[];
+}
+
+/** Group discrepancies by contest, preserving first-appearance order. */
+function groupDiscrepancies(details: Discrepancy[]): DiscrepancyGroup[] {
+  const groups = new Map<string, DiscrepancyGroup>();
+  for (const d of details) {
+    let group = groups.get(d.contest_code);
+    if (!group) {
+      group = { contest_code: d.contest_code, contest_name: d.contest_name, items: [] };
+      groups.set(d.contest_code, group);
+    }
+    group.items.push(d);
+  }
+  return Array.from(groups.values());
+}
+
+/** BARMM contests have no category mapping — hide the badge instead of
+    showing a meaningless "Unknown" label next to the resolved name. */
+function showCategoryBadge(category: string): boolean {
+  return category.trim().toUpperCase() !== 'UNKNOWN';
+}
+
 function ContestTable({
   contest,
   discrepancies,
@@ -89,17 +118,18 @@ function ContestTable({
         <h3 className="text-base font-bold text-title">
           {contest.contest_name}
         </h3>
-        <span className="rounded bg-zebra px-2 py-0.5 text-xs font-semibold uppercase text-title">
-          {contest.category}
-        </span>
+        {showCategoryBadge(contest.category) && (
+          <span className="rounded bg-zebra px-2 py-0.5 text-xs font-semibold uppercase text-title">
+            {contest.category}
+          </span>
+        )}
       </div>
-      {/* overflow-x-auto so candidate/party cells scroll horizontally on mobile */}
+      {/* overflow-x-auto so candidate/votes cells scroll horizontally on mobile */}
       <div className="overflow-x-auto">
         <table className="w-full min-w-[480px] border-t-2 border-b-2 border-divider">
         <thead>
           <tr className="text-left text-xs font-semibold uppercase tracking-widest text-body">
             <th className="px-3 py-2">Candidate</th>
-            <th className="px-3 py-2">Party</th>
             <th className="px-3 py-2 text-right">Votes</th>
           </tr>
         </thead>
@@ -109,7 +139,7 @@ function ContestTable({
             return (
               <tr
                 key={`${contest.contest_code}-${c.candidate}`}
-                className={`even:bg-zebra ${discrepant ? 'bg-red-100' : ''}`}
+                className={discrepant ? 'bg-red-100' : 'even:bg-zebra'}
               >
                 <td
                   className={`px-3 py-1.5 text-sm font-medium ${
@@ -118,7 +148,6 @@ function ContestTable({
                 >
                   {c.candidate}
                 </td>
-                <td className="px-3 py-1.5 font-mono text-xs text-body">{c.party}</td>
                 <td
                   className={`px-3 py-1.5 text-right font-mono text-sm tabular-nums ${
                     discrepant ? 'font-bold text-red-700' : ''
@@ -159,6 +188,7 @@ export function ComparisonView({
 
   const contestCodes = Array.from(allContestCodes).filter(c => c !== 'RAW');
   const hasRawQR = qr_parsed.some(c => c.contest_code === 'RAW');
+  const [discrepanciesOpen, setDiscrepanciesOpen] = useState(false);
 
   return (
     <div className="space-y-6">
@@ -255,6 +285,46 @@ export function ComparisonView({
         </div>
       )}
 
+      {/* Discrepancy summary — grouped per contest, collapsible */}
+      {discrepancy_details.length > 0 && (
+        <div className="rounded-card border border-red-200 bg-red-50 p-4">
+          <button
+            type="button"
+            onClick={() => setDiscrepanciesOpen(o => !o)}
+            aria-expanded={discrepanciesOpen}
+            className="flex w-full items-center justify-between text-left font-semibold text-red-800"
+          >
+            <span>Discrepancies ({discrepancy_details.length})</span>
+            <span
+              aria-hidden="true"
+              className={`transition-transform ${discrepanciesOpen ? 'rotate-90' : ''}`}
+            >
+              ▸
+            </span>
+          </button>
+          {discrepanciesOpen && (
+            <div className="mt-3 space-y-4">
+              {groupDiscrepancies(discrepancy_details).map(group => (
+                <div key={group.contest_code}>
+                  <h5 className="mb-1 text-xs font-semibold uppercase tracking-wide text-red-800">
+                    {group.contest_name} ({group.items.length})
+                  </h5>
+                  <ul className="space-y-1 text-sm text-red-700">
+                    {group.items.map(d => (
+                      <li key={`${d.contest_code}-${d.candidate}`}>
+                        {d.candidate}: QR has{' '}
+                        <strong>{d.qr_votes.toLocaleString()}</strong>, DB has{' '}
+                        <strong>{d.db_votes.toLocaleString()}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Side-by-side tables */}
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
         {/* Scanned QR Data */}
@@ -321,24 +391,6 @@ export function ComparisonView({
           )}
         </div>
       </div>
-
-      {/* Discrepancy summary */}
-      {discrepancy_details.length > 0 && (
-        <div className="rounded-card border border-red-200 bg-red-50 p-4">
-          <h4 className="mb-2 font-semibold text-red-800">
-            Discrepancies ({discrepancy_details.length})
-          </h4>
-          <ul className="space-y-1 text-sm text-red-700">
-            {discrepancy_details.map(d => (
-              <li key={`${d.contest_code}-${d.candidate}`}>
-                <strong>{d.contest_name}</strong> — {d.candidate}: QR has{' '}
-                <strong>{d.qr_votes.toLocaleString()}</strong>, DB has{' '}
-                <strong>{d.db_votes.toLocaleString()}</strong>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
 
       {/* Upload button */}
       <div className="flex justify-center pt-4">

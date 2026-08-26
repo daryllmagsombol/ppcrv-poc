@@ -1,5 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConflictException } from '@nestjs/common';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as nodePath from 'node:path';
 import { ScanService } from '../scan.service';
 import { Pool } from 'pg';
 
@@ -103,6 +106,23 @@ describe('ScanService (unit — mocks)', () => {
       expect(result).not.toBeNull();
       expect(result.registered_voters).toBe(0);
     });
+
+    it('parses BARMM sample metadata without RB stat (defaults to 0)', () => {
+      const svc = makeScanService();
+      const raw = '23,36070001,693EC3269B5B5B1ADEFC6F9F651CFB192DF73028597B924E440382E472D4F12A,F6D5C2408DA4F971B8CEA00C136C61BD5CA57C5F187FB49878280ECB7DB8208D,RV=50|CB=50|VT=100.00';
+      const result = (svc as any).parseMetadataQr(raw);
+
+      expect(result).toEqual({
+        type: '23',
+        precinct_id: '36070001',
+        report_hash: '693EC3269B5B5B1ADEFC6F9F651CFB192DF73028597B924E440382E472D4F12A',
+        result_hash: 'F6D5C2408DA4F971B8CEA00C136C61BD5CA57C5F187FB49878280ECB7DB8208D',
+        registered_voters: 50,
+        cast_ballots: 50,
+        remaining_ballots: 0,
+        voter_turnout_pct: 100,
+      });
+    });
   });
 
   describe('parseVcmFormat', () => {
@@ -110,66 +130,155 @@ describe('ScanService (unit — mocks)', () => {
       const svc = makeScanService();
       const raw = 'NATIONAL\n00399000:1=100|2=200|3=0';
 
-      const result = (svc as any).parseVcmFormat(raw);
+      const results = (svc as any).parseVcmFormat(raw);
 
-      expect(result).not.toBeNull();
-      expect(result.contest_code).toBe('00399000');
-      expect(result.contest_name).toBe('NATIONAL');
-      expect(result.candidates).toHaveLength(2);
-      expect(result.candidates[0]).toEqual({
+      expect(results).toHaveLength(1);
+      expect(results[0].contest_code).toBe('00399000');
+      expect(results[0].contest_name).toBe('NATIONAL');
+      expect(results[0].candidates).toHaveLength(3);
+      expect(results[0].candidates[0]).toEqual({
         candidate: 'Position 1',
         party: '',
         votes: 100,
         position: 1,
       });
-      expect(result.candidates[1].votes).toBe(200);
+      expect(results[0].candidates[1].votes).toBe(200);
+      expect(results[0].candidates[2]).toEqual({
+        candidate: 'Position 3',
+        party: '',
+        votes: 0,
+        position: 3,
+      });
     });
 
     it('parses Format B (single-line VCM receipt)', () => {
       const svc = makeScanService();
       const raw = 'NATIONAL 00399000:1=100|2=200';
 
-      const result = (svc as any).parseVcmFormat(raw);
+      const results = (svc as any).parseVcmFormat(raw);
 
-      expect(result).not.toBeNull();
-      expect(result.contest_code).toBe('00399000');
-      expect(result.contest_name).toBe('NATIONAL');
-      expect(result.candidates).toHaveLength(2);
+      expect(results).toHaveLength(1);
+      expect(results[0].contest_code).toBe('00399000');
+      expect(results[0].contest_name).toBe('NATIONAL');
+      expect(results[0].candidates).toHaveLength(2);
+    });
+
+    it('parses multiple contest data lines (BARMM LOCAL receipt)', () => {
+      const svc = makeScanService();
+      const raw = [
+        'LOCAL',
+        '01295000:1=19|2=4|3=6|4=4|5=5|6=4|7=2|8=1',
+        '01436005:1=15|2=8|3=6|4=1|5=2|6=8|7=3|8=2',
+      ].join('\n');
+
+      const results = (svc as any).parseVcmFormat(raw);
+
+      expect(results).toHaveLength(2);
+      expect(results[0].contest_code).toBe('01295000');
+      // Resolved from data/contest-names.json
+      expect(results[0].contest_name).toBe('BARMM REGIONAL PARLIAMENTARY POLITICAL PARTY');
+      expect(results[0].candidates).toHaveLength(8);
+      expect(results[0].candidates[0]).toEqual({
+        candidate: 'Position 1',
+        party: '',
+        votes: 19,
+        position: 1,
+      });
+      // Code absent from contest-names.json falls back to the receipt's category line
+      expect(results[1].contest_code).toBe('01436005');
+      expect(results[1].contest_name).toBe('LOCAL');
+      expect(results[1].candidates[0].votes).toBe(15);
+    });
+
+    it('skips non-data lines between category and data lines', () => {
+      const svc = makeScanService();
+      const raw = 'LOCAL\n\n01295000:1=19\njunk line\n01436005:1=15';
+
+      const results = (svc as any).parseVcmFormat(raw);
+
+      expect(results).toHaveLength(2);
+      expect(results.map((r: any) => r.contest_code)).toEqual(['01295000', '01436005']);
     });
 
     it('returns null for non-VCM data', () => {
       const svc = makeScanService();
-      expect((svc as any).parseVcmFormat('not-a-vcm-format')).toBeNull();
+      expect((svc as any).parseVcmFormat('not-a-vcm-format')).toEqual([]);
     });
 
     it('returns null when no valid contest_code:votes pattern', () => {
       const svc = makeScanService();
-      expect((svc as any).parseVcmFormat('NATIONAL')).toBeNull();
+      expect((svc as any).parseVcmFormat('NATIONAL')).toEqual([]);
     });
 
-    it('filters out zero-vote candidates', () => {
+    it('keeps zero-vote candidates for side-by-side comparison', () => {
       const svc = makeScanService();
       const raw = 'NATIONAL\n00399000:1=0|2=0|3=100';
 
-      const result = (svc as any).parseVcmFormat(raw);
+      const results = (svc as any).parseVcmFormat(raw);
 
-      expect(result.candidates).toHaveLength(1);
-      expect(result.candidates[0].votes).toBe(100);
+      expect(results[0].candidates).toHaveLength(3);
+      expect(results[0].candidates.map((c: any) => c.votes)).toEqual([0, 0, 100]);
     });
 
     it('handles empty string', () => {
       const svc = makeScanService();
-      expect((svc as any).parseVcmFormat('')).toBeNull();
+      expect((svc as any).parseVcmFormat('')).toEqual([]);
     });
 
     it('handles Format B without explicit space separator', () => {
       const svc = makeScanService();
       const raw = 'NATIONAL\n00399000:1=100';
 
-      const result = (svc as any).parseVcmFormat(raw);
+      const results = (svc as any).parseVcmFormat(raw);
 
-      expect(result).not.toBeNull();
-      expect(result.candidates).toHaveLength(1);
+      expect(results).toHaveLength(1);
+      expect(results[0].candidates).toHaveLength(1);
+    });
+  });
+
+  describe('resolveContestName', () => {
+    const tmpDirs: string[] = [];
+    const oldEnv = process.env.CONTEST_NAMES_PATH;
+
+    function makeScanServiceWithNames(names: Record<string, string>): ScanService {
+      const dir = fs.mkdtempSync(nodePath.join(os.tmpdir(), 'contest-names-'));
+      tmpDirs.push(dir);
+      process.env.CONTEST_NAMES_PATH = nodePath.join(dir, 'contest-names.json');
+      fs.writeFileSync(process.env.CONTEST_NAMES_PATH, JSON.stringify(names));
+      return new ScanService();
+    }
+
+    afterEach(() => {
+      if (oldEnv === undefined) delete process.env.CONTEST_NAMES_PATH;
+      else process.env.CONTEST_NAMES_PATH = oldEnv;
+      for (const dir of tmpDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('prefers contest-names.json over the receipt category fallback', () => {
+      const svc = makeScanServiceWithNames({ '01295000': 'BARMM PARTY CONTEST' });
+      expect((svc as any).resolveContestName('01295000', 'LOCAL')).toBe('BARMM PARTY CONTEST');
+    });
+
+    it('falls back to the receipt category when code is unmapped', () => {
+      const svc = makeScanServiceWithNames({});
+      expect((svc as any).resolveContestName('01436005', 'LOCAL')).toBe('LOCAL');
+    });
+
+    it('falls back to national prefix category when no fallback given', () => {
+      const svc = makeScanServiceWithNames({});
+      expect((svc as any).resolveContestName('00399000')).toBe('Senator');
+    });
+
+    it("returns 'Unknown' when nothing matches", () => {
+      const svc = makeScanServiceWithNames({});
+      expect((svc as any).resolveContestName('99900000')).toBe('Unknown');
+    });
+
+    it('continues with category fallback when the names file is missing', () => {
+      process.env.CONTEST_NAMES_PATH = '/nonexistent/contest-names.json';
+      const svc: any = new ScanService();
+      expect(svc.contestNames).toEqual({});
+      expect((svc as any).resolveContestName('01295000')).toBe('Unknown');
     });
   });
 
@@ -347,6 +456,24 @@ describe('ScanService (unit — mocks)', () => {
   });
 
   describe('queryPrecinctResults', () => {
+    it('filters official results by precinct_code, not pollplace cluster', async () => {
+      const svc = makeScanService();
+      mockQuery.mockResolvedValue({
+        rows: [{ reg_name: 'NCR', prv_name: 'METRO MANILA', mun_name: 'MANILA', brgy_name: 'BRGY1', pollplace: 'VC1' }],
+        rowCount: 1,
+      });
+      mockExecFileSync.mockReturnValue(JSON.stringify([
+        { contest_code: 399000, candidate_name: 'CANDIDATE A', party_code: 'IND', votes: '2' },
+      ]));
+
+      await (svc as any).queryPrecinctResults('01010001');
+
+      const sql = String(mockExecFileSync.mock.calls[0][2].input);
+      expect(sql).toContain("precinct_code");
+      expect(sql).toContain("'01010001'");
+      expect(sql).not.toContain('pollplace =');
+    });
+
     it('returns mapped results for known precinct', async () => {
       const svc = makeScanService();
       mockQuery.mockResolvedValue({
@@ -547,9 +674,18 @@ describe('ScanService (unit — mocks)', () => {
       expect(result).toEqual([]);
     });
 
-    it('skips DB candidates with zero votes', () => {
+    it('treats zero-vote candidates as matching between QR and DB', () => {
       const svc = makeScanService();
-      const qr: any[] = [];
+      const qr = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'ALPHA', party: '', votes: 0 },
+          ],
+        },
+      ];
       const db = [
         {
           contest_code: '00399000',
@@ -557,6 +693,35 @@ describe('ScanService (unit — mocks)', () => {
           category: 'Senator',
           candidates: [
             { candidate: 'ALPHA', party: 'IND', votes: 0 },
+          ],
+        },
+      ];
+
+      const result = (svc as any).findDiscrepancies(qr, db);
+
+      expect(result).toEqual([]);
+    });
+
+    it('does not flag zero-vote DB candidate absent from QR', () => {
+      const svc = makeScanService();
+      const qr = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'ALPHA', party: '', votes: 500 },
+          ],
+        },
+      ];
+      const db = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'ALPHA', party: 'IND', votes: 500 },
+            { candidate: 'BETA', party: 'DEM', votes: 0 },
           ],
         },
       ];
@@ -586,6 +751,35 @@ describe('ScanService (unit — mocks)', () => {
       expect(result[0].candidate).toBe('UNKNOWN');
       expect(result[0].qr_votes).toBe(100);
       expect(result[0].db_votes).toBe(0);
+    });
+
+    it('does not flag zero-vote QR candidate absent from DB', () => {
+      const svc = makeScanService();
+      const qr = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'ALPHA', party: '', votes: 500 },
+            { candidate: 'Position 2', party: '', votes: 0, position: 2 },
+          ],
+        },
+      ];
+      const db = [
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [
+            { candidate: 'ALPHA', party: 'IND', votes: 500 },
+          ],
+        },
+      ];
+
+      const result = (svc as any).findDiscrepancies(qr, db);
+
+      expect(result).toEqual([]);
     });
 
     it('flags DB candidate not found in QR', () => {

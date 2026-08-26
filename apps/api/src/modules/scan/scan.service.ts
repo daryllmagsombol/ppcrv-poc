@@ -1,6 +1,7 @@
 import { Injectable, OnModuleInit, ConflictException, NotFoundException } from '@nestjs/common';
 import { Pool } from 'pg';
 import { execFileSync } from 'node:child_process';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { ScanCompareDto } from './dto/scan-compare.dto';
 import { ScanUploadDto } from './dto/scan-upload.dto';
@@ -10,6 +11,7 @@ import { ComparisonResult, ContestResult, CandidateVote, Discrepancy, VcmMetadat
 export class ScanService implements OnModuleInit {
   private readonly pool: Pool;
   private readonly parquetBase: string;
+  private readonly contestNames: Record<string, string> = {};
 
   constructor() {
     this.pool = new Pool({
@@ -20,6 +22,17 @@ export class ScanService implements OnModuleInit {
     this.parquetBase =
       process.env.PARQUET_BASE_PATH ||
       path.resolve(__dirname, '..', '..', '..', '..', '..', 'apps', 'etl', 'output');
+
+    // Same map ResultsService uses — resolves contest_code -> official name
+    // (covers BARMM contests, which categoryFromCode's national prefixes miss).
+    try {
+      const namesPath =
+        process.env.CONTEST_NAMES_PATH ||
+        path.resolve(__dirname, '..', '..', '..', '..', '..', 'data', 'contest-names.json');
+      this.contestNames = JSON.parse(fs.readFileSync(namesPath, 'utf-8'));
+    } catch {
+      console.warn('contest-names.json not found, contest names fall back to code categories');
+    }
   }
 
   async onModuleInit() {
@@ -267,8 +280,8 @@ export class ScanService implements OnModuleInit {
    * (legacy/test data), falling back to a RAW entry when both fail.
    */
   private parseSingleQr(raw: string): ContestResult[] {
-    const vcmResult = this.parseVcmFormat(raw);
-    if (vcmResult) return [vcmResult];
+    const vcmResults = this.parseVcmFormat(raw);
+    if (vcmResults.length > 0) return vcmResults;
     return this.parseJsonFormat(raw);
   }
 
@@ -360,60 +373,65 @@ export class ScanService implements OnModuleInit {
    * Parse VCM receipt QR format.
    *
    * Supported formats:
-   *   Format A (two lines):
-   *     Line 1: Category name (e.g., "NATIONAL", "PARTY LIST")
-   *     Line 2: contest_code:position=votes|position=votes|...
+   *   Format A (multi-line):
+   *     Line 1: Category name (e.g., "NATIONAL", "PARTY LIST", "LOCAL")
+   *     Lines 2+: contest_code:position=votes|position=votes|...
+   *     (a receipt may carry multiple contest data lines, e.g. BARMM LOCAL)
    *
    *   Format B (single line):
-   *     "CATEGORY contest_code:position=votes|..."
+   *     "CATEGORY contest_code:pos=votes|..."
    */
-  private parseVcmFormat(raw: string): ContestResult | null {
+  private parseVcmFormat(raw: string): ContestResult[] {
     const text = raw.trim();
+    if (!text) return [];
     let category = '';
-    let dataLine = '';
+    let dataLines: string[] = [];
 
     const lines = text.split('\n');
 
     if (lines.length >= 2) {
-      // Format A: category on line 1, data on line 2
+      // Format A: category on line 1, data on remaining lines
       category = lines[0].trim();
-      dataLine = lines[1].trim();
+      dataLines = lines.slice(1).map(l => l.trim()).filter(l => l.length > 0);
     } else {
       // Format B: single line — find where "contest_code:" starts
       const colonMatch = /\s(\d+:[0-9|=]+)$/.exec(text);
-      if (!colonMatch) return null;
+      if (!colonMatch) return [];
 
       const colonIndex = text.lastIndexOf(colonMatch[0]);
       category = text.slice(0, colonIndex).trim();
-      dataLine = text.slice(colonIndex).trim();
+      dataLines = [text.slice(colonIndex).trim()];
     }
 
-    // Match: contest_code:pos1=votes1|pos2=votes2|...
-    const match = /^(\d+):(.+)$/.exec(dataLine);
-    if (!match) return null;
+    // Parse every data line: contest_code:pos1=votes1|pos2=votes2|...
+    const results: ContestResult[] = [];
+    for (const dataLine of dataLines) {
+      const match = /^(\d+):(.+)$/.exec(dataLine);
+      if (!match) continue;
 
-    const contestCode = match[1].padStart(8, '0');
-    const pairs = match[2].split('|');
+      const contestCode = match[1].padStart(8, '0');
+      const pairs = match[2].split('|');
 
-    const candidates = pairs
-      .map(pair => {
-        const [pos, votes] = pair.split('=');
-        const positionNum = Number.parseInt(pos, 10);
-        return {
-          candidate: `Position ${pos}`,
-          party: '',
-          votes: Number(votes) || 0,
-          position: Number.isNaN(positionNum) ? undefined : positionNum,
-        };
-      })
-      .filter(c => c.votes > 0);
+      const candidates = pairs.map(pair => {
+          const [pos, votes] = pair.split('=');
+          const positionNum = Number.parseInt(pos, 10);
+          return {
+            candidate: `Position ${pos}`,
+            party: '',
+            votes: Number(votes) || 0,
+            position: Number.isNaN(positionNum) ? undefined : positionNum,
+          };
+        });
 
-    return {
-      contest_code: contestCode,
-      contest_name: category,
-      category: this.categoryFromCode(contestCode),
-      candidates,
-    };
+      results.push({
+        contest_code: contestCode,
+        contest_name: this.resolveContestName(contestCode, category),
+        category: this.categoryFromCode(contestCode),
+        candidates,
+      });
+    }
+
+    return results;
   }
 
   /**
@@ -447,19 +465,16 @@ export class ScanService implements OnModuleInit {
       return [];
     }
 
-    const { reg_name, prv_name, mun_name, brgy_name, pollplace } = geoResult.rows[0];
-
-    // 2. Query DuckDB parquet using the geographic hierarchy
+    // 2. Query DuckDB parquet filtered to this exact clustered precinct.
+    // The precinct-level Parquet carries a `precinct_code` column, so results
+    // are per PRECINCT_CODE — not the poll-place cluster total.
     // Pipe SQL via stdin instead of -c to avoid shell-interpolation vectors
     const glob = `${this.parquetBase}/precinct/**/*.parquet`;
+    const precinctCode = precinctId.replaceAll("'", "''").padStart(8, '0');
     const sql = [
       `SELECT contest_code, candidate_name, party_code, SUM(total_votes) as votes`,
       `FROM read_parquet('${glob}')`,
-      `WHERE reg_name = '${reg_name.replaceAll("'", "''")}'`,
-      `  AND prv_name = '${prv_name.replaceAll("'", "''")}'`,
-      `  AND mun_name = '${mun_name.replaceAll("'", "''")}'`,
-      `  AND brgy_name = '${brgy_name.replaceAll("'", "''")}'`,
-      `  AND pollplace = '${pollplace.replaceAll("'", "''")}'`,
+      `WHERE LPAD(CAST(precinct_code AS VARCHAR), 8, '0') = '${precinctCode}'`,
       `GROUP BY contest_code, candidate_name, party_code`,
       `ORDER BY contest_code, candidate_name`,
     ].join('\n');
@@ -482,7 +497,7 @@ export class ScanService implements OnModuleInit {
     for (const [code, contestRows] of contestMap) {
       results.push({
         contest_code: code,
-        contest_name: this.categoryFromCode(code),
+        contest_name: this.resolveContestName(code),
         category: this.categoryFromCode(code),
         candidates: contestRows.map(r => ({
           candidate: r.candidate_name,
@@ -508,6 +523,15 @@ export class ScanService implements OnModuleInit {
       '011': 'Party List',
     };
     return map[prefix] || 'Unknown';
+  }
+
+  /**
+   * Resolve a contest code to its official contest name.
+   * Precedence: contest-names.json > explicit fallback (e.g. the receipt's
+   * category line) > national prefix categories > 'Unknown'.
+   */
+  private resolveContestName(contestCode: string, fallback?: string): string {
+    return this.contestNames[contestCode] ?? fallback ?? this.categoryFromCode(contestCode);
   }
 
   /**
@@ -657,6 +681,8 @@ export class ScanService implements OnModuleInit {
     const discrepancies: Discrepancy[] = [];
     for (const qrCandidate of qrContest.candidates) {
       if (qrCandidate.candidate === 'Unparsed QR Data') continue;
+      // Zero-vs-zero agreement: absent from DB but votes already match at 0
+      if (qrCandidate.votes === 0) continue;
       discrepancies.push(this.flagQrCandidateDiscrepancy(qrContest, qrCandidate));
     }
     return discrepancies;
@@ -668,6 +694,8 @@ export class ScanService implements OnModuleInit {
       if (qrCandidate.candidate === 'Unparsed QR Data') continue;
       const dbCandidate = this.matchDbCandidate(dbContest.candidates, qrCandidate);
       if (!dbCandidate) {
+        // Zero-vs-zero agreement: absent from DB but votes already match at 0
+        if (qrCandidate.votes === 0) continue;
         // QR candidate missing from DB → flag with db_votes: 0
         discrepancies.push(this.flagQrCandidateDiscrepancy(qrContest, qrCandidate));
       } else if (dbCandidate.votes !== qrCandidate.votes) {
@@ -679,8 +707,9 @@ export class ScanService implements OnModuleInit {
 
   /**
    * Check DB → QR: flag DB candidates not found in QR.
-   * Skip zero-vote DB candidates — VCM receipts omit them, so they are
-   * expected to be absent from the QR data.
+   * VCM receipts include zero-vote candidates, so zero-vs-zero counts as a
+   * match; a zero-vote DB candidate absent from QR is not flagged because
+   * the vote totals already agree at 0.
    */
   private findDbToQrDiscrepancies(db: ContestResult[], qr: ContestResult[]): Discrepancy[] {
     const discrepancies: Discrepancy[] = [];
@@ -710,9 +739,10 @@ export class ScanService implements OnModuleInit {
     for (let idx = 0; idx < dbContest.candidates.length; idx++) {
       const dbCandidate = dbContest.candidates[idx];
       if (dbCandidate.candidate === 'Unparsed QR Data') continue;
-      if (dbCandidate.votes === 0) continue;
       const qrCandidate = this.matchQrCandidate(qrContest.candidates, dbCandidate, idx);
       if (!qrCandidate) {
+        // Zero-vs-zero agreement: absent from QR but votes already match at 0
+        if (dbCandidate.votes === 0) continue;
         // DB candidate missing from QR → flag with qr_votes: 0
         discrepancies.push(this.flagDbCandidateDiscrepancy(dbContest, dbCandidate));
       }

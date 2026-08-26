@@ -13,6 +13,16 @@ const API_URL = getApiUrl();
 
 type Stage = 'idle' | 'scanning' | 'comparing' | 'done' | 'uploaded' | 'error';
 
+/** Receipt categories that make up a complete scan session.
+    A national receipt needs NATIONAL + PARTY LIST; a BARMM receipt is a
+    single LOCAL QR carrying both contests. Metadata completes either set. */
+const RECEIPT_SETS: string[][] = [
+  ['NATIONAL', 'PARTY LIST'],
+  ['LOCAL'],
+];
+const METADATA_CATEGORY = 'Metadata';
+const KNOWN_CATEGORIES = [...new Set(RECEIPT_SETS.flat()), METADATA_CATEGORY];
+
 interface ComparisonResult {
   precinct_id: string;
   region?: string;
@@ -33,7 +43,7 @@ interface ComparisonResult {
  * Format A (multi-line):  "NATIONAL\ncontest_code:pos=votes|..."
  * Format B (single-line): "NATIONAL contest_code:pos=votes|..."
  *
- * Returns the category string ("NATIONAL", "PARTY LIST") or null if unknown.
+ * Returns the category string ("NATIONAL", "PARTY LIST", "LOCAL") or null if unknown.
  */
 function classifyQr(raw: string): string | null {
   const text = raw.trim();
@@ -41,7 +51,7 @@ function classifyQr(raw: string): string | null {
   // Metadata QR — comma-separated with stats block
   // (case-insensitive flag makes a-f redundant alongside A-F — Sonar: no
   // duplicate characters in a character class)
-  if (/^\d+,\d{8,},[0-9A-F]+,[0-9A-F]+,RV=/i.test(text)) return 'Metadata';
+  if (/^\d+,\d{8,},[0-9A-F]+,[0-9A-F]+,RV=/i.test(text)) return METADATA_CATEGORY;
 
   // Extract category from VCM format
   const lines = text.split('\n');
@@ -59,9 +69,13 @@ function classifyQr(raw: string): string | null {
     }
   }
 
-  if (category === 'NATIONAL') return 'NATIONAL';
-  if (category === 'PARTY LIST') return 'PARTY LIST';
-  return null;
+  return KNOWN_CATEGORIES.includes(category) ? category : null;
+}
+
+/** True once Metadata + every receipt of one receipt set has been captured. */
+function isScanComplete(captured: Set<string>): boolean {
+  if (!captured.has(METADATA_CATEGORY)) return false;
+  return RECEIPT_SETS.some(set => set.every(c => captured.has(c)));
 }
 
 export default function ComparePage() {
@@ -127,7 +141,11 @@ function ComparePageInner() {
       updated.set(cat, pendingText);
       setQrData(updated);
 
-      if (['NATIONAL', 'PARTY LIST', 'Metadata'].every(c => updated.has(c) || qrData.has(c))) {
+      const capturedCats = new Set([
+        ...Array.from(qrData.keys()).filter(k => KNOWN_CATEGORIES.includes(k)),
+        cat,
+      ]);
+      if (isScanComplete(capturedCats)) {
         setAllScanned(true);
       }
     } else {
@@ -200,15 +218,13 @@ function ComparePageInner() {
   }, []);
 
   const capturedCategories = new Set(
-    Array.from(qrData.keys()).filter(k => ['NATIONAL', 'PARTY LIST', 'Metadata'].includes(k))
+    Array.from(qrData.keys()).filter(k => KNOWN_CATEGORIES.includes(k))
   );
   const hasAnyQr = qrData.size > 0;
-  const isComplete = allScanned || (
-    ['NATIONAL', 'PARTY LIST', 'Metadata'].every(c => qrData.has(c))
-  );
+  const isComplete = allScanned || isScanComplete(capturedCategories);
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 md:px-32">
+    <div className="mx-auto max-w-5xl px-4 py-8 md:px-32 lg:max-w-7xl lg:px-10 xl:px-16">
       <h1 className="mb-8 text-4xl font-extrabold text-primary">
         Scan to Compare
       </h1>

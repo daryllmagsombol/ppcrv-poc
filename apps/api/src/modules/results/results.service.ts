@@ -251,6 +251,7 @@ export class ResultsService {
     if (dto.mun) where.push(`mun_name = '${esc(dto.mun)}'`);
     if (dto.brgy) where.push(`brgy_name = '${esc(dto.brgy)}'`);
     if (dto.vc) where.push(`pollplace = '${esc(dto.vc)}'`);
+    if (dto.pc) where.push(`precinct_code = '${esc(dto.pc)}'`);
 
     const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
 
