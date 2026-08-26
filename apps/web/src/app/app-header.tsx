@@ -27,6 +27,7 @@ function getNavItems(isVolunteer: boolean, isAdmin: boolean): NavItem[] {
       ? [
           { href: '/validate', label: 'Validate' },
           { href: '/compare', label: 'Compare' },
+          { href: '/qr-scanner', label: 'ER Scanner' },
         ]
       : []),
     ...(isAdmin ? [{ href: '/user-management', label: 'User Management' }] : []),

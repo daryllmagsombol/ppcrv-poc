@@ -2,26 +2,21 @@
 
 import { useState, useCallback, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { QRScanner } from './components/qr-scanner';
-import { CategoryProgress } from './components/category-progress';
+import { QRScanner } from '@/components/qr-scanner';
+import { CategoryProgress } from '@/components/category-progress';
 import { ComparisonView } from './components/comparison-view';
+import {
+  classifyQr,
+  isScanComplete,
+  KNOWN_CATEGORIES,
+} from '@/components/qr-scanner/classify';
 
 function getApiUrl(): string {
   return (process.env.NEXT_PUBLIC_API_URL || '') + '/api';
 }
 const API_URL = getApiUrl();
 
-type Stage = 'idle' | 'scanning' | 'comparing' | 'done' | 'uploaded' | 'error';
-
-/** Receipt categories that make up a complete scan session.
-    A national receipt needs NATIONAL + PARTY LIST; a BARMM receipt is a
-    single LOCAL QR carrying both contests. Metadata completes either set. */
-const RECEIPT_SETS: string[][] = [
-  ['NATIONAL', 'PARTY LIST'],
-  ['LOCAL'],
-];
-const METADATA_CATEGORY = 'Metadata';
-const KNOWN_CATEGORIES = [...new Set(RECEIPT_SETS.flat()), METADATA_CATEGORY];
+type Stage = 'idle' | 'scanning' | 'comparing' | 'done' | 'error';
 
 interface ComparisonResult {
   precinct_id: string;
@@ -35,47 +30,6 @@ interface ComparisonResult {
   has_discrepancy: boolean;
   discrepancy_details: any[];
   warning?: string;
-}
-
-/**
- * Extract the category label from a VCM QR text.
- *
- * Format A (multi-line):  "NATIONAL\ncontest_code:pos=votes|..."
- * Format B (single-line): "NATIONAL contest_code:pos=votes|..."
- *
- * Returns the category string ("NATIONAL", "PARTY LIST", "LOCAL") or null if unknown.
- */
-function classifyQr(raw: string): string | null {
-  const text = raw.trim();
-
-  // Metadata QR — comma-separated with stats block
-  // (case-insensitive flag makes a-f redundant alongside A-F — Sonar: no
-  // duplicate characters in a character class)
-  if (/^\d+,\d{8,},[0-9A-F]+,[0-9A-F]+,RV=/i.test(text)) return METADATA_CATEGORY;
-
-  // Extract category from VCM format
-  const lines = text.split('\n');
-  let category = '';
-  if (lines.length >= 2) {
-    // Format A: category on line 1
-    category = lines[0].trim();
-  } else {
-    // Format B: category before "contest_code:" pattern
-    // (regex.exec() instead of .match() — Sonar; `|` deduped out of the class)
-    const colonMatch = /\s(\d+:[0-9|=]+)$/.exec(text);
-    if (colonMatch) {
-      const colonIndex = text.lastIndexOf(colonMatch[0]);
-      category = text.slice(0, colonIndex).trim();
-    }
-  }
-
-  return KNOWN_CATEGORIES.includes(category) ? category : null;
-}
-
-/** True once Metadata + every receipt of one receipt set has been captured. */
-function isScanComplete(captured: Set<string>): boolean {
-  if (!captured.has(METADATA_CATEGORY)) return false;
-  return RECEIPT_SETS.some(set => set.every(c => captured.has(c)));
 }
 
 export default function ComparePage() {
@@ -96,8 +50,6 @@ function ComparePageInner() {
   const [comparison, setComparison] = useState<ComparisonResult | null>(null);
   const [error, setError] = useState<string>('');
   const [pendingText, setPendingText] = useState<string | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
-  const [uploadStatus, setUploadStatus] = useState<{ validation_status: string; scan_count: number } | null>(null);
 
   const triggerComparison = useCallback(async (captured: Map<string, string>) => {
     setStage('comparing');
@@ -166,41 +118,6 @@ function ComparePageInner() {
     triggerComparison(qrData);
   }, [qrData, triggerComparison]);
 
-  const handleUpload = useCallback(async () => {
-    if (!comparison) return;
-    setIsUploading(true);
-    try {
-      const values = Array.from(qrData.values());
-      const res = await fetch(`${API_URL}/scan/upload`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          precinct_id: comparison.precinct_id,
-          qr_raw_1: values[0] || '',
-          qr_raw_2: values[1] || '',
-          qr_raw_3: values[2] || '',
-          qr_parsed: comparison.qr_parsed,
-          db_results: comparison.db_results,
-          has_discrepancy: comparison.has_discrepancy,
-          discrepancy_details: comparison.discrepancy_details,
-          scanned_by: 'Volunteer',
-        }),
-      });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.message || 'Upload failed');
-      }
-      const data = await res.json();
-      setUploadStatus({ validation_status: data.validation_status, scan_count: data.scan_count });
-      setIsUploading(false);
-      setStage('uploaded');
-    } catch (err: any) {
-      setIsUploading(false);
-      setError(err.message || 'Upload failed');
-      setStage('error');
-    }
-  }, [comparison, qrData]);
-
   const handleReset = useCallback(() => {
     setStage('idle');
     setQrData(new Map());
@@ -208,8 +125,6 @@ function ComparePageInner() {
     setComparison(null);
     setError('');
     setPendingText(null);
-    setIsUploading(false);
-    setUploadStatus(null);
   }, []);
 
   const handleScannerError = useCallback((err: string) => {
@@ -351,7 +266,7 @@ function ComparePageInner() {
         </div>
       )}
 
-      {/* Done stage — shows ComparisonView (with inline upload loading) */}
+      {/* Done stage — shows ComparisonView (visual check only, no upload) */}
       {stage === 'done' && comparison && (
         <>
           <ComparisonView
@@ -366,50 +281,7 @@ function ComparePageInner() {
             has_discrepancy={comparison.has_discrepancy}
             discrepancy_details={comparison.discrepancy_details}
             warning={comparison.warning}
-            onUpload={handleUpload}
-            uploading={isUploading}
           />
-          <div className="mt-8 flex flex-col items-center gap-3">
-            <button
-              onClick={() => router.push('/validate')}
-              className="inline-flex min-h-[40px] items-center text-sm font-semibold text-primary underline hover:opacity-70"
-            >
-              ← Back to Precinct Validation
-            </button>
-            <button
-              onClick={handleReset}
-              className="inline-flex min-h-[40px] items-center text-sm text-body underline hover:text-title"
-            >
-              Scan another receipt
-            </button>
-          </div>
-        </>
-      )}
-
-      {/* Uploaded confirmation */}
-      {stage === 'uploaded' && comparison && uploadStatus && (
-        <>
-          <output className="flex flex-col items-center gap-4 rounded-card border border-green-200 bg-green-50 p-4 sm:p-8">
-            <p className="text-lg font-semibold text-green-700">
-              ✓ Scan record uploaded successfully
-            </p>
-            <p className="text-sm text-green-600">
-              Precinct {comparison.precinct_id} —{' '}
-              {comparison.has_discrepancy
-                ? `${comparison.discrepancy_details.length} discrepancy(ies) found`
-                : 'No discrepancies found'}
-            </p>
-            {uploadStatus.validation_status === 'Partial' && (
-              <p className="text-sm font-medium text-amber-700">
-                1 of 2 scans recorded. A second volunteer must scan this precinct.
-              </p>
-            )}
-            {uploadStatus.validation_status === 'Yes' && (
-              <p className="text-sm font-medium text-green-700">
-                Both scans recorded — validation complete.
-              </p>
-            )}
-          </output>
           <div className="mt-8 flex flex-col items-center gap-3">
             <button
               onClick={() => router.push('/validate')}

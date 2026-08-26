@@ -908,6 +908,106 @@ describe('ScanService (unit — mocks)', () => {
     });
   });
 
+  describe('parse', () => {
+    it('returns parsed QR without querying Parquet/DuckDB', async () => {
+      const svc = makeScanService();
+      mockQuery.mockResolvedValue({ rows: [], rowCount: 0 });
+
+      const result = await svc.parse({
+        precinct_id: '01010001',
+        qr_raw_1: 'NATIONAL\n00399000:1=100',
+      });
+
+      expect(result.precinct_id).toBe('01010001');
+      expect(result.qr_parsed.length).toBeGreaterThan(0);
+      expect(result.qr_parsed[0].contest_code).toBe('00399000');
+      expect(mockExecFileSync).not.toHaveBeenCalled();
+      expect(result).not.toHaveProperty('db_results');
+      expect(result).not.toHaveProperty('has_discrepancy');
+      expect(result).not.toHaveProperty('discrepancy_details');
+    });
+
+    it('auto-detects precinct from metadata QR', async () => {
+      const svc = makeScanService();
+      mockQuery.mockResolvedValue({ rows: [], rowCount: 0 });
+
+      const result = await svc.parse({
+        precinct_id: 'auto-detect',
+        qr_raw_1: 'NATIONAL\n00399000:1=100',
+        qr_raw_3: '12,10120012,HASH1,HASH2,RV=922|CB=3',
+      });
+
+      expect(result.precinct_id).toBe('10120012');
+    });
+
+    it('warns when auto-detect fails', async () => {
+      const svc = makeScanService();
+      mockQuery.mockResolvedValue({ rows: [], rowCount: 0 });
+
+      const result = await svc.parse({
+        precinct_id: 'auto-detect',
+        qr_raw_1: 'NATIONAL\n00399000:1=100',
+      });
+
+      expect(result.precinct_id).toBe('unknown');
+      expect(result.warning).toContain('Could not auto-detect precinct');
+    });
+
+    it('includes geography lookup when the precinct is found', async () => {
+      const svc = makeScanService();
+      // First query = resolveQrPositions (position-based candidates), second = geography
+      mockQuery
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+        .mockResolvedValueOnce({
+          rows: [{ reg_name: 'NCR', prv_name: 'METRO MANILA', mun_name: 'MANILA', brgy_name: 'BRGY1', pollplace: 'VC1' }],
+          rowCount: 1,
+        });
+
+      const result = await svc.parse({
+        precinct_id: '01010001',
+        qr_raw_1: 'NATIONAL\n00399000:1=100',
+      });
+
+      expect(result.region).toBe('NCR');
+      expect(result.province).toBe('METRO MANILA');
+      expect(result.pollplace).toBe('VC1');
+    });
+
+    it('parses the metadata QR into qr_metadata', async () => {
+      const svc = makeScanService();
+      mockQuery.mockResolvedValue({ rows: [], rowCount: 0 });
+
+      const result = await svc.parse({
+        precinct_id: '10120012',
+        qr_raw_3: '12,10120012,HASH1,HASH2,RV=922|CB=3',
+      });
+
+      expect(result.qr_metadata).toEqual({
+        type: '12',
+        precinct_id: '10120012',
+        report_hash: 'HASH1',
+        result_hash: 'HASH2',
+        registered_voters: 922,
+        cast_ballots: 3,
+        remaining_ballots: 0,
+        voter_turnout_pct: 0,
+      });
+    });
+
+    it('survives a geography lookup failure', async () => {
+      const svc = makeScanService();
+      mockQuery.mockRejectedValue(new Error('DB down'));
+
+      const result = await svc.parse({
+        precinct_id: '01010001',
+        qr_raw_1: 'NATIONAL\n00399000:1=100',
+      });
+
+      expect(result.precinct_id).toBe('01010001');
+      expect(result.qr_parsed.length).toBeGreaterThan(0);
+    });
+  });
+
   describe('upload', () => {
     it('uploads first scan for a precinct', async () => {
       const svc = makeScanService();
@@ -964,6 +1064,46 @@ describe('ScanService (unit — mocks)', () => {
       } as any);
 
       expect(result.uploaded).toBe(true);
+    });
+
+    it('extracts VCM metadata from raw QR into report/result hash and turnout columns', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({ rows: [{ count: '0' }] }) // COUNT
+        .mockResolvedValueOnce({ rows: [{ id: 10 }] }); // INSERT
+
+      await svc.upload({
+        precinct_id: '01010001',
+        qr_raw_1: 'NATIONAL\n00399000:1=100',
+        qr_raw_3: '12,10120012,HASH1,HASH2,RV=922|CB=300|RB=5|VT=32.5',
+        has_discrepancy: false,
+        scanned_by: 'Volunteer',
+      });
+
+      const insertArgs = mockQuery.mock.calls[1][1];
+      expect(insertArgs[13]).toBe('HASH1'); // report_hash
+      expect(insertArgs[14]).toBe('HASH2'); // result_hash
+      expect(insertArgs[15]).toBe(922); // registered_voters
+      expect(insertArgs[16]).toBe(300); // ballots_counted
+    });
+
+    it('stores null metadata columns when no metadata QR is present', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({ rows: [{ count: '0' }] })
+        .mockResolvedValueOnce({ rows: [{ id: 11 }] });
+
+      await svc.upload({
+        precinct_id: '01010001',
+        qr_raw_1: 'NATIONAL\n00399000:1=100',
+        has_discrepancy: false,
+      });
+
+      const insertArgs = mockQuery.mock.calls[1][1];
+      expect(insertArgs[13]).toBeNull();
+      expect(insertArgs[14]).toBeNull();
+      expect(insertArgs[15]).toBeNull();
+      expect(insertArgs[16]).toBeNull();
     });
   });
 
@@ -1095,6 +1235,43 @@ describe('ScanService (unit — mocks)', () => {
       expect(result.scan_records[0].scanned_by).toBeNull();
       expect(result.scan_records[0].has_discrepancy).toBe(false);
       expect(result.scan_records[0].discrepancy_details).toBeNull();
+    });
+
+    it('returns qr_parsed and metadata columns for each scan record', async () => {
+      const svc = makeScanService();
+      const qrParsed = [
+        { contest_code: '00399000', contest_name: 'Senator', category: 'Senator', candidates: [] },
+      ];
+      mockQuery
+        .mockResolvedValueOnce({
+          rows: [{ reg_name: 'NCR', prv_name: 'MANILA', mun_name: 'MANILA', brgy_name: 'BRGY1' }],
+          rowCount: 1,
+        })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: 7,
+              scanned_by: 'Volunteer',
+              scanned_at: '2025-07-01T00:00:00.000Z',
+              has_discrepancy: false,
+              discrepancy_details: [],
+              qr_parsed: qrParsed,
+              report_hash: 'HASH1',
+              result_hash: 'HASH2',
+              registered_voters: 922,
+              ballots_counted: 300,
+            },
+          ],
+        });
+
+      const result = await svc.getPrecinctRecords('01010001');
+
+      const record = result.scan_records[0];
+      expect(record.qr_parsed).toEqual(qrParsed);
+      expect(record.report_hash).toBe('HASH1');
+      expect(record.result_hash).toBe('HASH2');
+      expect(record.registered_voters).toBe(922);
+      expect(record.ballots_counted).toBe(300);
     });
 
     it('returns multiple scan records ordered by scanned_at DESC', async () => {

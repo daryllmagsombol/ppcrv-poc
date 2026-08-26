@@ -91,6 +91,18 @@ describe('ScanController', () => {
     });
   });
 
+  describe('POST /api/scan/parse', () => {
+    itDb('should return parsed result without comparison fields', async () => {
+      const result = await controller.parse({
+        precinct_id: precinctId,
+      });
+      expect(result).toHaveProperty('precinct_id', precinctId);
+      expect(result).toHaveProperty('qr_parsed');
+      expect(result).not.toHaveProperty('has_discrepancy');
+      expect(result).not.toHaveProperty('db_results');
+    });
+  });
+
   describe('POST /api/scan/upload', () => {
     itDb('should upload and return id', async () => {
       const uniqueId = `TEST_${Date.now() % 100000}`;
