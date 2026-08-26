@@ -26,6 +26,12 @@ describe('ScanService', () => {
   let dbAvailable = false;
   let originalPool: Pool;
   let txClient: PoolClient;
+  // Resolved from the CURRENT dataset in beforeAll — never hardcode a precinct
+  // ID here (dataset swaps change ref_precincts; 01010001 was national-only).
+  let precinctId: string;
+  // A contest that exists in ref_candidates — QR position names resolve only
+  // for contests present in the current dataset (00399000 was national-only).
+  let contestCode: string;
 
   const TIMEOUT = 120_000;
 
@@ -38,6 +44,14 @@ describe('ScanService', () => {
     service = module.get<ScanService>(ScanService);
     await service.onModuleInit(); // Ensure table exists
     originalPool = service.getPool();
+    const { rows } = await originalPool.query(
+      'SELECT acm_id FROM ref_precincts ORDER BY acm_id LIMIT 1',
+    );
+    precinctId = rows[0]?.acm_id ?? '';
+    const c = await originalPool.query(
+      'SELECT contest_code FROM ref_candidates ORDER BY contest_code LIMIT 1',
+    );
+    contestCode = c.rows[0]?.contest_code ?? '';
   }, TIMEOUT);
 
   beforeEach(async () => {
@@ -69,15 +83,15 @@ describe('ScanService', () => {
   describe('compare', () => {
     itDb('should return comparison result with parsed QR and DB results', async () => {
       const result = await service.compare({
-        precinct_id: '01010001',
-        qr_raw_1: 'NATIONAL\n00399000:1=0|2=0|3=0|4=2|5=2|6=2',
+        precinct_id: precinctId,
+        qr_raw_1: `NATIONAL\n${contestCode}:1=0|2=0|3=0|4=2|5=2|6=2`,
       });
 
-      expect(result).toHaveProperty('precinct_id', '01010001');
+      expect(result).toHaveProperty('precinct_id', precinctId);
       expect(result).toHaveProperty('has_discrepancy');
       expect(result).toHaveProperty('discrepancy_details');
       expect(result.qr_parsed.length).toBeGreaterThan(0);
-      expect(result.qr_parsed[0].contest_code).toBe('00399000');
+      expect(result.qr_parsed[0].contest_code).toBe(contestCode);
       expect(result).toHaveProperty('region');
       expect(result).toHaveProperty('province');
     });
@@ -127,12 +141,12 @@ describe('ScanService', () => {
 
     itDb('should detect discrepancies when votes differ', async () => {
       const result = await service.compare({
-        precinct_id: '01010001',
-        qr_raw_1: 'NATIONAL\n00399000:1=999|2=0|3=0',
+        precinct_id: precinctId,
+        qr_raw_1: `NATIONAL\n${contestCode}:1=999|2=0|3=0`,
       });
 
       expect(result.qr_parsed.length).toBeGreaterThan(0);
-      expect(result.qr_parsed[0].contest_code).toBe('00399000');
+      expect(result.qr_parsed[0].contest_code).toBe(contestCode);
       expect(result.qr_parsed[0].candidates[0].candidate).not.toBe('Position 1');
       expect(result.qr_parsed[0].candidates[0].votes).toBe(999);
     });
@@ -162,7 +176,7 @@ describe('ScanService', () => {
 
   describe('getPrecinctStatus', () => {
     itDb('should return scan count and validation status', async () => {
-      const result = await service.getPrecinctStatus('01010001');
+      const result = await service.getPrecinctStatus(precinctId);
       expect(result).toHaveProperty('scan_count');
       expect(result).toHaveProperty('validation_status');
     });

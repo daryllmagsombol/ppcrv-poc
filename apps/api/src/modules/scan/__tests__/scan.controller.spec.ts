@@ -27,6 +27,9 @@ describe('ScanController', () => {
   let dbAvailable = false;
   let originalPool: Pool;
   let txClient: PoolClient;
+  // Resolved from the CURRENT dataset in beforeAll — never hardcode a precinct
+  // ID here (dataset swaps change ref_precincts; 01010001 was national-only).
+  let precinctId: string;
 
   beforeAll(async () => {
     dbAvailable = await isDbReachable();
@@ -39,6 +42,10 @@ describe('ScanController', () => {
     service = module.get<ScanService>(ScanService);
     await service.onModuleInit(); // Ensure table exists
     originalPool = service.getPool();
+    const { rows } = await originalPool.query(
+      'SELECT acm_id FROM ref_precincts ORDER BY acm_id LIMIT 1',
+    );
+    precinctId = rows[0]?.acm_id ?? '';
   });
 
   beforeEach(async () => {
@@ -76,10 +83,10 @@ describe('ScanController', () => {
   describe('POST /api/scan/compare', () => {
     itDb('should return comparison result', async () => {
       const result = await controller.compare({
-        precinct_id: '01010001',
+        precinct_id: precinctId,
         qr_raw_1: '{}',
       });
-      expect(result).toHaveProperty('precinct_id', '01010001');
+      expect(result).toHaveProperty('precinct_id', precinctId);
       expect(result).toHaveProperty('has_discrepancy');
     });
   });
@@ -107,7 +114,7 @@ describe('ScanController', () => {
 
   describe('GET /api/scan/precinct-status/:id', () => {
     itDb('should return precinct status', async () => {
-      const result = await controller.precinctStatus('01010001');
+      const result = await controller.precinctStatus(precinctId);
       expect(result).toHaveProperty('scan_count');
       expect(result).toHaveProperty('validation_status');
     });
@@ -115,8 +122,8 @@ describe('ScanController', () => {
 
   describe('GET /api/scan/precinct/:id/records', () => {
     itDb('should return precinct records', async () => {
-      const result = await controller.precinctRecords('01010001');
-      expect(result).toHaveProperty('precinct_id', '01010001');
+      const result = await controller.precinctRecords(precinctId);
+      expect(result).toHaveProperty('precinct_id', precinctId);
       expect(result).toHaveProperty('scan_records');
       expect(Array.isArray(result.scan_records)).toBe(true);
     });

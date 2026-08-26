@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { RegionStatus, ProvinceStatus, CityStatus, VoteShareResponse, UndervoteResponse, GeoSelection, ContestItem } from '../types';
 
 const API_ORIGIN = process.env.NEXT_PUBLIC_API_URL || '';
@@ -18,15 +18,11 @@ export function useAnalytics() {
   const [voteShare, setVoteShare] = useState<VoteShareResponse | null>(null);
   const [undervotes, setUndervotes] = useState<UndervoteResponse | null>(null);
   const [contests, setContests] = useState<ContestItem[]>([]);
-  const [selectedContest, setSelectedContest] = useState('00399000');
-
-  // Fetch contest list once on mount
-  useEffect(() => {
-    fetch(CONTESTS_API)
-      .then(r => r.json())
-      .then((list: ContestItem[]) => setContests(list))
-      .catch((err) => console.error('Failed to load contests', err));
-  }, []);
+  // Starts EMPTY on purpose: the default contest must come from the fetched
+  // list, never a hardcoded code (codes are dataset-specific — 00399000 was
+  // national-only and kept rendering stale data after the BARMM swap).
+  const [selectedContest, setSelectedContest] = useState('');
+  const contestListLoaded = useRef(false);
 
   const fetchGeo = useCallback(async (url: string) => {
     setGeoLoading(true);
@@ -54,6 +50,8 @@ export function useAnalytics() {
 
   // Re-fetch vote share + undervotes when contest changes
   const reloadContestData = useCallback(async (contest: string, geo: GeoSelection) => {
+    if (!contest) return; // no contest selected yet — nothing to fetch
+
     const params = new URLSearchParams();
     params.set('contest', contest);
     if (geo.region) params.set('reg', geo.region);
@@ -73,6 +71,23 @@ export function useAnalytics() {
     }
     if (uvData) setUndervotes(uvData);
   }, [fetchChart, contests]);
+
+  // Fetch contest list once, then auto-select the first contest so the charts
+  // render real data immediately (dataset-agnostic — works for any dataset).
+  useEffect(() => {
+    if (contestListLoaded.current) return;
+    contestListLoaded.current = true;
+    fetch(CONTESTS_API)
+      .then(r => r.json())
+      .then((list: ContestItem[]) => {
+        setContests(list);
+        if (list.length > 0) {
+          setSelectedContest(list[0].code);
+          void reloadContestData(list[0].code, { level: 'national' });
+        }
+      })
+      .catch((err) => console.error('Failed to load contests', err));
+  }, [reloadContestData]);
 
   const loadGeographyStatus = useCallback(async () => {
     try {
