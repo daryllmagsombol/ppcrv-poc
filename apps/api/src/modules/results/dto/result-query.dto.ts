@@ -27,6 +27,11 @@ export class ResultQueryDto {
 
   @IsOptional()
   @IsString()
+  @Matches(/^\d{8}$/, { message: 'pc must be an 8-digit precinct code' })
+  pc?: string;
+
+  @IsOptional()
+  @IsString()
   @Matches(/^\d+$/, { message: 'contest must be a numeric code' })
   contest?: string;
 

@@ -29,6 +29,11 @@ except ImportError:
 import psycopg2
 
 REF_CSV_FILES = ("parties.csv", "contest.csv", "precincts.csv", "candidates.csv")
+# results.csv is not loaded into any table, but its TOTALIZATION_ORDER column
+# defines ref_candidates.position — the ballot position that VCM receipt QR
+# codes point at.
+RESULTS_CSV = "results.csv"
+S3_DOWNLOAD_FILES = REF_CSV_FILES + (RESULTS_CSV,)
 BASE = Path(__file__).resolve().parent.parent.parent.parent / "sample-csv"
 CONN_STR = (
     f"host={os.environ.get('PGHOST', 'localhost')} "
@@ -95,14 +100,60 @@ def download_ref_from_s3(s3_prefix: str) -> Path:
     bucket, key_prefix = parse_s3_prefix(s3_prefix)
     dest_dir = Path(tempfile.mkdtemp(prefix="ref_csvs_"))
     s3 = boto3.client("s3")
-    for filename in REF_CSV_FILES:
+    for filename in S3_DOWNLOAD_FILES:
         local_path = dest_dir / filename
         s3.download_file(bucket, key_prefix + filename, str(local_path))
-    print(f"Downloaded {len(REF_CSV_FILES)} ref CSVs from s3://{bucket}/{key_prefix} -> {dest_dir}")
+    print(f"Downloaded {len(S3_DOWNLOAD_FILES)} CSVs from s3://{bucket}/{key_prefix} -> {dest_dir}")
     return dest_dir
 
 
-def load_csv_to_table(conn, table: str, csv_path: Path):
+def build_totalization_order_map(results_csv: Path) -> dict[tuple[str, str], int]:
+    """Map (CONTEST_CODE, CANDIDATE_CODE) -> TOTALIZATION_ORDER from results.csv.
+
+    VCM receipt QR codes key candidate votes by totalization order, so this
+    is the authoritative source for ref_candidates.position. Falls back to
+    an empty map (CSV row order) when the file cannot be read.
+    """
+    order_map: dict[tuple[str, str], int] = {}
+    conflicts = 0
+    try:
+        f = open(results_csv, newline="")
+    except OSError as exc:
+        print(
+            f"WARNING: cannot read {results_csv} ({exc}); "
+            "ref_candidates.position will fall back to candidates.csv row order"
+        )
+        return order_map
+
+    with f:
+        for row in csv.DictReader(f):
+            raw_order = (row.get("TOTALIZATION_ORDER") or "").strip()
+            if not raw_order:
+                continue
+            try:
+                order = int(raw_order)
+            except ValueError:
+                continue
+            key = (
+                (row.get("CONTEST_CODE") or "").strip(),
+                (row.get("CANDIDATE_CODE") or "").strip(),
+            )
+            existing = order_map.get(key)
+            if existing is None:
+                order_map[key] = order
+            elif existing != order:
+                # Per-sample data each candidate always carries the same
+                # order across precincts; keep the first value seen.
+                conflicts += 1
+    if conflicts:
+        print(
+            f"WARNING: {conflicts} rows had a TOTALIZATION_ORDER conflicting "
+            "with the first-seen value; kept the first-seen value"
+        )
+    return order_map
+
+
+def load_csv_to_table(conn, table: str, csv_path: Path, totalization_order: dict | None = None):
     with open(csv_path, newline="") as f:
         reader = csv.DictReader(f)
         csv_cols = list(reader.fieldnames)
@@ -116,8 +167,9 @@ def load_csv_to_table(conn, table: str, csv_path: Path):
         null_cols = {"PARTIES_CODE"} if table == "ref_candidates" else set()
 
         rows = []
-        position = 0
+        row_order = 0
         prev_contest = None
+        fallback_count = 0
 
         for row in reader:
             values = []
@@ -125,10 +177,20 @@ def load_csv_to_table(conn, table: str, csv_path: Path):
             if table == "ref_candidates":
                 contest = row.get("CONTEST_CODE", "")
                 if contest != prev_contest:
-                    position = 1
+                    row_order = 0
                     prev_contest = contest
+                row_order += 1
+
+                mapped = None
+                if totalization_order:
+                    mapped = totalization_order.get((contest, row.get("CANDIDATE_CODE", "")))
+                if mapped is not None:
+                    position = mapped
                 else:
-                    position += 1
+                    # Fallback: no results.csv entry for this candidate —
+                    # use the row order within the contest.
+                    position = row_order
+                    fallback_count += 1
                 values.append(position)
 
             for c in csv_cols:
@@ -139,6 +201,12 @@ def load_csv_to_table(conn, table: str, csv_path: Path):
                     values.append(val)
 
             rows.append(tuple(values))
+
+        if fallback_count:
+            print(
+                f"WARNING: {fallback_count} candidate(s) in {csv_path.name} have no "
+                f"{RESULTS_CSV} TOTALIZATION_ORDER entry; used candidates.csv row order"
+            )
 
         if rows:
             with conn.cursor() as cur:
@@ -173,7 +241,8 @@ def main():
         metavar="S3_PREFIX",
         dest="from_s3",
         default=None,
-        help="s3://<bucket>/<key-prefix>/ to download the 4 ref CSVs from "
+        help="s3://<bucket>/<key-prefix>/ to download the ref CSVs "
+        "(plus results.csv for TOTALIZATION_ORDER) from "
         "(e.g. s3://ppcrv-etl-bucket/ref/). Defaults to the local sample-csv dir.",
     )
     args = parser.parse_args()
@@ -200,11 +269,15 @@ def main():
         conn.commit()
         print("Created tables (first run)")
 
+    totalization_order = build_totalization_order_map(base / RESULTS_CSV)
+
     counts = {
         "ref_parties": load_csv_to_table(conn, "ref_parties", base / "parties.csv"),
         "ref_contests": load_csv_to_table(conn, "ref_contests", base / "contest.csv"),
         "ref_precincts": load_csv_to_table(conn, "ref_precincts", base / "precincts.csv"),
-        "ref_candidates": load_csv_to_table(conn, "ref_candidates", base / "candidates.csv"),
+        "ref_candidates": load_csv_to_table(
+            conn, "ref_candidates", base / "candidates.csv", totalization_order
+        ),
     }
 
     conn.close()

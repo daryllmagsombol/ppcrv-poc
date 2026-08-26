@@ -234,3 +234,32 @@ def test_partitioned_write_knobs_and_order_by(monkeypatch, tmp_path: Path):
     copies = [s for s in executed if s.startswith("COPY (")]
     assert copies, "no COPY executed"
     assert all("ORDER BY contest_code" in s for s in copies)
+
+def test_precinct_level_keeps_per_clustered_precinct_rows(tmp_path: Path):
+    """Precincts sharing one poll place must NOT be merged at the precinct level.
+
+    /compare needs vote counts per PRECINCT_CODE (clustered precinct), not per
+    voting center, so the precinct level must emit a `precinct_code` column and
+    keep one row-group per clustered precinct.
+    """
+    result = aggregate_all_levels(
+        csv_path=FIXTURES / "clustered.csv",
+        precincts_path=FIXTURES / "clustered_precincts.csv",
+        output_dir=tmp_path,
+    )
+
+    import duckdb
+
+    con = duckdb.connect()
+    rows = con.execute(
+        f"SELECT precinct_code, total_votes "
+        f"FROM read_parquet('{tmp_path}/precinct/**/*.parquet', union_by_name=true) "
+        f"ORDER BY precinct_code"
+    ).fetchall()
+    con.close()
+
+    assert rows == [
+        ("001-A", 10),
+        ("002-B", 15),
+        ("002-C", 12),
+    ]

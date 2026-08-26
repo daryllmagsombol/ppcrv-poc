@@ -12,6 +12,27 @@ interface Discrepancy {
   db_votes: number;
 }
 
+/** Candidates under the same contest grouped for table display. */
+interface DiscrepancyGroup {
+  contest_code: string;
+  contest_name: string;
+  items: Discrepancy[];
+}
+
+/** Group discrepancies by contest, preserving first-appearance order. */
+function groupDiscrepancies(details: Discrepancy[]): DiscrepancyGroup[] {
+  const groups = new Map<string, DiscrepancyGroup>();
+  for (const d of details) {
+    let group = groups.get(d.contest_code);
+    if (!group) {
+      group = { contest_code: d.contest_code, contest_name: d.contest_name, items: [] };
+      groups.set(d.contest_code, group);
+    }
+    group.items.push(d);
+  }
+  return Array.from(groups.values());
+}
+
 interface ScanRecordDetail {
   id: number;
   scanned_by: string | null;
@@ -50,6 +71,40 @@ function diffColorClass(diff: number): string {
   if (diff > 0) return 'text-amber-700';
   if (diff < 0) return 'text-red-700';
   return '';
+}
+
+/** Contest-name divider row followed by that contest's candidate rows. */
+function GroupedDiscrepancyRows({
+  group,
+}: Readonly<{ group: DiscrepancyGroup }>) {
+  return (
+    <>
+      <tr className="bg-zebra">
+        <td colSpan={4} className="py-2 pr-2 text-xs font-semibold uppercase tracking-wide text-title lg:text-sm">
+          {group.contest_name}
+        </td>
+      </tr>
+      {group.items.map((d) => {
+        const diff = d.qr_votes - d.db_votes;
+        return (
+          <tr key={`${d.contest_code}-${d.candidate}`} className="border-b border-divider">
+            <td className="py-1.5 pr-2 font-mono text-xs lg:text-sm">{d.candidate}</td>
+            <td className="py-1.5 pr-2 text-right font-mono text-xs tabular-nums lg:text-sm">
+              {d.qr_votes.toLocaleString()}
+            </td>
+            <td className="py-1.5 pr-2 text-right font-mono text-xs tabular-nums lg:text-sm">
+              {d.db_votes.toLocaleString()}
+            </td>
+            <td
+              className={`py-1.5 text-right font-mono text-xs tabular-nums lg:text-sm ${diffColorClass(diff)}`}
+            >
+              {diff > 0 ? '+' : ''}{diff.toLocaleString()}
+            </td>
+          </tr>
+        );
+      })}
+    </>
+  );
 }
 
 const API = process.env.NEXT_PUBLIC_API_URL || '';
@@ -93,7 +148,7 @@ export default function PrecinctDetailPage() {
 
   if (loading) {
     return (
-      <main className="mx-auto max-w-3xl px-4 py-8 md:px-32">
+      <main className="mx-auto max-w-3xl px-4 py-8 md:px-32 lg:max-w-7xl lg:px-10 xl:px-16">
         <Link href="/validate" className="mb-6 inline-flex min-h-[40px] items-center text-sm text-primary hover:underline">
           &larr; Back to Precinct Validation
         </Link>
@@ -106,7 +161,7 @@ export default function PrecinctDetailPage() {
 
   if (error) {
     return (
-      <main className="mx-auto max-w-3xl px-4 py-8 md:px-32">
+      <main className="mx-auto max-w-3xl px-4 py-8 md:px-32 lg:max-w-7xl lg:px-10 xl:px-16">
         <Link href="/validate" className="mb-6 inline-flex min-h-[40px] items-center text-sm text-primary hover:underline">
           &larr; Back to Precinct Validation
         </Link>
@@ -122,7 +177,7 @@ export default function PrecinctDetailPage() {
   }
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-8 md:px-32">
+    <main className="mx-auto max-w-3xl px-4 py-8 md:px-32 lg:max-w-7xl lg:px-10 xl:px-16">
       <Link href="/validate" className="mb-6 inline-flex min-h-[40px] items-center text-sm text-primary hover:underline">
         &larr; Back to Precinct Validation
       </Link>
@@ -175,10 +230,9 @@ export default function PrecinctDetailPage() {
 
               {record.has_discrepancy && record.discrepancy_details && record.discrepancy_details.length > 0 ? (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[560px] text-sm">
+                  <table className="w-full min-w-[480px] text-sm">
                   <thead>
-                    <tr className="border-b border-divider text-left text-xs font-semibold uppercase tracking-wide text-body">
-                      <th className="py-2 pr-2">Contest</th>
+                    <tr className="border-b border-divider text-left text-xs font-semibold uppercase tracking-wide text-body lg:text-sm">
                       <th className="py-2 pr-2">Candidate</th>
                       <th className="py-2 pr-2 text-right">QR Votes</th>
                       <th className="py-2 pr-2 text-right">DB Votes</th>
@@ -186,26 +240,9 @@ export default function PrecinctDetailPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {record.discrepancy_details.map((d) => {
-                      const diff = d.qr_votes - d.db_votes;
-                      return (
-                        <tr key={`${d.contest_code}-${d.candidate}`} className="border-b border-divider">
-                          <td className="py-1.5 pr-2 text-xs text-body">{d.contest_name}</td>
-                          <td className="py-1.5 pr-2 font-mono text-xs">{d.candidate}</td>
-                          <td className="py-1.5 pr-2 text-right font-mono text-xs tabular-nums">
-                            {d.qr_votes.toLocaleString()}
-                          </td>
-                          <td className="py-1.5 pr-2 text-right font-mono text-xs tabular-nums">
-                            {d.db_votes.toLocaleString()}
-                          </td>
-                          <td
-                            className={`py-1.5 text-right font-mono text-xs tabular-nums ${diffColorClass(diff)}`}
-                          >
-                            {diff > 0 ? '+' : ''}{diff.toLocaleString()}
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {groupDiscrepancies(record.discrepancy_details).map((group) => (
+                      <GroupedDiscrepancyRows key={group.contest_code} group={group} />
+                    ))}
                   </tbody>
                 </table>
                 </div>
