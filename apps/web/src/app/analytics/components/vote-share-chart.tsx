@@ -5,7 +5,7 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   PieChart, Pie,
 } from 'recharts';
-import { VoteShareResponse } from '../types';
+import { VoteShareCandidate, VoteShareResponse } from '../types';
 import { chartPalette } from '@/design-tokens';
 
 const PAGE_SIZE = 10;
@@ -130,7 +130,7 @@ export default function VoteShareChart({ data, loading }: Readonly<VoteShareChar
   return (
     <div>
       <div className="mb-1 flex flex-wrap items-center gap-2">
-        <h3 className="text-[22px] font-bold leading-[30px] text-darkTitle">Performance Overview</h3>
+        <h3 className="text-[22px] font-bold leading-[30px] text-darkTitle">Vote Distribution</h3>
         <span className="flex items-center gap-2 rounded-input bg-legendPillBg px-2.5 py-1">
           <span className="h-2 w-2 rounded-full bg-legendDot" aria-hidden="true" />
           <span className="text-xs font-semibold text-legendLabel">Contribution Score</span>
@@ -171,8 +171,8 @@ export default function VoteShareChart({ data, loading }: Readonly<VoteShareChar
                 tick={{ fontSize: 10 }}
               />
               <Tooltip
-                formatter={(value: any, _name: any, props: any) => [
-                  `${typeof value === 'number' ? value.toLocaleString() : value} (${props.payload.percentage}%)`,
+                formatter={(value, _name, props) => [
+                  `${Number(value).toLocaleString()} (${(props.payload as VoteShareCandidate).percentage}%)`,
                   'Votes',
                 ]}
               />
@@ -189,12 +189,12 @@ export default function VoteShareChart({ data, loading }: Readonly<VoteShareChar
                 cx="50%"
                 cy="50%"
                 outerRadius={80}
-                label={({ name, percent }: any) => `${name} ${(percent * 100).toFixed(0)}%`}
+                label={({ name, percent }) => `${name ?? ''} ${((percent ?? 0) * 100).toFixed(0)}%`}
                 labelLine={true}
               />
               <Tooltip
-                formatter={(value: any, _name: any, props: any) => [
-                  `${typeof value === 'number' ? value.toLocaleString() : value} (${props.payload.percentage}%)`,
+                formatter={(value, _name, props) => [
+                  `${Number(value).toLocaleString()} (${(props.payload as VoteShareCandidate).percentage}%)`,
                   'Votes',
                 ]}
               />
