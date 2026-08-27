@@ -146,13 +146,19 @@ A stray non-canonical `uploads/*.csv` event (e.g. a mistakenly-uploaded `notes.c
 
 ## 7. Refreshing reference data (separate, manual — from S3.7)
 
-The 4 ref CSVs (`parties.csv`, `contest.csv`, `precincts.csv`, `candidates.csv`) feed Aurora's `ref_parties / ref_contests / ref_precincts / ref_candidates` tables used by the API's `scan`/`precinct` services. This is **out-of-band** — not part of the per-upload trigger. Run it when ref data changes.
+> ⚠️ **Stale below — prefer [fresh-db-and-etl-refresh.md](fresh-db-and-etl-refresh.md)** for any
+> "reload ref data + full ETL refresh" operation. Since PR #71 (BARMM-QR), the loader also requires
+> `ref/results.csv` (5 CSVs, for `TOTALIZATION_ORDER` → `ref_candidates.position`); a missing file
+> surfaces as a misleading `403 Forbidden`. The upload list here predates that change.
+
+The ref CSVs (`parties.csv`, `contest.csv`, `precincts.csv`, `candidates.csv` — **plus `results.csv`**, see the warning above) feed Aurora's `ref_parties / ref_contests / ref_precincts / ref_candidates` tables used by the API's `scan`/`precinct` services. This is **out-of-band** — not part of the per-upload trigger. Run it when ref data changes.
 
 ```bash
 aws s3 cp parties.csv     "s3://$ETL_BUCKET/ref/parties.csv"     --profile ppcrv-prod
 aws s3 cp contest.csv     "s3://$ETL_BUCKET/ref/contest.csv"     --profile ppcrv-prod
 aws s3 cp precincts.csv   "s3://$ETL_BUCKET/ref/precincts.csv"   --profile ppcrv-prod
 aws s3 cp candidates.csv  "s3://$ETL_BUCKET/ref/candidates.csv"  --profile ppcrv-prod
+aws s3 cp results.csv     "s3://$ETL_BUCKET/ref/results.csv"     --profile ppcrv-prod   # REQUIRED since PR #71
 ```
 
 Then run the one-shot load-ref task (its `command` is hardcoded to `load_ref_data.py --from-s3 s3://<bucket>/ref/ --fresh` — so every run does a drop+recreate+reload; see §7b for a non-fresh skip-if-loaded variant):
