@@ -64,8 +64,6 @@ interface ComparisonViewProps {
   discrepancy_details: Discrepancy[];
   qr_metadata?: VcmMetadata;
   warning?: string;
-  onUpload: () => void;
-  uploading?: boolean;
 }
 
 function isDiscrepant(
@@ -124,9 +122,10 @@ function ContestTable({
           </span>
         )}
       </div>
-      {/* overflow-x-auto so candidate/votes cells scroll horizontally on mobile */}
+      {/* Full width on mobile (cells wrap instead of horizontal scroll);
+          480px min-width restored from sm up for a stable desktop layout */}
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[480px] border-t-2 border-b-2 border-divider">
+        <table className="w-full sm:min-w-[480px] border-t-2 border-b-2 border-divider">
         <thead>
           <tr className="text-left text-xs font-semibold uppercase tracking-widest text-body">
             <th className="px-3 py-2">Candidate</th>
@@ -178,8 +177,6 @@ export function ComparisonView({
   discrepancy_details,
   qr_metadata,
   warning,
-  onUpload,
-  uploading,
 }: Readonly<ComparisonViewProps>) {
   // Merge all contest codes from both sides for synced display
   const allContestCodes = new Set<string>();
@@ -390,17 +387,6 @@ export function ComparisonView({
             </div>
           )}
         </div>
-      </div>
-
-      {/* Upload button */}
-      <div className="flex justify-center pt-4">
-        <button
-          onClick={onUpload}
-          disabled={uploading}
-          className="rounded-card bg-primary border-2 border-primary px-8 py-3 text-xs font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
-        >
-          {uploading ? 'Uploading...' : 'Upload & Save'}
-        </button>
       </div>
     </div>
   );

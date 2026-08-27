@@ -53,3 +53,17 @@ export interface ComparisonResult {
   /** Warning message if auto-detect failed or DB query errored */
   warning?: string;
 }
+
+export interface ParseResult {
+  precinct_id: string;
+  region?: string;
+  province?: string;
+  municipality?: string;
+  barangay?: string;
+  pollplace?: string;
+  qr_parsed: ContestResult[];
+  /** Parsed metadata from the metadata QR, if available */
+  qr_metadata?: VcmMetadata;
+  /** Warning message if auto-detect failed */
+  warning?: string;
+}

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
-const PROTECTED = ['/validate', '/compare', '/user-management'];
+const PROTECTED = ['/validate', '/compare', '/user-management', '/qr-scanner'];
 const LOGIN_PATH = '/login';
 const ADMIN_PATH = '/user-management';
 const VOLUNTEER_HOME = '/validate';
@@ -67,13 +67,15 @@ export function middleware(req: NextRequest) {
     return res;
   }
 
-  // 4) Authenticated ADMIN hitting volunteer-only tools (/validate, /compare)
+  // 4) Authenticated ADMIN hitting volunteer-only tools (/validate, /compare, /qr-scanner)
   //    → bounce to /user-management. Admins manage users; they don't validate.
   const isVolunteerOnly =
     pathname === '/validate' ||
     pathname.startsWith('/validate/') ||
     pathname === '/compare' ||
-    pathname.startsWith('/compare/');
+    pathname.startsWith('/compare/') ||
+    pathname === '/qr-scanner' ||
+    pathname.startsWith('/qr-scanner/');
   if (isVolunteerOnly && authenticated && session?.role === 'ADMIN') {
     const res = NextResponse.redirect(new URL(ADMIN_PATH, req.url));
     res.headers.set('Cache-Control', NO_STORE);
@@ -85,5 +87,5 @@ export function middleware(req: NextRequest) {
 
 export const config = {
   // Only run middleware on the auth-sensitive routes (keeps overhead minimal)
-  matcher: ['/login', '/validate', '/compare', '/user-management'],
+  matcher: ['/login', '/validate', '/compare', '/user-management', '/qr-scanner'],
 };

@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { ContestTable, type ContestResult } from '@/components/scanned-qr-data-view';
 
 interface Discrepancy {
   contest_code: string;
@@ -39,6 +40,11 @@ interface ScanRecordDetail {
   scanned_at: string;
   has_discrepancy: boolean;
   discrepancy_details: Discrepancy[] | null;
+  qr_parsed?: ContestResult[] | null;
+  report_hash?: string | null;
+  result_hash?: string | null;
+  registered_voters?: number | null;
+  ballots_counted?: number | null;
 }
 
 interface PrecinctRecords {
@@ -108,6 +114,94 @@ function GroupedDiscrepancyRows({
 }
 
 const API = process.env.NEXT_PUBLIC_API_URL || '';
+
+/** Structured contest tables from a record's stored qr_parsed (RAW entries excluded). */
+function parsedContests(qrParsed: ContestResult[] | null | undefined): ContestResult[] {
+  if (!Array.isArray(qrParsed)) return [];
+  return qrParsed.filter(c => c.contest_code !== 'RAW');
+}
+
+/** Unparsed raw QR text entries, if any. */
+function rawQrText(qrParsed: ContestResult[] | null | undefined): string[] {
+  if (!Array.isArray(qrParsed)) return [];
+  return qrParsed
+    .filter(c => c.contest_code === 'RAW')
+    .map(c => c.candidates.map(cd => cd.candidate).join('\n'));
+}
+
+function truncateHash(hash: string): string {
+  return hash.length > 16 ? `${hash.slice(0, 8)}…${hash.slice(-8)}` : hash;
+}
+
+/** Scanned-QR section for one scan record: contest tables + report metadata. */
+function RecordQrDetails({
+  record,
+}: Readonly<{ record: ScanRecordDetail }>) {
+  const contests = parsedContests(record.qr_parsed);
+  const rawEntries = rawQrText(record.qr_parsed);
+  const hasMetadata = Boolean(
+    record.report_hash || record.result_hash ||
+    record.registered_voters !== null && record.registered_voters !== undefined ||
+    record.ballots_counted !== null && record.ballots_counted !== undefined,
+  );
+
+  if (contests.length === 0 && rawEntries.length === 0 && !hasMetadata) {
+    return (
+      <p className="text-xs text-legend">No scanned QR data recorded.</p>
+    );
+  }
+
+  return (
+    <div>
+      {hasMetadata && (
+        <div className="mb-3 flex flex-wrap gap-x-6 gap-y-1 text-xs text-body">
+          {record.report_hash && (
+            <span>
+              Report hash: <span className="font-mono text-title">{truncateHash(record.report_hash)}</span>
+            </span>
+          )}
+          {record.result_hash && (
+            <span>
+              Result hash: <span className="font-mono text-title">{truncateHash(record.result_hash)}</span>
+            </span>
+          )}
+          {record.registered_voters != null && (
+            <span>
+              Registered: <span className="font-mono text-title">{record.registered_voters.toLocaleString()}</span>
+            </span>
+          )}
+          {record.ballots_counted != null && (
+            <span>
+              Ballots counted: <span className="font-mono text-title">{record.ballots_counted.toLocaleString()}</span>
+            </span>
+          )}
+        </div>
+      )}
+
+      {contests.length > 0 && (
+        <div className="mb-2">
+          <h4 className="mb-2 text-sm font-bold uppercase tracking-wide text-body">
+            Scanned QR Data
+          </h4>
+          {contests.map(contest => (
+            <ContestTable key={`qr-${contest.contest_code}-${contest.contest_name}`} contest={contest} />
+          ))}
+        </div>
+      )}
+
+      {rawEntries.length > 0 && (
+        <div className="rounded-card border border-yellow-200 bg-yellow-50 p-3">
+          <p className="text-xs text-yellow-800">
+            Some QR codes could not be parsed as structured data. Raw text:
+          </p>
+          <pre className="mt-1 max-h-40 overflow-y-auto overflow-x-auto rounded bg-yellow-100 p-2 text-xs text-yellow-900">
+            {rawEntries.join('\n---\n')}
+          </pre>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function PrecinctDetailPage() {
   const params = useParams();
@@ -193,10 +287,10 @@ export default function PrecinctDetailPage() {
         <div className="rounded-card border border-border bg-surface p-4 text-center shadow-card sm:p-8">
           <p className="text-sm text-body">Precinct not scanned yet</p>
           <Link
-            href="/compare"
+            href="/qr-scanner"
             className="mt-4 inline-flex min-h-[40px] items-center rounded-card border-2 border-primary bg-primary px-4 py-2 text-xs font-semibold text-surface hover:opacity-90"
           >
-            Go to Compare
+            Go to ER Scanner
           </Link>
         </div>
       ) : (
@@ -217,20 +311,19 @@ export default function PrecinctDetailPage() {
                     {formatDate(record.scanned_at)}
                   </span>
                 </div>
-                {record.has_discrepancy ? (
+                {/* Only surface the flag when discrepancies were actually
+                    found — ER Scanner records never compare against DB, so a
+                    "No Discrepancies" badge there would mislead users. */}
+                {record.has_discrepancy && (
                   <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
                     Discrepancies Found
-                  </span>
-                ) : (
-                  <span className="rounded bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-800">
-                    No Discrepancies
                   </span>
                 )}
               </div>
 
               {record.has_discrepancy && record.discrepancy_details && record.discrepancy_details.length > 0 ? (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[480px] text-sm">
+                  <table className="w-full sm:min-w-[480px] text-sm">
                   <thead>
                     <tr className="border-b border-divider text-left text-xs font-semibold uppercase tracking-wide text-body lg:text-sm">
                       <th className="py-2 pr-2">Candidate</th>
@@ -246,9 +339,9 @@ export default function PrecinctDetailPage() {
                   </tbody>
                 </table>
                 </div>
-              ) : (
-                <p className="text-xs text-legend">No discrepancy details recorded.</p>
-              )}
+              ) : null}
+
+              <RecordQrDetails record={record} />
             </div>
           ))}
         </div>
