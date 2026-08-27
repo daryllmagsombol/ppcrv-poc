@@ -2,14 +2,14 @@
 
 import { useState, useCallback, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { QRScanner } from '@/components/qr-scanner';
-import { CategoryProgress } from '@/components/category-progress';
+import { QRScanner } from './components/qr-scanner';
+import { CategoryProgress } from './components/category-progress';
 import { ComparisonView } from './components/comparison-view';
 import {
   classifyQr,
   isScanComplete,
   KNOWN_CATEGORIES,
-} from '@/components/qr-scanner/classify';
+} from './components/qr-scanner/classify';
 
 function getApiUrl(): string {
   return (process.env.NEXT_PUBLIC_API_URL || '') + '/api';
