@@ -1,6 +1,6 @@
 import { Injectable, OnModuleDestroy, OnModuleInit, Logger } from '@nestjs/common';
 import Redis from 'ioredis';
-import type { GeoStatusData, VoteShareData, UndervoteData } from './redis.types';
+import type { GeoStatusData, VoteShareData } from './redis.types';
 
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
@@ -84,21 +84,6 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       return JSON.parse(raw);
     } catch {
       this.logger.warn(`Failed to parse vote share for key "${key}"`);
-      return null;
-    }
-  }
-
-  // --- Undervotes ---
-
-  async getUndervotes(key: string): Promise<UndervoteData | null> {
-    const c = await this.ensureClient();
-    if (!c) return null;
-    const raw = await c.get(key);
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw);
-    } catch {
-      this.logger.warn(`Failed to parse undervotes for key "${key}"`);
       return null;
     }
   }

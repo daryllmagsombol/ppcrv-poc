@@ -1,148 +1,169 @@
 'use client';
 
-import { useState, useCallback, useEffect, useRef } from 'react';
-import { RegionStatus, ProvinceStatus, CityStatus, VoteShareResponse, UndervoteResponse, GeoSelection, ContestItem } from '../types';
+import { useState, useCallback, useEffect } from 'react';
+import { RegionStatus, ProvinceStatus, CityStatus, VoteShareResponse, GeoSelection, ContestItem } from '../types';
 
 const API_ORIGIN = process.env.NEXT_PUBLIC_API_URL || '';
 const API = API_ORIGIN + '/api/analytics';
 const CONTESTS_API = API_ORIGIN + '/api/contests';
 
+/** Cache key for a city/municipality list under `${region}/${province}`. */
+export function cityCacheKey(region: string, province: string): string {
+  return `${region}/${province}`;
+}
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`API error: ${res.status}`);
+  return res.json() as Promise<T>;
+}
+
 export function useAnalytics() {
-  const [geoLoading, setGeoLoading] = useState(false);
-  const [chartLoading, setChartLoading] = useState(false);
+  // Root regions (national level)
+  const [regionsLoading, setRegionsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [geoSelection, setGeoSelection] = useState<GeoSelection>({ level: 'national' });
   const [regionStatuses, setRegionStatuses] = useState<RegionStatus[]>([]);
-  const [provinceStatuses, setProvinceStatuses] = useState<ProvinceStatus[]>([]);
-  const [cityStatuses, setCityStatuses] = useState<CityStatus[]>([]);
+
+  // Tree children caches — keyed per parent so multiple branches can be
+  // expanded independently (the old flat states only held ONE region's
+  // provinces / ONE province's cities at a time).
+  const [provincesByRegion, setProvincesByRegion] = useState<Record<string, ProvinceStatus[]>>({});
+  const [citiesByParent, setCitiesByParent] = useState<Record<string, CityStatus[]>>({});
+  const [loadingProvinces, setLoadingProvinces] = useState<Record<string, boolean>>({});
+  const [loadingCities, setLoadingCities] = useState<Record<string, boolean>>({});
+
+  // Charts — separate loading flags so a refetch of one panel is visible
+  // without blanking or spinning the other.
   const [voteShare, setVoteShare] = useState<VoteShareResponse | null>(null);
-  const [undervotes, setUndervotes] = useState<UndervoteResponse | null>(null);
+  const [voteShareLoading, setVoteShareLoading] = useState(false);
   const [contests, setContests] = useState<ContestItem[]>([]);
-  // Starts EMPTY on purpose: the default contest must come from the fetched
-  // list, never a hardcoded code (codes are dataset-specific — 00399000 was
-  // national-only and kept rendering stale data after the BARMM swap).
+  // No hardcoded code: the default is derived from the fetched contest list,
+  // since seeded datasets vary (e.g. BARMM-only has no national codes).
   const [selectedContest, setSelectedContest] = useState('');
-  const contestListLoaded = useRef(false);
 
-  const fetchGeo = useCallback(async (url: string) => {
-    setGeoLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`API error: ${res.status}`);
-      return await res.json();
-    } finally {
-      setGeoLoading(false);
-    }
-  }, []);
-
-  const fetchChart = useCallback(async (url: string) => {
-    setChartLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`API error: ${res.status}`);
-      return await res.json();
-    } finally {
-      setChartLoading(false);
-    }
-  }, []);
-
-  // Re-fetch vote share + undervotes when contest changes
-  const reloadContestData = useCallback(async (contest: string, geo: GeoSelection) => {
-    if (!contest) return; // no contest selected yet — nothing to fetch
-
-    const params = new URLSearchParams();
-    params.set('contest', contest);
-    if (geo.region) params.set('reg', geo.region);
-    if (geo.province) params.set('prv', geo.province);
-    if (geo.city) params.set('mun', geo.city);
-
-    const [vsData, uvData] = await Promise.all([
-      fetchChart(`${API}/vote-share?${params}`),
-      fetchChart(`${API}/undervotes?${params}`),
-    ]);
-
-    if (vsData) {
-      const code = vsData.contest || contest;
-      const match = contests.find((c: ContestItem) => c.code === code);
-      vsData.contestName = match?.name || code;
-      setVoteShare(vsData);
-    }
-    if (uvData) setUndervotes(uvData);
-  }, [fetchChart, contests]);
-
-  // Fetch contest list once, then auto-select the first contest so the charts
-  // render real data immediately (dataset-agnostic — works for any dataset).
+  // Fetch contest list once on mount, then pick a default contest.
   useEffect(() => {
-    if (contestListLoaded.current) return;
-    contestListLoaded.current = true;
-    fetch(CONTESTS_API)
-      .then(r => r.json())
+    let cancelled = false;
+    void fetchJson<ContestItem[]>(CONTESTS_API)
       .then((list: ContestItem[]) => {
+        if (cancelled) return;
         setContests(list);
-        if (list.length > 0) {
-          setSelectedContest(list[0].code);
-          void reloadContestData(list[0].code, { level: 'national' });
+        const fallback = list.find(c => c.category === 'Senator') ?? list[0];
+        if (fallback) {
+          setSelectedContest(fallback.code);
+        } else {
+          setError('No contests available.');
         }
       })
-      .catch((err) => console.error('Failed to load contests', err));
-  }, [reloadContestData]);
+      .catch((err) => {
+        console.error('Failed to load contests', err);
+        if (!cancelled) setError('Failed to load contest list.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only; selectedContest intentionally read-free (always '' here)
+  }, []);
 
-  const loadGeographyStatus = useCallback(async () => {
+  // --- Geography fetching ---------------------------------------------------
+
+  const loadRegions = useCallback(async (): Promise<RegionStatus[]> => {
+    setRegionsLoading(true);
+    setError(null);
     try {
-      const data = await fetchGeo(`${API}/geography-status`);
-      if (data) setRegionStatuses(data);
+      const statuses = await fetchJson<RegionStatus[]>(`${API}/geography-status`);
+      setRegionStatuses(statuses);
+      return statuses;
     } catch (err: any) {
       setError(err.message);
+      return [];
+    } finally {
+      setRegionsLoading(false);
     }
-  }, [fetchGeo]);
+  }, []);
 
-  const loadProvinceStatus = useCallback(async (region: string) => {
+  /** Fetch (once) the province list for a region into the tree cache. */
+  const ensureProvinces = useCallback(async (region: string) => {
+    if (provincesByRegion[region] || loadingProvinces[region]) return;
+    setLoadingProvinces(prev => ({ ...prev, [region]: true }));
+    setError(null);
     try {
-      const data = await fetchGeo(`${API}/geography-status/regions/${encodeURIComponent(region)}`);
-      if (data) setProvinceStatuses(data);
-    } catch (err: any) {
-      setError(err.message);
-    }
-  }, [fetchGeo]);
-
-  const loadCityStatus = useCallback(async (region: string, province: string) => {
-    try {
-      const data = await fetchGeo(
-        `${API}/geography-status/regions/${encodeURIComponent(region)}/provinces/${encodeURIComponent(province)}`
+      const data = await fetchJson<ProvinceStatus[]>(
+        `${API}/geography-status/regions/${encodeURIComponent(region)}`,
       );
-      if (data) setCityStatuses(data);
+      setProvincesByRegion(prev => ({ ...prev, [region]: data }));
     } catch (err: any) {
       setError(err.message);
+    } finally {
+      setLoadingProvinces(prev => ({ ...prev, [region]: false }));
     }
-  }, [fetchGeo]);
+  }, [provincesByRegion, loadingProvinces]);
 
-  const setContest = useCallback((code: string) => {
+  /** Fetch (once) the city/municipality list for a province into the tree cache. */
+  const ensureCities = useCallback(async (region: string, province: string) => {
+    const key = cityCacheKey(region, province);
+    if (citiesByParent[key] || loadingCities[key]) return;
+    setLoadingCities(prev => ({ ...prev, [key]: true }));
+    setError(null);
+    try {
+      const data = await fetchJson<CityStatus[]>(
+        `${API}/geography-status/regions/${encodeURIComponent(region)}/provinces/${encodeURIComponent(province)}`,
+      );
+      setCitiesByParent(prev => ({ ...prev, [key]: data }));
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setLoadingCities(prev => ({ ...prev, [key]: false }));
+    }
+  }, [citiesByParent, loadingCities]);
+
+  // --- Chart fetching -------------------------------------------------------
+
+  const loadVoteShare = useCallback(async (contest: string, geo: GeoSelection) => {
+    setVoteShareLoading(true);
+    try {
+      const params = new URLSearchParams();
+      params.set('contest', contest);
+      if (geo.region) params.set('reg', geo.region);
+      if (geo.province) params.set('prv', geo.province);
+      if (geo.city) params.set('mun', geo.city);
+      const data = await fetchJson<VoteShareResponse>(`${API}/vote-share?${params}`);
+      const code = data.contest || contest;
+      const match = contests.find((c: ContestItem) => c.code === code);
+      data.contestName = match?.name || code;
+      setVoteShare(data);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setVoteShareLoading(false);
+    }
+  }, [contests]);
+
+  const reloadContestData = useCallback(async (contest: string, geo: GeoSelection) => {
+    await loadVoteShare(contest, geo);
+  }, [loadVoteShare]);
+
+  // --- Selection actions (charts update; tree children prefetch) ------------
+
+  const selectContest = useCallback((code: string) => {
     setSelectedContest(code);
-    reloadContestData(code, geoSelection);
+    void reloadContestData(code, geoSelection);
   }, [geoSelection, reloadContestData]);
 
   const selectRegion = useCallback(async (region: string) => {
     const sel: GeoSelection = { level: 'region', region };
     setGeoSelection(sel);
-    setProvinceStatuses([]);
-    setCityStatuses([]);
-    await Promise.all([
-      loadProvinceStatus(region),
-      reloadContestData(selectedContest, sel),
-    ]);
-  }, [loadProvinceStatus, reloadContestData, selectedContest]);
+    void ensureProvinces(region);
+    await reloadContestData(selectedContest, sel);
+  }, [ensureProvinces, reloadContestData, selectedContest]);
 
   const selectProvince = useCallback(async (region: string, province: string) => {
     const sel: GeoSelection = { level: 'province', region, province };
     setGeoSelection(sel);
-    setCityStatuses([]);
-    await Promise.all([
-      loadCityStatus(region, province),
-      reloadContestData(selectedContest, sel),
-    ]);
-  }, [loadCityStatus, reloadContestData, selectedContest]);
+    void ensureCities(region, province);
+    await reloadContestData(selectedContest, sel);
+  }, [ensureCities, reloadContestData, selectedContest]);
 
   const selectCity = useCallback(async (region: string, province: string, city: string) => {
     const sel: GeoSelection = { level: 'city', region, province, city };
@@ -151,20 +172,39 @@ export function useAnalytics() {
   }, [reloadContestData, selectedContest]);
 
   const goToNational = useCallback(async () => {
-    setGeoSelection({ level: 'national' });
-    setProvinceStatuses([]);
-    setCityStatuses([]);
-    await Promise.all([
-      loadGeographyStatus(),
-      reloadContestData(selectedContest, { level: 'national' }),
-    ]);
-  }, [loadGeographyStatus, reloadContestData, selectedContest]);
+    const statuses = await loadRegions();
+    // Single-region dataset (e.g. BARMM-only export): pre-select that region
+    // so charts, tree, and breadcrumb scope to it from the first paint.
+    let sel: GeoSelection = { level: 'national' };
+    if (statuses.length === 1 && statuses[0].name === 'BARMM') {
+      sel = { level: 'region', region: 'BARMM' };
+      setGeoSelection(sel);
+      void ensureProvinces('BARMM');
+    } else {
+      setGeoSelection(sel);
+    }
+    await reloadContestData(selectedContest, sel);
+  }, [loadRegions, ensureProvinces, reloadContestData, selectedContest]);
 
   return {
-    geoLoading, chartLoading, error, geoSelection,
-    regionStatuses, provinceStatuses, cityStatuses,
-    voteShare, undervotes,
-    contests, selectedContest, setContest,
-    loadGeographyStatus, selectRegion, selectProvince, selectCity, goToNational,
+    regionsLoading,
+    error,
+    geoSelection,
+    regionStatuses,
+    provincesByRegion,
+    citiesByParent,
+    loadingProvinces,
+    loadingCities,
+    ensureProvinces,
+    ensureCities,
+    voteShare,
+    voteShareLoading,
+    contests,
+    selectedContest,
+    selectContest,
+    selectRegion,
+    selectProvince,
+    selectCity,
+    goToNational,
   };
 }

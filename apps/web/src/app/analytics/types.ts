@@ -33,14 +33,6 @@ export interface VoteShareResponse {
   candidates: VoteShareCandidate[];
 }
 
-export interface UndervoteResponse {
-  totalVotes: number;
-  totalUndervotes: number;
-  totalOvervotes: number;
-  undervoteRate: number;
-  overvoteRate: number;
-}
-
 export interface ContestItem {
   code: string;
   name: string;
