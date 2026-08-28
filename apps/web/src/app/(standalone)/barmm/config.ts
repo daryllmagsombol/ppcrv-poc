@@ -6,26 +6,26 @@ export interface ContestConfig {
 export const CONTEST_CONFIG: Record<string, ContestConfig> = {
   'parliamentary-political-party': {
     contestCode: '01295000',
-    displayTitle: 'BARMM Party Representative',
+    displayTitle: 'BARMM Regional Parliamentary Political Party',
   },
   'sectoral-settler-communities': {
     contestCode: '01395000',
-    displayTitle: 'Sectoral Representative for Settler Communities',
+    displayTitle: 'Parliamentary Sectoral Representative for Settler Communities of BARMM',
   },
   'sectoral-women': {
     contestCode: '01495000',
-    displayTitle: 'Sectoral Representative for Women',
+    displayTitle: 'Parliamentary Sectoral Representative for Women of BARMM',
   },
   'sectoral-youth': {
     contestCode: '01595000',
-    displayTitle: 'Sectoral Representative for Youth',
+    displayTitle: 'Parliamentary Sectoral Representative for Youth of BARMM',
   },
   'sectoral-ulama': {
     contestCode: '01695000',
-    displayTitle: 'Sectoral Representative for the Ulama',
+    displayTitle: 'Parliamentary Sectoral Representative for The ULAMA of BARMM',
   },
   'sectoral-traditional-leaders': {
     contestCode: '01795000',
-    displayTitle: 'Sectoral Representative for the Traditional Leaders',
+    displayTitle: 'Parliamentary Sectoral Representative for The Traditional Leaders of BARMM',
   },
 };
