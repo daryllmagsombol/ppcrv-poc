@@ -61,8 +61,7 @@ CREATE TABLE IF NOT EXISTS ref_precincts (
     brgy_name TEXT,
     pollplace TEXT,
     clustered_prec TEXT,
-    registered_voters INTEGER,
-    validation_status VARCHAR(20) DEFAULT 'No'
+    registered_voters INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS ref_candidates (

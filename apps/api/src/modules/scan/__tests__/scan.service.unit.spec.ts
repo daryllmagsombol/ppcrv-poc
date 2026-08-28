@@ -1041,6 +1041,26 @@ describe('ScanService (unit — mocks)', () => {
       expect(result).toEqual({ id: 2, uploaded: true, validation_status: 'Yes', scan_count: 2 });
     });
 
+    it('does not write validation_status to ref_precincts', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({ rows: [{ count: '0' }] })
+        .mockResolvedValueOnce({ rows: [{ id: 5 }] });
+
+      await svc.upload({
+        precinct_id: '01010001',
+        qr_raw_1: 'test-data',
+        has_discrepancy: false,
+        scanned_by: 'Test',
+      });
+
+      const statements = mockQuery.mock.calls.map(call => call[0] as string);
+      expect(statements).toHaveLength(2);
+      expect(statements[0]).toContain('FROM scan_records');
+      expect(statements[1]).toContain('INSERT INTO scan_records');
+      expect(statements.every(sql => !sql.includes('ref_precincts'))).toBe(true);
+    });
+
     it('throws ConflictException when already fully validated', async () => {
       const svc = makeScanService();
       mockQuery.mockResolvedValueOnce({ rows: [{ count: '2' }] });
@@ -1133,22 +1153,29 @@ describe('ScanService (unit — mocks)', () => {
   });
 
   describe('getPrecinctStatus', () => {
-    it('returns scan count and validation status for known precinct', async () => {
+    it('derives Partial status from a single scan record', async () => {
       const svc = makeScanService();
-      mockQuery
-        .mockResolvedValueOnce({ rows: [{ count: '1' }] })
-        .mockResolvedValueOnce({ rows: [{ validation_status: 'Partial' }] });
+      mockQuery.mockResolvedValueOnce({ rows: [{ count: '1' }] });
 
       const result = await svc.getPrecinctStatus('01010001');
 
       expect(result).toEqual({ scan_count: 1, validation_status: 'Partial' });
+      expect(mockQuery).toHaveBeenCalledTimes(1);
+      expect(mockQuery.mock.calls[0][0]).toContain('FROM scan_records');
     });
 
-     it('returns No status for unknown precinct', async () => {
+    it('derives Yes status from two scan records', async () => {
       const svc = makeScanService();
-      mockQuery
-        .mockResolvedValueOnce({ rows: [{ count: '0' }] })
-        .mockResolvedValueOnce({ rows: [] });
+      mockQuery.mockResolvedValueOnce({ rows: [{ count: '2' }] });
+
+      const result = await svc.getPrecinctStatus('01010001');
+
+      expect(result).toEqual({ scan_count: 2, validation_status: 'Yes' });
+    });
+
+    it('returns No status for unknown precinct', async () => {
+      const svc = makeScanService();
+      mockQuery.mockResolvedValueOnce({ rows: [{ count: '0' }] });
 
       const result = await svc.getPrecinctStatus('ZZZZZZZZ');
 
