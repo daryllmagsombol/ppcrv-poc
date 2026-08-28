@@ -81,8 +81,26 @@ export default function DedicatedContestPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const [useTwoColumns, setUseTwoColumns] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    function evaluateColumns() {
+      const candidateCount = contest?.candidates.length ?? 0;
+      if (candidateCount === 0) {
+        setUseTwoColumns(false);
+        return;
+      }
+      const singleColHeight = candidateCount * 120;
+      const availableHeight = window.innerHeight - 200;
+      setUseTwoColumns(singleColHeight > availableHeight);
+    }
+
+    evaluateColumns();
+    window.addEventListener('resize', evaluateColumns);
+    return () => window.removeEventListener('resize', evaluateColumns);
+  }, [contest?.candidates.length]);
 
   const fetchData = useCallback(async () => {
     abortRef.current?.abort();
@@ -196,7 +214,7 @@ export default function DedicatedContestPage({
         {/* Candidate grid */}
         {contest && (
           <div className="rounded-[8px] border border-border bg-surface p-4">
-            <div className="grid grid-cols-1 gap-3 lg:grid-flow-col lg:grid-cols-2" style={{ gridTemplateRows: `repeat(${Math.ceil(contest.candidates.length / 2)}, auto)` }}>
+            <div className={`grid grid-cols-1 gap-3 ${useTwoColumns ? 'lg:grid-flow-col lg:grid-cols-2' : ''}`} style={useTwoColumns ? { gridTemplateRows: `repeat(${Math.ceil(contest.candidates.length / 2)}, auto)` } : undefined}>
               {contest.candidates.map((c) => (
                 <CandidateCard
                   key={`${contest.code}-${c.rank}-${c.name}`}
