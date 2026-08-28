@@ -54,7 +54,7 @@ export default function AnalyticsPage() {
   const mapProvinceStatuses = USE_MOCK_MAP_DATA
     ? MOCK_PROVINCE_STATUSES
     : (barmmProvinces ?? []);
-  const [showRates, setShowRates] = useState(false);
+  const [showRates, setShowRates] = useState(true);
   const isBarmmMap = resolveChoroplethMode('auto', mapRegionStatuses) === 'barmm';
 
   useEffect(() => {
@@ -220,189 +220,171 @@ export default function AnalyticsPage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-[1440px] px-4 pb-8 pt-10 md:px-8 lg:px-16 xl:px-32">
-      {/* Title row: page title + right-aligned last-updated (desktop) */}
-      <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-        <h1 className="text-[32px] font-extrabold leading-[44px] text-primary md:text-[40px] md:leading-[54px]">
-          Election Analytics
-        </h1>
-        {lastUpdated && (
-          <p className="text-[15px] font-medium text-body md:text-right md:text-base">
-            Data last updated: {lastUpdated}
-          </p>
-        )}
-      </div>
+    <main className="mx-auto w-full p-4 sm:px-6 md:px-8 lg:px-12 xl:px-16 2xl:px-24">
+      {lastUpdated && (
+        <p className="mb-2 text-xs font-medium text-body md:text-right md:text-base">
+          Data last updated: {lastUpdated}
+        </p>
+      )}
 
-      {/* Vote Completion Map — static SVG choropleth (no tiles/zoom). Now the
-           page's only map: a national "% of precincts reported" heatmap; the
-           tree above owns navigation. Auto-fits to BARMM provinces when the
-           dataset only reports BARMM. */}
-      <div className="mt-6 rounded-card border border-border bg-surface p-4 shadow-card">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-2xl font-bold text-title">
-            Vote Completion Map{isBarmmMap ? ' (BARMM provinces)' : ''}
-          </h2>
-          <label htmlFor="show-rates-toggle" className="flex cursor-pointer select-none items-center gap-2 text-sm font-medium text-body">
-            <input
-              id="show-rates-toggle"
-              type="checkbox"
-              checked={showRates}
-              onChange={(e) => setShowRates(e.target.checked)}
-              className="h-4 w-4 accent-primary" />
-            Show rates
-          </label>
-        </div>
-        <ChoroplethMap
-          loading={regionsLoading}
-          regionStatuses={mapRegionStatuses}
-          provinceStatuses={mapProvinceStatuses}
-          showRates={showRates}
-        />
-      </div>
-
-      {/* Unified Analytics Explorer panel: contest row → divider → 30/70
-           (tree | vote share, equal heights) → divider → full-row ballot
-           quality. Sections are divider-separated — no nested card borders. */}
-      <section className="mt-4 rounded-card border border-border bg-surface shadow-card">
-        {/* Combined breadcrumb — earlier segments jump back up; the last segment
-           is the active scope and carries the geo-heading style. flex-wrap so
-           long geo names wrap instead of overflowing. */}
-        <nav
-          aria-label="Geographic scope"
-          className="mt-3 pl-4 flex flex-wrap items-baseline gap-x-2 gap-y-1"
-        >
-          {buildGeoSegments().map((seg, i) => (
-            <Fragment key={seg.key}>
-              {i > 0 && (
-                <span className="text-sm text-body" aria-hidden="true">
-                  /
-                </span>
-              )}
-              {seg.onSelect ? (
-                <button
-                  onClick={seg.onSelect}
-                  className="text-sm text-body hover:text-primary hover:underline"
-                >
-                  {seg.label}
-                </button>
-              ) : (
-                <span
-                  aria-current="location"
-                  className="break-words text-2xl font-bold leading-[30px] text-primary"
-                >
-                  {seg.label}
-                </span>
-              )}
-            </Fragment>
-          ))}
-        </nav>
-
-        {error && (
-          <div className="mb-4 rounded-card bg-red-50 p-3 text-sm text-red-700" role="alert">
-            {error}
+      <div className="flex flex-col gap-4 2xl:flex-row 2xl:items-start">
+        {/* Map card — compact left panel on desktop, full width on mobile */}
+        <div className="w-full shrink-0 rounded-card border border-border bg-surface p-3 shadow-card 2xl:w-[45%]">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-bold text-title">
+              Vote Completion Map{isBarmmMap ? ' (BARMM)' : ''}
+            </h2>
+            <label htmlFor="show-rates-toggle" className="flex cursor-pointer select-none items-center gap-1.5 text-xs font-medium text-body">
+              <input
+                id="show-rates-toggle"
+                type="checkbox"
+                checked={showRates}
+                onChange={(e) => setShowRates(e.target.checked)}
+                className="h-3.5 w-3.5 accent-primary" />
+              Show rates
+            </label>
           </div>
-        )}
-        {/* Contest row — drives both chart sections below */}
-        <div className="flex flex-wrap items-center gap-3 p-4 md:p-6">
-          <label
-            htmlFor="analytics-contest-select"
-            className="text-base font-semibold text-title"
-          >
-            Contest
-          </label>
-          <div className="min-w-[240px] flex-1 sm:max-w-md">
-            <ContestPicker
-              contests={contests}
-              selectedContest={selectedContest}
-              onSelectContest={selectContest}
-            />
-          </div>
+          <ChoroplethMap
+            loading={regionsLoading}
+            regionStatuses={mapRegionStatuses}
+            provinceStatuses={mapProvinceStatuses}
+            showRates={showRates}
+          />
         </div>
 
-        {/* 30/70 split (draggable): tree stretches to match Vote Share;
-             Vote Share keeps content-driven height. The gutter is hidden on
-             mobile where the sections stack full-width. */}
-        <div
-          ref={explorerRef}
-          style={{ '--split': `${splitPct}%` } as React.CSSProperties}
-          className={`flex flex-col border-t border-divider lg:flex-row ${
-            isDraggingSplit ? 'select-none' : ''
-          }`}
-        >
-          <div className="w-full shrink-0 p-4 md:p-6 lg:w-[var(--split)]">
-            <h2 className="mb-3 text-2xl font-bold text-title">Explore by Location</h2>
-            <GeoTree
-              regions={regionStatuses}
-              provincesByRegion={provincesByRegion}
-              citiesByParent={citiesByParent}
-              loadingProvinces={loadingProvinces}
-              loadingCities={loadingCities}
-              geoSelection={geoSelection}
-              onExpandRegion={(reg) => void ensureProvinces(reg)}
-              onExpandProvince={(reg, prv) => void ensureCities(reg, prv)}
-              onSelectRegion={(reg) => void selectRegion(reg)}
-              onSelectProvince={(reg, prv) => void selectProvince(reg, prv)}
-              onSelectCity={(reg, prv, city) => void selectCity(reg, prv, city)}
-            />
-          </div>
-
-          {/* Drag handle: pointer-capture drag, arrow keys ±2%, double-click
-               resets to 30%. */}
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize Explore by Location panel"
-            aria-valuemin={SPLIT_MIN}
-            aria-valuemax={SPLIT_MAX}
-            aria-valuenow={Math.round(splitPct)}
-            tabIndex={0}
-            title="Drag to resize · double-click to reset"
-            onPointerDown={handleSplitPointerDown}
-            onPointerMove={handleSplitPointerMove}
-            onPointerUp={handleSplitPointerEnd}
-            onPointerCancel={handleSplitPointerEnd}
-            onKeyDown={handleSplitKeyDown}
-            onDoubleClick={() => setSplitPct(SPLIT_DEFAULT)}
-            className="group hidden w-[10px] shrink-0 cursor-col-resize touch-none items-stretch justify-center outline-none focus-visible:bg-primary/10 lg:flex"
+        {/* Explorer panel — tree + vote share + footer */}
+        <section className="min-w-0 flex-1 rounded-card border border-border bg-surface shadow-card">
+          <nav
+            aria-label="Geographic scope"
+            className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1 pl-4"
           >
-            <span
-              className={`h-full w-px transition-colors group-hover:bg-primary/50 ${
-                isDraggingSplit ? 'bg-primary' : 'bg-divider'
-              }`}
-            />
-          </div>
+            {buildGeoSegments().map((seg, i) => (
+              <Fragment key={seg.key}>
+                {i > 0 && (
+                  <span className="text-sm text-body" aria-hidden="true">
+                    /
+                  </span>
+                )}
+                {seg.onSelect ? (
+                  <button
+                    onClick={seg.onSelect}
+                    className="text-sm text-body hover:text-primary hover:underline"
+                  >
+                    {seg.label}
+                  </button>
+                ) : (
+                  <span
+                    aria-current="location"
+                    className="break-words text-2xl font-bold leading-[30px] text-primary"
+                  >
+                    {seg.label}
+                  </span>
+                )}
+              </Fragment>
+            ))}
+          </nav>
 
-          <div className="flex min-w-0 flex-1 flex-col border-t border-divider p-4 md:p-6 lg:border-t-0">
-            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-2xl font-bold text-title">Vote Share</h2>
-              <p className="text-sm text-body">
-                {getScopeLabel(geoSelection, selectedContestName)}
-              </p>
+          {error && (
+            <div className="mb-4 rounded-card bg-red-50 p-3 text-sm text-red-700" role="alert">
+              {error}
             </div>
-            <VoteShareChart data={voteShare} loading={voteShareLoading} />
-          </div>
-        </div>
+          )}
 
-        {/* Vote source footer — anchors percentages to real numbers */}
-        {voteShare && voteShare.totalVotes > 0 && (
-          <div className="flex flex-wrap items-center gap-x-1.5 border-t border-divider px-4 py-3 text-sm text-body md:px-6">
-            <span className="font-medium text-title">{formatNum(voteShare.totalVotes)}</span>
-            <span>total votes</span>
-            {(() => {
-              const p = getPrecinctCounts();
-              if (p.total === 0) return null;
-              const rate = Number(((p.reported / p.total) * 100).toFixed(2));
-              return (
-                <>
-                  <span aria-hidden="true" className="text-divider">·</span>
-                  <span className="font-medium text-title">{formatNum(p.reported)}/{formatNum(p.total)}</span>
-                  <span>precincts reported ({rate}%)</span>
-                </>
-              );
-            })()}
+          <div className="flex flex-wrap items-center gap-3 p-4 md:p-6">
+            <label
+              htmlFor="analytics-contest-select"
+              className="text-base font-semibold text-title"
+            >
+              Contest
+            </label>
+            <div className="min-w-[240px] flex-1 sm:max-w-md">
+              <ContestPicker
+                contests={contests}
+                selectedContest={selectedContest}
+                onSelectContest={selectContest}
+              />
+            </div>
           </div>
-        )}
-      </section>
+
+          <div
+            ref={explorerRef}
+            style={{ '--split': `${splitPct}%` } as React.CSSProperties}
+            className={`flex flex-col border-t border-divider md:flex-row ${
+              isDraggingSplit ? 'select-none' : ''
+            }`}
+          >
+            <div className="w-full shrink-0 p-4 md:p-6 md:w-[var(--split)]">
+              <h2 className="mb-3 text-2xl font-bold text-title">Explore by Location</h2>
+              <GeoTree
+                regions={regionStatuses}
+                provincesByRegion={provincesByRegion}
+                citiesByParent={citiesByParent}
+                loadingProvinces={loadingProvinces}
+                loadingCities={loadingCities}
+                geoSelection={geoSelection}
+                onExpandRegion={(reg) => void ensureProvinces(reg)}
+                onExpandProvince={(reg, prv) => void ensureCities(reg, prv)}
+                onSelectRegion={(reg) => void selectRegion(reg)}
+                onSelectProvince={(reg, prv) => void selectProvince(reg, prv)}
+                onSelectCity={(reg, prv, city) => void selectCity(reg, prv, city)}
+              />
+            </div>
+
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize Explore by Location panel"
+              aria-valuemin={SPLIT_MIN}
+              aria-valuemax={SPLIT_MAX}
+              aria-valuenow={Math.round(splitPct)}
+              tabIndex={0}
+              title="Drag to resize · double-click to reset"
+              onPointerDown={handleSplitPointerDown}
+              onPointerMove={handleSplitPointerMove}
+              onPointerUp={handleSplitPointerEnd}
+              onPointerCancel={handleSplitPointerEnd}
+              onKeyDown={handleSplitKeyDown}
+              onDoubleClick={() => setSplitPct(SPLIT_DEFAULT)}
+              className="group hidden w-[10px] shrink-0 cursor-col-resize touch-none items-stretch justify-center outline-none focus-visible:bg-primary/10 md:flex"
+            >
+              <span
+                className={`h-full w-px transition-colors group-hover:bg-primary/50 ${
+                  isDraggingSplit ? 'bg-primary' : 'bg-divider'
+                }`}
+              />
+            </div>
+
+            <div className="flex min-w-0 flex-1 flex-col border-t border-divider p-4 md:p-6 md:border-t-0">
+              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-2xl font-bold text-title">Vote Distribution</h2>
+                <p className="text-sm text-body">
+                  {getScopeLabel(geoSelection, selectedContestName)}
+                </p>
+              </div>
+              <VoteShareChart data={voteShare} loading={voteShareLoading} />
+            </div>
+          </div>
+
+          {voteShare && voteShare.totalVotes > 0 && (
+            <div className="flex flex-wrap items-center gap-x-1.5 border-t border-divider px-4 py-3 text-sm text-body md:px-6">
+              <span className="font-medium text-title">{formatNum(voteShare.totalVotes)}</span>
+              <span>total votes</span>
+              {(() => {
+                const p = getPrecinctCounts();
+                if (p.total === 0) return null;
+                const rate = Number(((p.reported / p.total) * 100).toFixed(2));
+                return (
+                  <>
+                    <span aria-hidden="true" className="text-divider">·</span>
+                    <span className="font-medium text-title">{formatNum(p.reported)}/{formatNum(p.total)}</span>
+                    <span>precincts reported ({rate}%)</span>
+                  </>
+                );
+              })()}
+            </div>
+          )}
+        </section>
+      </div>
 
     </main>
   );

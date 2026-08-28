@@ -51,6 +51,26 @@ export const chartPalette = [
   '#00C8B3', // mint
 ] as const;
 
+/** 13-color palette for pie charts (top 12 + Others). */
+export const piePalette = [
+  '#7BAFD4', // pastel blue
+  '#6BC5A0', // pastel emerald
+  '#E8889A', // pastel rose
+  '#F0C060', // pastel amber
+  '#B39DDB', // pastel violet
+  '#5CC8D4', // pastel cyan
+  '#E89ABF', // pastel pink
+  '#6DC5B8', // pastel teal
+  '#E89090', // pastel red
+  '#A8D86C', // pastel lime
+  '#9BA4D4', // pastel indigo
+  '#F0A860', // pastel orange
+  '#C4A0C8', // pastel mauve
+] as const;
+
+/** Color for the "Others" catch-all pie slice. */
+export const PIE_OTHERS_COLOR = '#CBD5E1'; // slate-300
+
 export const radii = {
   card: 8,
   input: 6,

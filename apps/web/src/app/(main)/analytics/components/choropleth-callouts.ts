@@ -14,7 +14,7 @@ import { CANVAS_WIDTH, MAP_PADDING, type RenderedFeature, type Transform } from 
 const CALLOUT_ROW_COUNT = 12;
 const CALLOUT_COL_COUNT = 12;
 export const CALLOUT_COLS: Record<string, { col: number; row: number; leader?: number }> = {
-  'LANAO DEL SUR': { col: 9, row: 1 },
+  'LANAO DEL SUR': { col: 8, row: 1 },
   'MAGUINDANAO DEL NORTE': { col: 9, row: 3 },
   'SPECIAL GEOGRAPHIC AREA': { col: 9, row: 5 },
   'MAGUINDANAO DEL SUR': { col: 10, row: 8 },
@@ -22,19 +22,17 @@ export const CALLOUT_COLS: Record<string, { col: number; row: number; leader?: n
   'TAWI-TAWI': { col: 2, row: 9, leader: 1.4 },
 };
 
-// Cards mirror the hover tooltip's CSS sizing (text-sm/xs, min-w-[170px],
-// px-3 py-2, rounded-card), converted into canvas units at render time via
-// the live container width so both tooltips read identically on screen.
-const HOVER_CARD_MIN_W_PX = 170;
-const HOVER_CARD_PAD_X_PX = 12;
-const HOVER_CARD_H_PX = 54;
+// Fixed callout card dimensions in canvas units.
+const CALLOUT_MIN_W = 170;
+const CALLOUT_PAD_X = 12;
+const CALLOUT_H = 54;
 
 // Accurate text metrics for sizing callout cards to their content.
 const OPEN_SANS = '"Open Sans", sans-serif';
 let textMeasureCtx: CanvasRenderingContext2D | undefined;
 
-/** Measured text width in CSS px; falls back to a per-char estimate. */
-function measureTextPx(text: string, cssFont: string, perCharFallback: number): number {
+/** Measured text width in canvas units; falls back to a per-char estimate. */
+function measureText(text: string, cssFont: string, perCharFallback: number): number {
   if (typeof document === 'undefined') return text.length * perCharFallback;
   textMeasureCtx ??= document.createElement('canvas').getContext('2d') ?? undefined;
   if (!textMeasureCtx) return text.length * perCharFallback;
@@ -66,16 +64,13 @@ export interface CalloutLayout {
 export interface ComputeCalloutLayoutsParams {
   barmmPaths: RenderedFeature[];
   transform: Transform;
-  /** Live container width in CSS px (drives CSS-px→canvas-unit scale). */
-  containerWidth: number;
   /** Province name → completion rate. */
   rates: ReadonlyMap<string, number>;
 }
 
 /** Lay out one callout card per configured province on the shared grid. */
-export function computeCalloutLayouts({ barmmPaths, transform, containerWidth, rates }: ComputeCalloutLayoutsParams): CalloutLayout[] {
+export function computeCalloutLayouts({ barmmPaths, transform, rates }: ComputeCalloutLayoutsParams): CalloutLayout[] {
   const H = transform.height;
-  const s = CANVAS_WIDTH / containerWidth; // canvas units per CSS px
 
   const cellW = (CANVAS_WIDTH - MAP_PADDING * 2) / CALLOUT_COL_COUNT;
   const cellH = (H - MAP_PADDING * 2) / CALLOUT_ROW_COUNT;
@@ -93,13 +88,12 @@ export function computeCalloutLayouts({ barmmPaths, transform, containerWidth, r
 
     const rateStr = rates.get(f.name);
     const valueLabel = rateStr === undefined ? 'no data' : `${rateStr}%`;
-    const nameW = measureTextPx(f.name, `700 14px ${OPEN_SANS}`, 8.4);
+    const nameW = measureText(f.name, `700 14px ${OPEN_SANS}`, 8.4);
     const metricW =
-      measureTextPx('Vote Completion Rate: ', `500 12px ${OPEN_SANS}`, 6.6) +
-      measureTextPx(valueLabel, `700 12px ${OPEN_SANS}`, 7);
-    const wCss = Math.max(HOVER_CARD_MIN_W_PX, nameW, metricW) + HOVER_CARD_PAD_X_PX * 2 + 2;
-    const w = wCss * s;
-    const h = HOVER_CARD_H_PX * s;
+      measureText('Vote Completion Rate: ', `500 12px ${OPEN_SANS}`, 6.6) +
+      measureText(valueLabel, `700 12px ${OPEN_SANS}`, 7);
+    const w = Math.max(CALLOUT_MIN_W, nameW, metricW) + CALLOUT_PAD_X * 2 + 2;
+    const h = CALLOUT_H;
 
     // Center in the cell, clamped so edge columns never clip off-canvas
     // (cards are wider than one column band).
@@ -119,9 +113,9 @@ export function computeCalloutLayouts({ barmmPaths, transform, containerWidth, r
       y,
       w,
       h,
-      tx: x + HOVER_CARD_PAD_X_PX * s,
-      tyName: y + 23.5 * s,
-      tyRate: y + 43 * s,
+      tx: x + CALLOUT_PAD_X,
+      tyName: y + 23.5,
+      tyRate: y + 43,
     });
   }
   return layouts;
