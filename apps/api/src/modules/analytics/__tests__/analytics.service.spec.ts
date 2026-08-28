@@ -128,6 +128,28 @@ describe('AnalyticsService', () => {
       const result = await svc.getVoteShare({ contest: '00399000' });
       expect(result).toEqual({ contest: '00399000', contestName: '', totalVotes: 0, candidates: [] });
     });
+
+    // Key format must match the seeder: analytics:votes:{contest}:{level}[:{geo}]
+    it('getVoteShare builds region key without doubling the level', async () => {
+      (availableRedis.getVoteShare as jest.Mock).mockResolvedValue(null);
+      const { service: svc } = await buildServiceWith(availableRedis);
+      await svc.getVoteShare({ contest: '01836007', reg: 'BARMM' });
+      expect(availableRedis.getVoteShare).toHaveBeenCalledWith('analytics:votes:01836007:reg:BARMM');
+    });
+
+    it('getVoteShare builds province key', async () => {
+      (availableRedis.getVoteShare as jest.Mock).mockResolvedValue(null);
+      const { service: svc } = await buildServiceWith(availableRedis);
+      await svc.getVoteShare({ contest: '01836007', reg: 'BARMM', prv: 'LANAO DEL SUR' });
+      expect(availableRedis.getVoteShare).toHaveBeenCalledWith('analytics:votes:01836007:prv:LANAO DEL SUR');
+    });
+
+    it('getVoteShare builds municipality key', async () => {
+      (availableRedis.getVoteShare as jest.Mock).mockResolvedValue(null);
+      const { service: svc } = await buildServiceWith(availableRedis);
+      await svc.getVoteShare({ contest: '01836007', reg: 'BARMM', prv: 'LANAO DEL SUR', mun: 'MARAWI CITY' });
+      expect(availableRedis.getVoteShare).toHaveBeenCalledWith('analytics:votes:01836007:mun:MARAWI CITY');
+    });
   });
 
   describe('with Redis unavailable (DuckDB fallback)', () => {

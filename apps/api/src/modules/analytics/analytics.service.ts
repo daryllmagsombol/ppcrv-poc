@@ -57,12 +57,14 @@ function buildDuckdbLevel(params: { reg?: string; prv?: string; mun?: string }):
 }
 
 function buildGeoKey(level: string, params: { reg?: string; prv?: string; mun?: string }): string {
+  // Returns the FULL key suffix including the level segment, matching the
+  // seeder's key format `analytics:votes:{contest}:{level}[:{geo}]`.
   switch (level) {
-    case 'nat': return '';
+    case 'nat': return ':nat';
     case 'reg': return `:reg:${params.reg}`;
     case 'prv': return `:prv:${params.prv}`;
     case 'mun': return `:mun:${params.mun}`;
-    default: return '';
+    default: return ':nat';
   }
 }
 
@@ -210,7 +212,7 @@ export class AnalyticsService implements OnModuleInit {
     const level = buildGeoLevel(params);
     const geo = buildGeoKey(level, params);
     const contest = params.contest || 'all';
-    const key = `analytics:votes:${contest}:${level}${geo}`;
+    const key = `analytics:votes:${contest}${geo}`;
 
     if (this.redisReady) {
       const data = await this.redis.getVoteShare(key);

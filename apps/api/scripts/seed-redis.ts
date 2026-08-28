@@ -245,7 +245,10 @@ async function groupAndLoadVoteShare(
 
   for (const r of rows) {
     const contest = String(r.contest);
-    const geo = geoCol ? String(r[geoCol]) : null;
+    // The geo column is aliased as `geo` in the seed queries, so read the
+    // alias — the original column name (e.g. `reg_name`) is absent from the
+    // result rows.
+    const geo = geoCol ? String(r['geo']) : null;
     const key = geo
       ? `analytics:votes:${contest}:${levelLabel}:${geo}`
       : `analytics:votes:${contest}:${levelLabel}`;
