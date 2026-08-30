@@ -108,6 +108,16 @@ module "fargate_api" {
   aurora_cluster_identifier = module.aurora.cluster_identifier
   redis_endpoint            = module.elasticache.cache_node_address
 
+  # ETL dashboard (admin page). Lambda ARN is NOT taken from
+  # module.etl_trigger (it depends_on this module → cycle); the name and a
+  # deterministically-constructed ARN are passed in instead, which must stay
+  # in sync with modules/etl-trigger local.fn_name.
+  etl_bucket_name         = module.etl_storage.bucket_name
+  etl_bucket_arn          = module.etl_storage.bucket_arn
+  etl_trigger_lambda_name = "${var.project}-${var.environment}-etl-trigger"
+  etl_trigger_lambda_arn  = "arn:aws:lambda:${var.region}:${local.account_id}:function/${var.project}-${var.environment}-etl-trigger"
+  ecs_cluster_arn         = "arn:aws:ecs:${var.region}:${local.account_id}:cluster/${var.project}-${var.environment}"
+
   ssm_jwt_arn                = module.secrets.ssm_parameter_arns["jwt-secret"]
   ssm_pg_password_arn        = module.secrets.ssm_parameter_arns["pg-password"]
   ssm_default_admin_user_arn = module.secrets.ssm_parameter_arns["default-admin-user"]
@@ -285,6 +295,9 @@ module "etl_trigger" {
   kms_key_arn             = module.secrets.kms_key_arn
   etl_exec_role_arn       = module.fargate_etl.exec_role_arn
   etl_task_role_arn       = module.fargate_etl.task_role_arn
+  ref_task_definition_arn = module.load_ref_task.task_definition_arn
+  ref_exec_role_arn       = module.load_ref_task.exec_role_arn
+  ref_task_role_arn       = module.load_ref_task.task_role_arn
   lambda_source_dir       = "${path.module}/../../apps/etl/lambda"
 
   depends_on = [
@@ -295,6 +308,7 @@ module "etl_trigger" {
     module.etl_messaging,
     module.elasticache,
     module.fargate_api,
+    module.load_ref_task,
   ]
 
   tags = local.common_tags

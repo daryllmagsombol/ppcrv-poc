@@ -99,6 +99,31 @@ variable "parquet_base_path" {
   default     = "/mnt/parquet"
 }
 
+variable "etl_bucket_name" {
+  description = "ETL S3 bucket name (presigned upload target)"
+  type        = string
+}
+
+variable "etl_bucket_arn" {
+  description = "ETL S3 bucket ARN (presign PutObject policy scope)"
+  type        = string
+}
+
+variable "etl_trigger_lambda_name" {
+  description = "etl-trigger Lambda function name (API env ETL_TRIGGER_LAMBDA_NAME)"
+  type        = string
+}
+
+variable "etl_trigger_lambda_arn" {
+  description = "etl-trigger Lambda ARN (lambda:InvokeFunction scope)"
+  type        = string
+}
+
+variable "ecs_cluster_arn" {
+  description = "ECS cluster ARN (ecs:DescribeTasks scope)"
+  type        = string
+}
+
 variable "tags" {
   type    = map(string)
   default = {}

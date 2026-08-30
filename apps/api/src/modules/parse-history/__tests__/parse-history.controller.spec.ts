@@ -1,6 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { Reflector } from '@nestjs/core';
 import { ParseHistoryController } from '../parse-history.controller';
 import { ParseHistoryService } from '../parse-history.service';
+import { IS_PUBLIC_KEY } from '../../auth/public.decorator';
+import { ROLES_KEY } from '../../auth/roles.decorator';
 
 describe('ParseHistoryController', () => {
   let controller: ParseHistoryController;
@@ -22,6 +25,18 @@ describe('ParseHistoryController', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  describe('route metadata', () => {
+    it('parse-history requires ADMIN; last-updated is public', () => {
+      const reflector = new Reflector();
+      const handler = ParseHistoryController.prototype.getHistory;
+      const lastUpdated = ParseHistoryController.prototype.getLastUpdated;
+
+      expect(reflector.get(ROLES_KEY, handler)).toEqual(['ADMIN']);
+      expect(reflector.get(IS_PUBLIC_KEY, handler)).toBeUndefined();
+      expect(reflector.get(IS_PUBLIC_KEY, lastUpdated)).toBe(true);
+    });
   });
 
   describe('getLastUpdated', () => {

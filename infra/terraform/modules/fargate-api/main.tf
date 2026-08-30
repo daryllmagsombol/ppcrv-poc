@@ -155,6 +155,40 @@ resource "aws_iam_role_policy" "api_task_efs_read" {
 }
 
 # ------------------------------------------------------------------
+# ETL dashboard (admin page): presign uploads into the ETL bucket,
+# invoke the trigger Lambda (manual runs), and DescribeTasks for run
+# status. Scoped to the exact ETL bucket / Lambda / cluster.
+# ------------------------------------------------------------------
+data "aws_iam_policy_document" "api_task_etl" {
+  statement {
+    sid       = "EtlUploadPresign"
+    effect    = "Allow"
+    actions   = ["s3:PutObject"]
+    resources = ["${var.etl_bucket_arn}/uploads/*", "${var.etl_bucket_arn}/ref/*"]
+  }
+
+  statement {
+    sid       = "InvokeEtlTrigger"
+    effect    = "Allow"
+    actions   = ["lambda:InvokeFunction"]
+    resources = [var.etl_trigger_lambda_arn]
+  }
+
+  statement {
+    sid       = "DescribeEtlTasks"
+    effect    = "Allow"
+    actions   = ["ecs:DescribeTasks"]
+    resources = [var.ecs_cluster_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "api_task_etl" {
+  name   = "etl-dashboard"
+  role   = aws_iam_role.api_task.id
+  policy = data.aws_iam_policy_document.api_task_etl.json
+}
+
+# ------------------------------------------------------------------
 # Log groups
 # ------------------------------------------------------------------
 
@@ -233,6 +267,12 @@ resource "aws_ecs_task_definition" "api" {
             # contest-names.json (see apps/api/Dockerfile COPY layer). Without
             # this the API falls back to contest_code as the display name.
             { name = "CONTEST_NAMES_PATH", value = "/app/data/contest-names.json" },
+            # ETL dashboard (admin) — see modules/etl-trigger manual mode.
+            { name = "ETL_S3_BUCKET", value = var.etl_bucket_name },
+            { name = "ETL_TRIGGER_LAMBDA_NAME", value = var.etl_trigger_lambda_name },
+            { name = "ETL_ACTIONS_ENABLED", value = "true" },
+            { name = "ECS_CLUSTER", value = var.cluster_name },
+            { name = "AWS_REGION", value = var.region },
           ],
           local.enable_efs ? [{ name = "PARQUET_BASE_PATH", value = "${var.parquet_base_path}/current" }] : []
         )

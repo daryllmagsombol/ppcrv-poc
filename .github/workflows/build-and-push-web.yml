@@ -151,6 +151,17 @@ jobs:
             -backend-config="region=ap-southeast-1" \
             -backend-config="dynamodb_table=ppcrv-tfstate-lock"
 
+      # The root config includes the etl-trigger module, so THIS apply also
+      # re-zips apps/etl/lambda/ via data.archive_file. vendor/ is gitignored
+      # (operator-populated) — without vendor/redis the shipped Lambda raises
+      # ModuleNotFoundError on invoke and the ETL dashboard's run-status flow
+      # breaks. Vendor on every deploy.
+      - name: Vendor ETL Lambda deps (archive_file zips them at apply)
+        run: |
+          python3 -m pip install --target apps/etl/lambda/vendor/ -r apps/etl/lambda/requirements.txt
+          test -f apps/etl/lambda/vendor/redis/__init__.py \
+            || { echo "vendor/redis missing - pip install failed"; exit 1; }
+
       - name: Terraform apply
         working-directory: infra/terraform
         run: terraform apply -auto-approve -input=false -var="aws_profile=" -lock-timeout=15m

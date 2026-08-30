@@ -188,3 +188,94 @@ export async function toggleUserStatus(
     body: JSON.stringify({ is_active }),
   });
 }
+
+// --- ETL dashboard types (kept in sync with apps/api etl.types.ts) ---
+
+export type EtlUploadFile =
+  | 'results'
+  | 'precincts'
+  | 'candidates'
+  | 'parties'
+  | 'contest';
+
+export type EtlUploadTarget = 'uploads' | 'ref';
+
+export type EtlJobType = 'aggregate' | 'ref_load';
+
+export interface EtlCapabilities {
+  uploadsEnabled: boolean;
+  runsEnabled: boolean;
+}
+
+export interface EtlUploadUrlResponse {
+  url: string;
+  key: string;
+  expiresIn: number;
+}
+
+export interface EtlRunJobResponse {
+  jobId: string;
+  jobType: EtlJobType;
+  taskArn: string;
+}
+
+export interface EtlPhaseEvent {
+  phase: string;
+  detail: string;
+  updatedAt: number;
+}
+
+export interface EtlJobStatus {
+  jobId: string;
+  jobType: EtlJobType;
+  status: 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'UNKNOWN';
+  phase: string | null;
+  phaseHistory: EtlPhaseEvent[];
+  ecsState: string | null;
+  stopCode: string | null;
+  exitCode: number | null;
+  taskArn: string | null;
+  startedAt: number | null;
+  updatedAt: number | null;
+}
+
+export interface EtlParseRecord {
+  id: number;
+  filename: string;
+  sha256_hash: string;
+  csv_row_count: number | null;
+  parsed_at: string;
+  status: string;
+  error_message: string | null;
+  etl_version: number | null;
+}
+
+export async function getEtlCapabilities(): Promise<EtlCapabilities> {
+  return apiJson<EtlCapabilities>('/etl/capabilities');
+}
+
+export async function getEtlUploadUrl(
+  file: EtlUploadFile,
+  target: EtlUploadTarget,
+): Promise<EtlUploadUrlResponse> {
+  return apiJson<EtlUploadUrlResponse>('/etl/upload-url', {
+    method: 'POST',
+    body: JSON.stringify({ file, target }),
+  });
+}
+
+export async function runEtlJob(jobType: EtlJobType): Promise<EtlRunJobResponse> {
+  return apiJson<EtlRunJobResponse>('/etl/run', {
+    method: 'POST',
+    body: JSON.stringify({ jobType }),
+  });
+}
+
+export async function getEtlStatus(jobId?: string): Promise<EtlJobStatus> {
+  const qs = jobId ? `?jobId=${encodeURIComponent(jobId)}` : '';
+  return apiJson<EtlJobStatus>(`/etl/status${qs}`);
+}
+
+export async function getParseHistory(limit = 50): Promise<EtlParseRecord[]> {
+  return apiJson<EtlParseRecord[]>(`/parse-history?limit=${encodeURIComponent(limit)}`);
+}

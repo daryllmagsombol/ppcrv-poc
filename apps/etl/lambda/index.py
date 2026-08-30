@@ -28,6 +28,7 @@ LOCK_KEY = "etl:trigger:lock"
 LOCK_TTL_SECONDS = 300
 JOBS_LIST_KEY = "etl:jobs"
 DEFAULT_REGION = "ap-southeast-1"
+REF_LOCK_KEY_PREFIX = "etl:trigger:lock:"
 
 
 def _env(name: str, default: str = "") -> str:
@@ -86,9 +87,9 @@ def _both_files_present(s3_client, bucket: str) -> bool:
     )
 
 
-def _acquire_lock(redis_client, job_id: str) -> bool:
+def _acquire_lock(redis_client, job_id: str, key: str = LOCK_KEY) -> bool:
     # SET <key> <value> NX EX <ttl> -> True if acquired, None if held.
-    return bool(redis_client.set(LOCK_KEY, job_id, nx=True, ex=LOCK_TTL_SECONDS))
+    return bool(redis_client.set(key, job_id, nx=True, ex=LOCK_TTL_SECONDS))
 
 
 def _record_job(redis_client, job_record: dict) -> None:
@@ -123,6 +124,99 @@ def _run_task_kwargs(job_id: str) -> dict:
     }
 
 
+def _network_config() -> dict:
+    subnets = [s for s in _env("ECS_SUBNETS").split(",") if s]
+    return {
+        "subnets": subnets,
+        "securityGroups": [_env("ECS_SG")],
+        "assignPublicIp": "DISABLED",
+    }
+
+
+def _manual_job_specs(job_type: str) -> tuple[str, str, list, str]:
+    """Return (task_def_env_name, container_name, env_overrides, lock_key)."""
+    if job_type == "aggregate":
+        return (
+            "ECS_TASK_DEFINITION_ARN",
+            "etl",
+            [
+                {"name": "RESULTS_KEY", "value": RESULTS_KEY},
+                {"name": "PRECINCTS_KEY", "value": PRECINCTS_KEY},
+                {"name": "JOB_ID", "value": "{job_id}"},
+            ],
+            REF_LOCK_KEY_PREFIX + job_type,
+        )
+    if job_type == "ref_load":
+        return ("ECS_REF_TASK_DEFINITION_ARN", "load-ref", [], REF_LOCK_KEY_PREFIX + job_type)
+    return ("", "", [], "")
+
+
+def _run_manual_job(job_type: str, job_id: str) -> dict:
+    task_def_env, container_name, env_overrides, lock_key = _manual_job_specs(job_type)
+    if not task_def_env:
+        return {"status": "no-op", "reason": "unknown-job-type", "job_id": job_id,
+                "job_type": job_type}
+
+    task_def_arn = _env(task_def_env)
+    if not task_def_arn:
+        _publish_failure(RuntimeError(f"{task_def_env} not configured"), job_id)
+        raise RuntimeError(f"{task_def_env} not configured")
+
+    redis_client = None
+    try:
+        redis_client = _connect_redis()
+        if not _acquire_lock(redis_client, job_id, key=lock_key):
+            return {"status": "skipped", "reason": "lock-held", "job_id": job_id,
+                    "job_type": job_type}
+    except Exception as exc:
+        logger.warning("Redis unavailable (%r); proceeding WITHOUT lock", exc)
+        redis_client = None
+
+    resolved_env = [
+        {"name": p["name"], "value": p["value"].replace("{job_id}", job_id)}
+        if "{job_id}" in p["value"] else p
+        for p in env_overrides
+    ]
+
+    try:
+        ecs = _make_ecs_client()
+        response = ecs.run_task(
+            cluster=_env("ECS_CLUSTER"),
+            taskDefinition=task_def_arn,
+            launchType="FARGATE",
+            networkConfiguration={"awsvpcConfiguration": _network_config()},
+            overrides={
+                "containerOverrides": [
+                    {"name": container_name, "environment": resolved_env}
+                ]
+            },
+        )
+        failures = response.get("failures") or []
+        if failures:
+            raise RuntimeError(f"ecs:RunTask reported failures: {json.dumps(failures)}")
+        tasks = response.get("tasks") or []
+        task_arn = tasks[0]["taskArn"] if tasks else ""
+    except Exception as exc:
+        _publish_failure(exc, job_id)
+        raise
+
+    job_record = {
+        "job_id": job_id,
+        "job_type": job_type,
+        "status": "RUNNING",
+        "bucket": _env("S3_BUCKET"),
+        "task_arn": task_arn,
+        "triggered_at": int(time.time()),
+    }
+    if redis_client is not None:
+        try:
+            _record_job(redis_client, job_record)
+        except Exception as exc:
+            logger.warning("LPUSH audit failed (%r); continuing", exc)
+
+    return {"status": "ok", "job_id": job_id, "job_type": job_type, "task_arn": task_arn}
+
+
 def _publish_failure(exc: BaseException, job_id: str) -> None:
     topic_arn = _env("SNS_TOPIC_ARN")
     if not topic_arn:
@@ -139,6 +233,10 @@ def _publish_failure(exc: BaseException, job_id: str) -> None:
 
 def handler(event: dict, context: Any) -> dict:
     job_id = str(uuid.uuid4())
+    job_type = event.get("job_type") if isinstance(event, dict) else None
+    if job_type:
+        return _run_manual_job(str(job_type), job_id)
+
     records = event.get("Records", []) or []
     csv_records = [r for r in records if _is_uploads_csv(r)]
 

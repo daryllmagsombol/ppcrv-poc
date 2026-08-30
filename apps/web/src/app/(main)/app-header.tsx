@@ -30,7 +30,12 @@ function getNavItems(isVolunteer: boolean, isAdmin: boolean): NavItem[] {
           { href: '/qr-scanner', label: 'ER Scanner' },
         ]
       : []),
-    ...(isAdmin ? [{ href: '/user-management', label: 'User Management' }] : []),
+    ...(isAdmin
+      ? [
+          { href: '/user-management', label: 'User Management' },
+          { href: '/etl-dashboard', label: 'ETL Dashboard' },
+        ]
+      : []),
   ];
 }
 
