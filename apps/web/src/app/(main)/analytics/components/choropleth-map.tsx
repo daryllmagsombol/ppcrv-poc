@@ -128,24 +128,29 @@ export interface ChoroplethMapProps {
   mode?: ChoroplethMode | 'auto';
   /** Permanently show each geography's completion rate on the map. */
   showRates?: boolean;
+  /** Province currently selected in the geo-tree — highlighted on the map. */
+  selectedProvince?: string | null;
+  /** Fired when a province shape is clicked on the map. */
+  onProvinceClick?: (name: string) => void;
 }
 
 // --- Render-layer components -------------------------------------------------
 
 type HoverHandlers = Pick<
   React.SVGProps<SVGPathElement>,
-  'onMouseEnter' | 'onMouseMove' | 'onMouseLeave'
+  'onMouseEnter' | 'onMouseMove' | 'onMouseLeave' | 'onClick'
 >;
 
 interface GeoPathBaseProps {
   f: RenderedFeature;
   rate: number | undefined;
   hoveredName: string | null;
+  isSelected: boolean;
   shadowFilterId: string;
   handlers: HoverHandlers;
 }
 
-function RegionPath({ f, rate, hoveredName, shadowFilterId, handlers }: Readonly<GeoPathBaseProps>) {
+function RegionPath({ f, rate, hoveredName, isSelected, shadowFilterId, handlers }: Readonly<GeoPathBaseProps>) {
   const isHovered = hoveredName === f.name;
   return (
     <path
@@ -166,6 +171,7 @@ function BarmmPath({
   f,
   rate,
   hoveredName,
+  isSelected,
   shadowFilterId,
   handlers,
   isZoomed,
@@ -177,12 +183,12 @@ function BarmmPath({
       d={f.d}
       fill={fillColor(rate)}
       fillOpacity={isHovered ? 1 : 0.95}
-      stroke={isZoomed ? 'rgb(27 58 92)' : 'rgb(255 255 255)'}
-      strokeWidth={getBarmmStrokeWidth(isZoomed, isHovered)}
+      stroke={isSelected ? 'rgb(2 132 199)' : isZoomed ? 'rgb(27 58 92)' : 'rgb(255 255 255)'}
+      strokeWidth={isSelected ? 3 : getBarmmStrokeWidth(isZoomed, isHovered)}
       strokeLinejoin="round"
       paintOrder="stroke"
       filter={isHovered ? `url(#${shadowFilterId})` : undefined}
-      style={{ transition: 'fill-opacity 120ms ease, stroke-width 120ms ease' }}
+      style={{ transition: 'fill-opacity 120ms ease, stroke-width 120ms ease, stroke 120ms ease' }}
       {...handlers}
     />
   );
@@ -363,6 +369,8 @@ export default function ChoroplethMap({
   provinceStatuses,
   mode = 'auto',
   showRates = false,
+  selectedProvince = null,
+  onProvinceClick,
 }: Readonly<ChoroplethMapProps>) {
   const { geo, contextGeo, muniGeo, loadError } = useChoroplethGeo();
   const [hover, setHover] = useState<HoverInfo | null>(null);
@@ -411,9 +419,12 @@ export default function ChoroplethMap({
   );
 
   const callouts = useMemo<CalloutLayout[] | null>(() => {
-    if (!showRates || effectiveMode !== 'barmm' || !transform || !barmmPaths || containerWidth === 0) return null;
-    return computeCalloutLayouts({ barmmPaths, transform, rates: provinceRates });
-  }, [showRates, effectiveMode, transform, barmmPaths, containerWidth, provinceRates]);
+    if (effectiveMode !== 'barmm' || !transform || !barmmPaths || containerWidth === 0) return null;
+    if (!showRates && !selectedProvince) return null;
+    const all = computeCalloutLayouts({ barmmPaths, transform, rates: provinceRates });
+    if (showRates || !selectedProvince) return all;
+    return all.filter((c) => c.name === selectedProvince);
+  }, [showRates, selectedProvince, effectiveMode, transform, barmmPaths, containerWidth, provinceRates]);
 
   if (loadError) {
     return <p className="py-8 text-center text-sm text-legend">Map boundaries unavailable ({loadError}).</p>;
@@ -431,11 +442,12 @@ export default function ChoroplethMap({
     setHover({ name, rate, x: e.clientX - rect.left, y: e.clientY - rect.top });
   }
 
-  function hoverHandlers(name: string, rate: number | null): HoverHandlers {
+  function hoverHandlers(name: string, rate: number | null, onClick?: (n: string) => void): HoverHandlers {
     return {
       onMouseEnter: () => setHover((h) => ({ ...(h ?? { x: 0, y: 0 }), name, rate })),
       onMouseMove: (e) => handleMove(e, name, rate),
       onMouseLeave: () => setHover(null),
+      onClick: () => onClick?.(name),
     };
   }
 
@@ -444,10 +456,14 @@ export default function ChoroplethMap({
   const isBarmmView = effectiveMode === 'barmm';
   const tooltipFlipX = hover !== null && containerEl !== null && hover.x > containerEl.clientWidth - 210;
 
+  const isMobile = containerWidth < 768;
+  const zoomW = isMobile ? CANVAS_WIDTH * 0.9 : CANVAS_WIDTH; // Shows 90% of the CANVAS Map in mobile
+  const zoomX = isMobile ? (CANVAS_WIDTH - zoomW) / 2 : 0;
+
   return (
     <div ref={setContainerEl} className="relative">
       <svg
-        viewBox={`0 0 ${CANVAS_WIDTH} ${viewBoxHeight}`}
+        viewBox={`${zoomX} 0 ${zoomW} ${viewBoxHeight}`}
         role="img"
         aria-label={
           isBarmmView
@@ -475,6 +491,7 @@ export default function ChoroplethMap({
             f={f}
             rate={rateFor(f.name)}
             hoveredName={hoveredName}
+            isSelected={false}
             shadowFilterId={shadowFilterId}
             handlers={hoverHandlers(f.name, rateFor(f.name) ?? null)}
           />
@@ -486,8 +503,9 @@ export default function ChoroplethMap({
             f={f}
             rate={provinceRates.get(f.name)}
             hoveredName={hoveredName}
+            isSelected={selectedProvince === f.name}
             shadowFilterId={shadowFilterId}
-            handlers={hoverHandlers(f.name, provinceRates.get(f.name) ?? null)}
+            handlers={hoverHandlers(f.name, provinceRates.get(f.name) ?? null, onProvinceClick)}
             isZoomed={isBarmmView}
           />
         ))}
