@@ -72,11 +72,17 @@ export class EtlService {
     if (!bucket) {
       throw new BadRequestException('ETL_S3_BUCKET is not configured');
     }
-    const url = await getSignedUrl(
-      this.s3,
-      new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: 'text/csv' }),
-      { expiresIn: PRESIGN_EXPIRES_SECONDS },
-    );
+    let url: string;
+    try {
+      url = await getSignedUrl(
+        this.s3,
+        new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: 'text/csv' }),
+        { expiresIn: PRESIGN_EXPIRES_SECONDS },
+      );
+    } catch (err) {
+      this.logger.error(`Presign failed for ${key}: ${err instanceof Error ? err.message : err}`);
+      throw new BadGatewayException('Failed to create upload URL (AWS error)');
+    }
     return { url, key, expiresIn: PRESIGN_EXPIRES_SECONDS };
   }
 
@@ -86,12 +92,22 @@ export class EtlService {
     if (!functionName) {
       throw new BadRequestException('ETL_TRIGGER_LAMBDA_NAME is not configured');
     }
-    const result = await this.lambda.send(
-      new InvokeCommand({
-        FunctionName: functionName,
-        Payload: JSON.stringify({ job_type: dto.jobType }),
-      }),
-    );
+    let result;
+    try {
+      result = await this.lambda.send(
+        new InvokeCommand({
+          FunctionName: functionName,
+          Payload: JSON.stringify({ job_type: dto.jobType }),
+        }),
+      );
+    } catch (err) {
+      // SDK-level failures (AccessDenied, throttling, network) must surface as
+      // a clean 502 with a logged cause — not a raw 500 from the default filter.
+      this.logger.error(
+        `Trigger Lambda invoke failed (${dto.jobType}): ${err instanceof Error ? err.message : err}`,
+      );
+      throw new BadGatewayException('Failed to start ETL run (AWS error)');
+    }
     if (result.FunctionError) {
       this.logger.warn(`Trigger Lambda failed: FunctionError=${result.FunctionError}`);
       throw new BadGatewayException('Failed to start ETL run (trigger Lambda error)');

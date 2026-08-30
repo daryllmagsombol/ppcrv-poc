@@ -90,12 +90,38 @@ describe('EtlService', () => {
       delete process.env.ETL_S3_BUCKET;
       delete process.env.ETL_ACTIONS_ENABLED;
     });
+
+    it('maps an AWS presign failure to 502', async () => {
+      process.env.ETL_ACTIONS_ENABLED = 'true';
+      process.env.ETL_S3_BUCKET = 'etl-bucket';
+      mockGetSignedUrl.mockRejectedValueOnce(new Error('AccessDenied: kms'));
+
+      await expect(service.getUploadUrl({ file: 'results', target: 'uploads' })).rejects.toThrow(
+        expect.objectContaining({ status: 502 }),
+      );
+      delete process.env.ETL_S3_BUCKET;
+      delete process.env.ETL_ACTIONS_ENABLED;
+    });
   });
 
   describe('runJob', () => {
     it('throws ForbiddenException when actions disabled', async () => {
       delete process.env.ETL_ACTIONS_ENABLED;
       await expect(service.runJob({ jobType: 'aggregate' })).rejects.toThrow(ForbiddenException);
+    });
+
+    it('maps an AWS SDK invoke failure (e.g. AccessDenied) to 502', async () => {
+      process.env.ETL_ACTIONS_ENABLED = 'true';
+      process.env.ETL_TRIGGER_LAMBDA_NAME = 'ppcrv-prod-etl-trigger';
+      const denied = new Error('User is not authorized to perform: lambda:InvokeFunction');
+      denied.name = 'AccessDeniedException';
+      mockLambdaSend.mockRejectedValueOnce(denied);
+
+      await expect(service.runJob({ jobType: 'ref_load' })).rejects.toThrow(
+        expect.objectContaining({ status: 502 }),
+      );
+      delete process.env.ETL_TRIGGER_LAMBDA_NAME;
+      delete process.env.ETL_ACTIONS_ENABLED;
     });
 
     it('invokes the trigger Lambda with job_type and returns jobId/taskArn', async () => {
