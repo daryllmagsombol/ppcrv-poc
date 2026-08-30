@@ -167,6 +167,18 @@ data "aws_iam_policy_document" "api_task_etl" {
     resources = ["${var.etl_bucket_arn}/uploads/*", "${var.etl_bucket_arn}/ref/*"]
   }
 
+  # Presigned PUTs are authorized against the SIGNER's permissions at
+  # upload time. The bucket's default encryption is SSE-KMS (secrets
+  # CMK, no bucket key), so writing an object requires the signer to
+  # hold kms:GenerateDataKey — without it S3 answers 403 on the PUT.
+  # GenerateDataKey alone covers the upload path (no Decrypt needed).
+  statement {
+    sid       = "EtlUploadKms"
+    effect    = "Allow"
+    actions   = ["kms:GenerateDataKey"]
+    resources = [var.kms_key_arn]
+  }
+
   statement {
     sid       = "InvokeEtlTrigger"
     effect    = "Allow"
