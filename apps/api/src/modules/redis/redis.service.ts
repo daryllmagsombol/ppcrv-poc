@@ -125,6 +125,20 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return Number.parseInt(raw, 10);
   }
 
+  // --- ETL dashboard (generic reads) ---
+
+  async hgetallRaw(key: string): Promise<Record<string, string>> {
+    const c = await this.ensureClient();
+    if (!c) return {};
+    return await c.hgetall(key);
+  }
+
+  async lrangeRaw(key: string, start: number, stop: number): Promise<string[]> {
+    const c = await this.ensureClient();
+    if (!c) return [];
+    return await c.lrange(key, start, stop);
+  }
+
   async onModuleDestroy() {
     if (this.client) {
       await this.client.quit();

@@ -261,7 +261,10 @@ resource "aws_ecs_task_definition" "etl" {
 
       environment = [
         { name = "S3_BUCKET", value = var.etl_bucket_name },
-        { name = "CONTEST_NAMES_KEY", value = "ref/contest-names.json" },
+        # The orchestrator regenerates /tmp/contest-names.json from this CSV
+        # (run_etl_job.py generate_contest_names) — contest.csv is the single
+        # upload source for contest names.
+        { name = "CONTEST_CSV_KEY", value = "ref/contest.csv" },
         { name = "PARQUET_BASE_PATH", value = var.parquet_base_path },
         { name = "REDIS_URL", value = "redis://${var.redis_endpoint}:6379" },
         { name = "PGHOST", value = var.aurora_endpoint },

@@ -8,7 +8,9 @@ can run it via a command override. Drives: S3 download -> aggregate -> S3 sync
 
 from __future__ import annotations
 
+import csv
 import itertools
+import json
 import os
 import shutil
 import subprocess
@@ -34,7 +36,7 @@ KEEP_EFS_VERSIONS = 2
 GC_TIMEOUT_SECONDS = 60.0
 
 DEFAULT_REGION = "ap-southeast-1"
-DEFAULT_CONTEST_NAMES_KEY = "ref/contest-names.json"
+DEFAULT_CONTEST_CSV_KEY = "ref/contest.csv"
 DEFAULT_CANDIDATES_KEY = "ref/candidates.csv"
 DEFAULT_PARQUET_BASE_PATH = "/mnt/parquet"
 
@@ -53,7 +55,7 @@ def get_config() -> dict:
         "s3_bucket": os.environ["S3_BUCKET"],
         "results_key": os.environ["RESULTS_KEY"],
         "precincts_key": os.environ["PRECINCTS_KEY"],
-        "contest_names_key": os.environ.get("CONTEST_NAMES_KEY", DEFAULT_CONTEST_NAMES_KEY),
+        "contest_csv_key": os.environ.get("CONTEST_CSV_KEY", DEFAULT_CONTEST_CSV_KEY),
         "candidates_key": os.environ.get("CANDIDATES_KEY", DEFAULT_CANDIDATES_KEY),
         "parquet_base_path": os.environ.get("PARQUET_BASE_PATH", DEFAULT_PARQUET_BASE_PATH),
         "redis_url": os.environ["REDIS_URL"],
@@ -68,16 +70,101 @@ def get_config() -> dict:
     }
 
 
-def download_inputs(s3_client, bucket: str, results_key: str, precincts_key: str, contest_key: str, candidates_key: str) -> None:
+def download_inputs(s3_client, bucket: str, results_key: str, precincts_key: str, contest_csv_key: str, candidates_key: str) -> None:
     targets = (
         (results_key, "/tmp/results.csv"),
         (precincts_key, "/tmp/precincts.csv"),
-        (contest_key, "/tmp/contest-names.json"),
+        (contest_csv_key, "/tmp/contest.csv"),
         (candidates_key, "/tmp/candidates.csv"),
     )
     for key, dest in targets:
         _log(f"Downloading s3://{bucket}/{key} -> {dest}")
         s3_client.download_file(bucket, key, dest)
+
+
+def generate_contest_names(src_csv: Path, dest_json: Path) -> int:
+    """Regenerate contest-names.json from ref/contest.csv (same CONTEST_CODE →
+    CONTEST_NAME map as scripts/generate-contest-names.mjs) so the dashboard's
+    contest.csv upload is the single source of truth — no separate
+    contest-names.json upload step."""
+    names: dict[str, str] = {}
+    with open(src_csv, newline="") as f:
+        for row in csv.DictReader(f):
+            code = (row.get("CONTEST_CODE") or "").strip()
+            name = (row.get("CONTEST_NAME") or "").strip()
+            if code and name:
+                names[code] = name
+    dest_json.write_text(json.dumps(names, indent=2))
+    _log(f"Generated {len(names)} contest names -> {dest_json}")
+    return len(names)
+
+
+class PhaseReporter:
+    """Best-effort phase progress reporter. Writes the Redis hash
+    etl:job:<JOB_ID> (phase, detail, updated_at, history JSON array) — read by
+    the API's GET /api/etl/status for the dashboard phase stepper. Redis
+    failures are logged and swallowed: progress reporting must never break the
+    pipeline."""
+
+    def __init__(self, redis_url: str, job_id: str) -> None:
+        import redis
+
+        self._job_key = f"etl:job:{job_id}"
+        self._redis = redis.Redis.from_url(redis_url, decode_responses=True)
+
+    def report(self, phase: str, detail: str = "") -> None:
+        try:
+            updated_at = int(time.time())
+            raw_history = self._redis.hget(self._job_key, "history")
+            history = json.loads(raw_history) if raw_history else []
+            history.append({"phase": phase, "detail": detail, "updatedAt": updated_at})
+            self._redis.hset(
+                self._job_key,
+                mapping={
+                    "phase": phase,
+                    "detail": detail,
+                    "updated_at": updated_at,
+                    "history": json.dumps(history),
+                },
+            )
+            self._redis.expire(self._job_key, 86400)
+        except Exception as exc:
+            _log(f"WARNING: phase report failed ({phase}): {exc!r}")
+
+
+_REPORTER: PhaseReporter | None = None
+
+
+def _report_phase(phase: str, detail: str = "") -> None:
+    if _REPORTER is not None:
+        _REPORTER.report(phase, detail)
+
+
+def _insert_failed_parse_history(cfg: dict, exc: BaseException) -> None:
+    """Best-effort FAILED row in parse_history so the dashboard history shows
+    failed runs (previously failures only reached SNS)."""
+    try:
+        import psycopg2
+
+        conn = psycopg2.connect("")  # uses PG* env vars incl. PGPASSWORD
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO parse_history (filename, sha256_hash, csv_row_count, status, error_message, etl_version) "
+                "VALUES (%s, %s, %s, %s, %s, %s)",
+                (
+                    cfg["results_key"],
+                    "-",
+                    None,
+                    "FAILED",
+                    repr(exc)[:5000],
+                    int(cfg["etl_version"]) if str(cfg.get("etl_version", "")).strip().isdigit() else None,
+                ),
+            )
+        conn.commit()
+        conn.close()
+        _log("Recorded FAILED row in parse_history")
+    except Exception as pg_exc:
+        _log(f"WARNING: could not record FAILED parse_history row: {pg_exc!r}")
 
 
 def clean_parquet_base(base: str) -> None:
@@ -310,14 +397,18 @@ def main() -> None:
     s3 = boto3.client("s3", region_name=region)
     sns = boto3.client("sns", region_name=region) if cfg["sns_topic_arn"] else None
     try:
+        global _REPORTER
+        _REPORTER = PhaseReporter(cfg["redis_url"], cfg["job_id"])
+        _report_phase("download")
         download_inputs(
             s3,
             cfg["s3_bucket"],
             cfg["results_key"],
             cfg["precincts_key"],
-            cfg["contest_names_key"],
+            cfg["contest_csv_key"],
             cfg["candidates_key"],
         )
+        generate_contest_names(Path("/tmp/contest.csv"), Path("/tmp/contest-names.json"))
 
         # ETL_CLOUD_MODE=1 (set in the in-cloud ETL task def) routes Parquet
         # writes to Fargate's ephemeral SSD (/tmp/parquet_staging/) during
@@ -348,6 +439,7 @@ def main() -> None:
 
         from etl.aggregator import aggregate_all_levels
 
+        _report_phase("aggregate")
         result = aggregate_all_levels(
             csv_path=Path("/tmp/results.csv"),
             precincts_path=Path("/tmp/precincts.csv"),
@@ -362,12 +454,14 @@ def main() -> None:
             # upload_file loop. Files keep the level/contest_code/data_X.parquet
             # Hive layout, so Glue/Athena + the API's read_parquet glob see the
             # same shape as today).
+            _report_phase("sync_s3")
             s3_count = _aws_s3_sync(
                 source=f"{staging_dir}/",
                 dest=f"s3://{cfg['s3_bucket']}/parquet/",
                 region=region,
                 label="staging->S3",
             )
+            _report_phase("publish_efs")
             # Phase 2: populate the API's read mount (EFS) by syncing from S3
             # into a NEW versioned dir (never the live path), then atomically
             # flip the `current` symlink. `aws s3 sync` mutates files one-by-one,
@@ -386,6 +480,7 @@ def main() -> None:
             # bumps results:version only after EFS is populated — atomic switch).
             # GC of retired versions runs AFTER the seed + success marker (see
             # below) so a slow EFS delete can never block the version bump.
+            _report_phase("seed_redis")
             seed_env = build_seed_env(cfg)
             seed_env["PARQUET_BASE_PATH"] = staging_dir
             run_seed(seed_env)
@@ -396,9 +491,12 @@ def main() -> None:
                     level_dir = Path(new_version_dir) / level_name
                     level.output_files = _collect_parquet_files_live(level_dir)
         else:
+            _report_phase("sync_s3")
             s3_count = sync_parquet_to_s3(s3, cfg["parquet_base_path"], cfg["s3_bucket"])
+            _report_phase("seed_redis")
             run_seed(build_seed_env(cfg))
 
+        _report_phase("done")
         _log("=== ETL job SUCCESS ===")
         _log(f"  job_id={cfg['job_id']}")
         for level_name in LEVEL_NAMES:
@@ -423,6 +521,8 @@ def main() -> None:
         raise
     except BaseException as exc:
         _log(f"FATAL: {exc!r}")
+        _report_phase("failed", repr(exc)[:500])
+        _insert_failed_parse_history(cfg, exc)
         if sns is not None:
             publish_failure(sns, cfg["sns_topic_arn"], cfg["job_id"], exc)
         sys.exit(1)

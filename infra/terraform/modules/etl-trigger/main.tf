@@ -113,7 +113,10 @@ data "aws_iam_policy_document" "ecs_run_task" {
     actions = [
       "ecs:RunTask",
     ]
-    resources = [var.ecs_task_definition_arn]
+    resources = [
+      var.ecs_task_definition_arn,
+      var.ref_task_definition_arn,
+    ]
   }
 
   statement {
@@ -125,6 +128,8 @@ data "aws_iam_policy_document" "ecs_run_task" {
     resources = [
       var.etl_exec_role_arn,
       var.etl_task_role_arn,
+      var.ref_exec_role_arn,
+      var.ref_task_role_arn,
     ]
   }
 }
@@ -214,14 +219,15 @@ resource "aws_lambda_function" "this" {
 
   environment {
     variables = {
-      S3_BUCKET               = var.etl_bucket_id
-      REDIS_URL               = var.redis_url
-      ECS_CLUSTER             = var.ecs_cluster
-      ECS_TASK_DEFINITION_ARN = var.ecs_task_definition_arn
-      ECS_SUBNETS             = var.ecs_subnets
-      ECS_SG                  = var.ecs_sg
-      SNS_TOPIC_ARN           = var.sns_topic_arn
-      PYTHONPATH              = "/var/task/vendor"
+      S3_BUCKET                   = var.etl_bucket_id
+      REDIS_URL                   = var.redis_url
+      ECS_CLUSTER                 = var.ecs_cluster
+      ECS_TASK_DEFINITION_ARN     = var.ecs_task_definition_arn
+      ECS_REF_TASK_DEFINITION_ARN = var.ref_task_definition_arn
+      ECS_SUBNETS                 = var.ecs_subnets
+      ECS_SG                      = var.ecs_sg
+      SNS_TOPIC_ARN               = var.sns_topic_arn
+      PYTHONPATH                  = "/var/task/vendor"
     }
   }
 
@@ -232,30 +238,3 @@ resource "aws_lambda_function" "this" {
   })
 }
 
-# ------------------------------------------------------------------
-# S3 -> Lambda invocation permission + bucket notification.
-# filter_prefix=uploads/ + filter_suffix=.csv (the handler re-filters
-# defensively to results.csv / precincts.csv).
-# ------------------------------------------------------------------
-
-resource "aws_lambda_permission" "allow_s3" {
-  statement_id   = "AllowExecutionFromS3"
-  action         = "lambda:InvokeFunction"
-  function_name  = aws_lambda_function.this.function_name
-  principal      = "s3.amazonaws.com"
-  source_arn     = var.etl_bucket_arn
-  source_account = data.aws_caller_identity.current.account_id
-}
-
-resource "aws_s3_bucket_notification" "this" {
-  bucket = var.etl_bucket_id
-
-  lambda_function {
-    lambda_function_arn = aws_lambda_function.this.arn
-    events              = ["s3:ObjectCreated:*"]
-    filter_prefix       = "uploads/"
-    filter_suffix       = ".csv"
-  }
-
-  depends_on = [aws_lambda_permission.allow_s3]
-}

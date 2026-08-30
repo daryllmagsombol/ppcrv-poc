@@ -6,7 +6,7 @@ import {
   PieChart, Pie, Cell, LabelList,
 } from 'recharts';
 import { VoteShareCandidate, VoteShareResponse } from '../types';
-import { piePalette, PIE_OTHERS_COLOR } from '@/design-tokens';
+import { colors, piePalette, PIE_OTHERS_COLOR } from '@/design-tokens';
 
 const PAGE_SIZE = 20;
 const PIE_TOP_N = 5;
@@ -228,7 +228,7 @@ export default function VoteShareChart({ data, loading, pieTopN = PIE_TOP_N }: R
                       dataKey="votes"
                       position="right"
                       formatter={(value) => Number(value).toLocaleString()}
-                      style={{ fontSize: 11, fill: '#64748B' }}
+                      style={{ fontSize: 11, fill: colors.body }}
                     />
                   )}
                 </Bar>
