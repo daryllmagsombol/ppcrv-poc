@@ -40,6 +40,9 @@ certs
 data/*
 **/data/*
 !data/contest-names.json
+# Web geo boundary JSONs are served from public/ — NOT excluded by **/data/*.
+!apps/web/public/analytics/data
+!apps/web/public/analytics/data/*
 
 # Tests
 **/__tests__
