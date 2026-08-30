@@ -88,6 +88,11 @@ variable "ref_task_role_arn" {
   type        = string
 }
 
+variable "api_task_role_arn" {
+  description = "API task role ARN — the principal allowed to invoke this Lambda for manual runs (aws_lambda_permission resource-based allow)"
+  type        = string
+}
+
 variable "lambda_source_dir" {
   type        = string
   description = "Local path to the Lambda source dir (apps/etl/lambda/) — zipped by data.archive_file. Includes index.py + requirements.txt + the operator-populated vendor/ dir."
