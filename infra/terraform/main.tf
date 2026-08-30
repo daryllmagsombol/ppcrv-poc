@@ -302,6 +302,7 @@ module "etl_trigger" {
   ref_task_definition_arn = module.load_ref_task.task_definition_arn
   ref_exec_role_arn       = module.load_ref_task.exec_role_arn
   ref_task_role_arn       = module.load_ref_task.task_role_arn
+  api_task_role_arn       = module.fargate_api.api_task_role_arn
   lambda_source_dir       = "${path.module}/../../apps/etl/lambda"
 
   depends_on = [
