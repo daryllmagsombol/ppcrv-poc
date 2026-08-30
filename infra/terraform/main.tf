@@ -214,6 +214,10 @@ module "etl_storage" {
   environment = var.environment
   kms_key_id  = module.secrets.kms_key_arn
 
+  # Presigned-upload CORS origin — pinned to the app's CloudFront domain
+  # (append the custom domain here when Slice 2 adds it).
+  cors_allowed_origins = ["https://${module.cloudfront.distribution_domain_name}"]
+
   depends_on = [module.secrets]
 
   tags = local.common_tags

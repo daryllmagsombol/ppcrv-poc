@@ -3,6 +3,11 @@ name: Build & push ETL image to ECR (Phase B.0)
 # Triggers:
 # - on push to feature/aws-planning or master when apps/etl/** changes
 #   (the ETL image carries apps/etl/scripts + apps/etl/src + apps/api/scripts/seed-redis.ts)
+# - on push to master when infra/terraform/** changes — THIS workflow is the
+#   designated terraform-apply carrier for infra-only changes. Without this
+#   filter a terraform-only merge would trigger NO workflow (the api/web
+#   workflows filter to their app trees) and silently never apply. Adding it
+#   to all three would fire 3 redundant image builds + racing applies.
 # - workflow_dispatch for manual one-off builds (from the Actions tab)
 on:
   push:
@@ -10,6 +15,7 @@ on:
     paths:
       - 'apps/etl/**'
       - 'apps/api/scripts/seed-redis.ts'
+      - 'infra/terraform/**'
   workflow_dispatch:
 
 permissions:

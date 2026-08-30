@@ -18,3 +18,8 @@ variable "tags" {
   default     = {}
   description = "Common tags merged into every resource (project + environment + ManagedBy)."
 }
+
+variable "cors_allowed_origins" {
+  type        = list(string)
+  description = "Origins allowed to PUT via presigned URLs (admin dashboard CSV uploads). Pass the web app origin(s), e.g. the CloudFront distribution domain — NOT '*'."
+}
