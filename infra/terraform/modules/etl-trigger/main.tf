@@ -238,3 +238,24 @@ resource "aws_lambda_function" "this" {
   })
 }
 
+# ------------------------------------------------------------------
+# Resource-based invoke permission for the API task role (manual mode).
+#
+# The identity-based grant (api_task_etl policy in fargate-api) has been
+# verified correct via get-role-policy AND simulate-principal-policy,
+# yet Lambda consistently answered "no identity-based policy allows"
+# for this principal across fresh task credentials (2026-08-30) while
+# the S3/KMS statements of the SAME inline policy worked — a stuck
+# identity-policy evaluation path at the Lambda service for this role.
+# The resource-based allow is evaluated at the function side and is
+# independent of that path. Principal is pinned to the single API task
+# role — never '*'.
+# ------------------------------------------------------------------
+
+resource "aws_lambda_permission" "allow_api_task" {
+  statement_id  = "AllowApiTaskInvoke"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.this.function_name
+  principal     = var.api_task_role_arn
+}
+
