@@ -18,11 +18,3 @@ export interface VoteShareData {
   totalVotes: number;
   candidates: VoteShareCandidate[];
 }
-
-export interface UndervoteData {
-  totalVotes: number;
-  totalUndervotes: number;
-  totalOvervotes: number;
-  undervoteRate: number;
-  overvoteRate: number;
-}

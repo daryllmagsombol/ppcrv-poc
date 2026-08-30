@@ -20,7 +20,7 @@ variable "lambda_sg_id" {
 
 variable "etl_bucket_id" {
   type        = string
-  description = "ETL S3 bucket name; the aws_s3_bucket_notification bucket."
+  description = "ETL S3 bucket name (Lambda env S3_BUCKET — S3-event code path kept as a dormant fallback)."
 }
 
 variable "etl_bucket_arn" {
@@ -71,6 +71,21 @@ variable "etl_exec_role_arn" {
 variable "etl_task_role_arn" {
   type        = string
   description = "ETL task role ARN (fargate-etl S3.5) — iam:PassRole target for RunTask."
+}
+
+variable "ref_task_definition_arn" {
+  description = "load-ref Fargate task definition ARN (manual ref_load RunTask target)"
+  type        = string
+}
+
+variable "ref_exec_role_arn" {
+  description = "load-ref execution role ARN (iam:PassRole target)"
+  type        = string
+}
+
+variable "ref_task_role_arn" {
+  description = "load-ref task role ARN (iam:PassRole target)"
+  type        = string
 }
 
 variable "lambda_source_dir" {

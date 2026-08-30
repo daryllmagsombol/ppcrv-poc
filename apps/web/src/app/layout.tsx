@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Open_Sans } from "next/font/google";
-import AppHeader from "./app-header";
 import "./globals.css";
 
 const openSans = Open_Sans({
@@ -21,9 +20,6 @@ export default function RootLayout({
   return (
     <html lang="en-PH" className={openSans.variable}>
       <body className="bg-bg text-title font-sans antialiased">
-        <header className="relative z-40 bg-surface shadow-header">
-          <AppHeader />
-        </header>
         {children}
       </body>
     </html>

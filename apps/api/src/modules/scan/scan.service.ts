@@ -4,8 +4,19 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { ScanCompareDto } from './dto/scan-compare.dto';
+import { ScanParseDto } from './dto/scan-parse.dto';
 import { ScanUploadDto } from './dto/scan-upload.dto';
-import { ComparisonResult, ContestResult, CandidateVote, Discrepancy, VcmMetadata } from './interfaces';
+import { ComparisonResult, ContestResult, CandidateVote, Discrepancy, VcmMetadata, ParseResult } from './interfaces';
+
+/**
+ * Derive a precinct's validation status from its scan_records count.
+ * 0 scans → 'No', 1 scan → 'Partial', 2 scans → 'Yes'.
+ */
+export function deriveValidationStatus(scanCount: number): string {
+  if (scanCount >= 2) return 'Yes';
+  if (scanCount === 1) return 'Partial';
+  return 'No';
+}
 
 @Injectable()
 export class ScanService implements OnModuleInit {
@@ -52,24 +63,37 @@ export class ScanService implements OnModuleInit {
         has_discrepancy       BOOLEAN DEFAULT FALSE,
         discrepancy_details   JSONB,
         scanned_by            VARCHAR(100),
-        scanned_at            TIMESTAMP DEFAULT NOW()
+        scanned_at            TIMESTAMP DEFAULT NOW(),
+        report_hash           TEXT,
+        result_hash           TEXT,
+        registered_voters     INTEGER,
+        ballots_counted       INTEGER
       )
+    `);
+
+    // Boot-time migration for tables created before the metadata columns
+    await this.pool.query(`
+      ALTER TABLE scan_records ADD COLUMN IF NOT EXISTS report_hash TEXT;
+      ALTER TABLE scan_records ADD COLUMN IF NOT EXISTS result_hash TEXT;
+      ALTER TABLE scan_records ADD COLUMN IF NOT EXISTS registered_voters INTEGER;
+      ALTER TABLE scan_records ADD COLUMN IF NOT EXISTS ballots_counted INTEGER;
     `);
 
     await this.pool.query(`
       DO $$
       BEGIN
         IF EXISTS (
-          SELECT 1 FROM information_schema.columns
-          WHERE table_name = 'ref_precincts' AND column_name = 'is_validated'
-        ) AND NOT EXISTS (
-          SELECT 1 FROM information_schema.columns
-          WHERE table_name = 'ref_precincts' AND column_name = 'validation_status'
+          SELECT 1 FROM information_schema.tables
+          WHERE table_name = 'ref_precincts'
         ) THEN
-          ALTER TABLE ref_precincts RENAME COLUMN is_validated TO validation_status;
+          ALTER TABLE ref_precincts DROP COLUMN IF EXISTS validation_status;
         END IF;
       END $$;
     `);
+
+    await this.pool.query(
+      'CREATE INDEX IF NOT EXISTS idx_scan_records_precinct_id ON scan_records(precinct_id)',
+    );
   }
 
   getPool(): Pool {
@@ -148,6 +172,70 @@ export class ScanService implements OnModuleInit {
     };
   }
 
+  /**
+   * Parse scanned QR codes without comparing against DB results.
+   * Same parsing pipeline as compare(), but no Parquet/DuckDB query and
+   * no discrepancy computation — used by the /qr-scanner page.
+   */
+  async parse(dto: ScanParseDto): Promise<ParseResult> {
+    let warning: string | undefined;
+
+    // Auto-detect precinct from QR if not provided
+    let precinctId = dto.precinct_id;
+    if (precinctId === 'auto-detect' || !precinctId) {
+      const detected = this.extractPrecinctFromQr(dto);
+      if (detected) {
+        precinctId = detected;
+      } else {
+        precinctId = 'unknown';
+        warning = 'Could not auto-detect precinct from scanned QR codes. Did you scan a metadata QR?';
+      }
+    }
+
+    const qrParsed = this.parseQrData(dto);
+
+    // Resolve VCM position numbers to real candidate names
+    await this.resolveQrPositions(qrParsed);
+
+    // Parse metadata QR (try all 3, pick the first match)
+    const qrMetadata =
+      this.parseMetadataQr(dto.qr_raw_1 || '') ??
+      this.parseMetadataQr(dto.qr_raw_2 || '') ??
+      this.parseMetadataQr(dto.qr_raw_3 || '') ??
+      undefined;
+
+    // Look up geography for the response (best-effort)
+    let region, province, municipality, barangay, pollplace;
+    try {
+      const geo = await this.pool.query(
+        `SELECT reg_name, prv_name, mun_name, brgy_name, pollplace
+         FROM ref_precincts WHERE acm_id = $1`,
+        [precinctId],
+      );
+      if (geo.rows.length > 0) {
+        region = geo.rows[0].reg_name;
+        province = geo.rows[0].prv_name;
+        municipality = geo.rows[0].mun_name;
+        barangay = geo.rows[0].brgy_name;
+        pollplace = geo.rows[0].pollplace;
+      }
+    } catch {
+      // Geography lookup is best-effort
+    }
+
+    return {
+      precinct_id: precinctId,
+      region,
+      province,
+      municipality,
+      barangay,
+      pollplace,
+      qr_parsed: qrParsed,
+      qr_metadata: qrMetadata,
+      warning,
+    };
+  }
+
   async upload(dto: ScanUploadDto): Promise<{ id: number; uploaded: boolean; validation_status: string; scan_count: number }> {
     const countResult = await this.pool.query(
       'SELECT COUNT(*) FROM scan_records WHERE precinct_id = $1',
@@ -158,12 +246,22 @@ export class ScanService implements OnModuleInit {
       throw new ConflictException('Precinct already fully validated (2 scans recorded)');
     }
 
+    // Extract VCM metadata (hashes, turnout stats) from the raw QR codes so
+    // every scan record carries the report details regardless of which page
+    // performed the scan (/compare or /qr-scanner).
+    const metadata =
+      this.parseMetadataQr(dto.qr_raw_1 || '') ??
+      this.parseMetadataQr(dto.qr_raw_2 || '') ??
+      this.parseMetadataQr(dto.qr_raw_3 || '') ??
+      undefined;
+
     const result = await this.pool.query(
       `INSERT INTO scan_records 
        (precinct_id, region, province, municipality, barangay,
         qr_raw_1, qr_raw_2, qr_raw_3, qr_parsed, db_results,
-        has_discrepancy, discrepancy_details, scanned_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        has_discrepancy, discrepancy_details, scanned_by,
+        report_hash, result_hash, registered_voters, ballots_counted)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
        RETURNING id`,
       [
         dto.precinct_id, dto.region || null, dto.province || null,
@@ -174,16 +272,15 @@ export class ScanService implements OnModuleInit {
         dto.has_discrepancy || false,
         dto.discrepancy_details ? JSON.stringify(dto.discrepancy_details) : null,
         dto.scanned_by || null,
+        metadata?.report_hash ?? null,
+        metadata?.result_hash ?? null,
+        metadata?.registered_voters ?? null,
+        metadata?.cast_ballots ?? null,
       ],
     );
 
     const newCount = existingCount + 1;
     const newStatus = newCount === 1 ? 'Partial' : 'Yes';
-
-    await this.pool.query(
-      'UPDATE ref_precincts SET validation_status = $1 WHERE acm_id = $2',
-      [newStatus, dto.precinct_id],
-    );
 
     return { id: result.rows[0].id, uploaded: true, validation_status: newStatus, scan_count: newCount };
   }
@@ -203,15 +300,7 @@ export class ScanService implements OnModuleInit {
     );
     const scanCount = Number.parseInt(countResult.rows[0].count, 10);
 
-    const statusResult = await this.pool.query(
-      'SELECT validation_status FROM ref_precincts WHERE acm_id = $1',
-      [precinctId],
-    );
-    const validationStatus = statusResult.rows.length > 0
-      ? statusResult.rows[0].validation_status
-      : 'No';
-
-    return { scan_count: scanCount, validation_status: validationStatus };
+    return { scan_count: scanCount, validation_status: deriveValidationStatus(scanCount) };
   }
 
   async getPrecinctRecords(precinctId: string): Promise<{
@@ -226,6 +315,11 @@ export class ScanService implements OnModuleInit {
       scanned_at: string;
       has_discrepancy: boolean;
       discrepancy_details: unknown;
+      qr_parsed: unknown;
+      report_hash: string | null;
+      result_hash: string | null;
+      registered_voters: number | null;
+      ballots_counted: number | null;
     }[];
   }> {
     const geo = await this.pool.query(
@@ -239,7 +333,8 @@ export class ScanService implements OnModuleInit {
     }
 
     const records = await this.pool.query(
-      `SELECT id, scanned_by, scanned_at, has_discrepancy, discrepancy_details
+      `SELECT id, scanned_by, scanned_at, has_discrepancy, discrepancy_details,
+              qr_parsed, report_hash, result_hash, registered_voters, ballots_counted
        FROM scan_records
        WHERE precinct_id = $1
        ORDER BY scanned_at DESC`,
@@ -258,6 +353,11 @@ export class ScanService implements OnModuleInit {
         scanned_at: r.scanned_at,
         has_discrepancy: r.has_discrepancy,
         discrepancy_details: r.discrepancy_details,
+        qr_parsed: r.qr_parsed,
+        report_hash: r.report_hash,
+        result_hash: r.result_hash,
+        registered_voters: r.registered_voters,
+        ballots_counted: r.ballots_counted,
       })),
     };
   }

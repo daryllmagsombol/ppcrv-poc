@@ -33,14 +33,6 @@ export interface VoteShareCandidate {
   percentage: number;
 }
 
-export interface UndervoteResponse {
-  totalVotes: number;
-  totalUndervotes: number;
-  totalOvervotes: number;
-  undervoteRate: number;
-  overvoteRate: number;
-}
-
 export interface VoteShareResponse {
   contest: string;
   contestName: string;
@@ -65,12 +57,14 @@ function buildDuckdbLevel(params: { reg?: string; prv?: string; mun?: string }):
 }
 
 function buildGeoKey(level: string, params: { reg?: string; prv?: string; mun?: string }): string {
+  // Returns the FULL key suffix including the level segment, matching the
+  // seeder's key format `analytics:votes:{contest}:{level}[:{geo}]`.
   switch (level) {
-    case 'nat': return '';
+    case 'nat': return ':nat';
     case 'reg': return `:reg:${params.reg}`;
     case 'prv': return `:prv:${params.prv}`;
     case 'mun': return `:mun:${params.mun}`;
-    default: return '';
+    default: return ':nat';
   }
 }
 
@@ -161,48 +155,6 @@ function duckdbVoteShare(
   return { contest: params.contest || 'all', contestName: '', totalVotes, candidates };
 }
 
-function duckdbUndervotes(
-  parquetBase: string,
-  params: { contest?: string; reg?: string; prv?: string; mun?: string },
-): UndervoteResponse {
-  const level = buildDuckdbLevel(params);
-  const glob = `${parquetBase}/${level}/**/*.parquet`;
-
-  const where: string[] = [];
-  if (params.contest) where.push(`LPAD(CAST(contest_code AS VARCHAR), 8, '0') = '${params.contest.replaceAll("'", "''")}'`);
-  if (params.reg) where.push(`reg_name = '${params.reg.replaceAll("'", "''")}'`);
-  if (params.prv) where.push(`prv_name = '${params.prv.replaceAll("'", "''")}'`);
-  if (params.mun) where.push(`mun_name = '${params.mun.replaceAll("'", "''")}'`);
-
-  const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
-  const sql = `
-    SELECT SUM(total_votes) as total_votes,
-           MIN(total_under_votes) as total_under_votes,
-           MIN(total_over_votes) as total_over_votes
-    FROM '${glob}'
-    ${whereClause}
-  `.trim().replaceAll(/\s+/g, ' ');
-
-  let rows: any[];
-  try {
-    rows = duckdbQuery(sql);
-  } catch {
-    rows = [];
-  }
-
-  const totalVotes = Number(rows[0]?.total_votes || 0);
-  const totalUndervotes = Number(rows[0]?.total_under_votes || 0);
-  const totalOvervotes = Number(rows[0]?.total_over_votes || 0);
-
-  return {
-    totalVotes,
-    totalUndervotes,
-    totalOvervotes,
-    undervoteRate: totalVotes > 0 ? Math.round((totalUndervotes / totalVotes) * 1000) / 10 : 0,
-    overvoteRate: totalVotes > 0 ? Math.round((totalOvervotes / totalVotes) * 1000) / 10 : 0,
-  };
-}
-
 // --- Main Service ---
 
 @Injectable()
@@ -260,7 +212,7 @@ export class AnalyticsService implements OnModuleInit {
     const level = buildGeoLevel(params);
     const geo = buildGeoKey(level, params);
     const contest = params.contest || 'all';
-    const key = `analytics:votes:${contest}:${level}${geo}`;
+    const key = `analytics:votes:${contest}${geo}`;
 
     if (this.redisReady) {
       const data = await this.redis.getVoteShare(key);
@@ -269,21 +221,5 @@ export class AnalyticsService implements OnModuleInit {
       return { contest, contestName: '', totalVotes: 0, candidates: [] };
     }
     return duckdbVoteShare(this.parquetBase, params);
-  }
-
-  // --- Undervotes ---
-
-  async getUndervotes(params: { contest?: string; reg?: string; prv?: string; mun?: string }): Promise<UndervoteResponse> {
-    const level = buildGeoLevel(params);
-    const geo = buildGeoKey(level, params);
-    const contest = params.contest || 'all';
-    const key = `analytics:undervotes:${contest}:${level}${geo}`;
-
-    if (this.redisReady) {
-      const data = await this.redis.getUndervotes(key);
-      if (data) return data;
-      return { totalVotes: 0, totalUndervotes: 0, totalOvervotes: 0, undervoteRate: 0, overvoteRate: 0 };
-    }
-    return duckdbUndervotes(this.parquetBase, params);
   }
 }

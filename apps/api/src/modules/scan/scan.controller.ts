@@ -1,6 +1,7 @@
 import { Controller, Post, Get, Body, Query, Param } from '@nestjs/common';
 import { ScanService } from './scan.service';
 import { ScanCompareDto } from './dto/scan-compare.dto';
+import { ScanParseDto } from './dto/scan-parse.dto';
 import { ScanUploadDto } from './dto/scan-upload.dto';
 
 @Controller('api/scan')
@@ -10,6 +11,11 @@ export class ScanController {
   @Post('compare')
   async compare(@Body() dto: ScanCompareDto) {
     return this.scanService.compare(dto);
+  }
+
+  @Post('parse')
+  async parse(@Body() dto: ScanParseDto) {
+    return this.scanService.parse(dto);
   }
 
   @Post('upload')

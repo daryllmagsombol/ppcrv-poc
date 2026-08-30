@@ -126,28 +126,6 @@ describe('RedisService', () => {
       });
     });
 
-    describe('getUndervotes', () => {
-      it('returns parsed undervote data', async () => {
-        const data = { totalVotes: 1000, totalUndervotes: 50, totalOvervotes: 10, undervoteRate: 5, overvoteRate: 1 };
-        (mockRedis as any).get = jest.fn().mockResolvedValue(JSON.stringify(data));
-
-        const result = await service.getUndervotes('analytics:undervotes:00399000:nat');
-        expect(result).toEqual(data);
-      });
-
-      it('returns null when key not found', async () => {
-        (mockRedis as any).get = jest.fn().mockResolvedValue(null);
-        const result = await service.getUndervotes('missing');
-        expect(result).toBeNull();
-      });
-
-      it('returns null when JSON is malformed', async () => {
-        (mockRedis as any).get = jest.fn().mockResolvedValue('not-json');
-        const result = await service.getUndervotes('bad');
-        expect(result).toBeNull();
-      });
-    });
-
     describe('hgetallContests', () => {
       it('returns contest hash data', async () => {
         (mockRedis as any).hgetall = jest.fn().mockResolvedValue({ '00399000': 'SENATOR' });

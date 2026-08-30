@@ -1,6 +1,6 @@
 import { Injectable, OnModuleDestroy, OnModuleInit, Logger } from '@nestjs/common';
 import Redis from 'ioredis';
-import type { GeoStatusData, VoteShareData, UndervoteData } from './redis.types';
+import type { GeoStatusData, VoteShareData } from './redis.types';
 
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
@@ -88,21 +88,6 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  // --- Undervotes ---
-
-  async getUndervotes(key: string): Promise<UndervoteData | null> {
-    const c = await this.ensureClient();
-    if (!c) return null;
-    const raw = await c.get(key);
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw);
-    } catch {
-      this.logger.warn(`Failed to parse undervotes for key "${key}"`);
-      return null;
-    }
-  }
-
   // --- Contests ---
 
   async hgetallContests(): Promise<Record<string, string>> {
@@ -138,6 +123,20 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     const raw = await c.get('results:version');
     if (!raw) return 1;
     return Number.parseInt(raw, 10);
+  }
+
+  // --- ETL dashboard (generic reads) ---
+
+  async hgetallRaw(key: string): Promise<Record<string, string>> {
+    const c = await this.ensureClient();
+    if (!c) return {};
+    return await c.hgetall(key);
+  }
+
+  async lrangeRaw(key: string, start: number, stop: number): Promise<string[]> {
+    const c = await this.ensureClient();
+    if (!c) return [];
+    return await c.lrange(key, start, stop);
   }
 
   async onModuleDestroy() {

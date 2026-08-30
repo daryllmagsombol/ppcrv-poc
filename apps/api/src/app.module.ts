@@ -9,6 +9,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { ParseHistoryModule } from './modules/parse-history/parse-history.module';
 import { HealthModule } from './modules/health/health.module';
+import { EtlModule } from './modules/etl/etl.module';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { HealthModule } from './modules/health/health.module';
     RedisModule,
     PrecinctModule,
     ParseHistoryModule,
+    EtlModule,
     HealthModule,
   ],
 })

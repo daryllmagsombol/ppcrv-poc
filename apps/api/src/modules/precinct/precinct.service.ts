@@ -14,43 +14,62 @@ export class PrecinctService {
     });
   }
 
+  /**
+   * Derived validation status expression from scan_records counts:
+   * 0 scans → 'No', 1 scan → 'Partial', ≥2 scans → 'Yes'.
+   */
+  private readonly statusExpr = `
+    CASE
+      WHEN COALESCE(s.scan_count, 0) >= 2 THEN 'Yes'
+      WHEN COALESCE(s.scan_count, 0) = 1 THEN 'Partial'
+      ELSE 'No'
+    END`;
+
+  private readonly fromClause = `
+    FROM ref_precincts r
+    LEFT JOIN (
+      SELECT precinct_id, COUNT(*) AS scan_count
+      FROM scan_records
+      GROUP BY precinct_id
+    ) s ON s.precinct_id = r.acm_id`;
+
   async queryPrecincts(query: PrecinctQueryDto) {
     const conditions: string[] = [];
     const params: any[] = [];
     let paramIdx = 1;
 
     if (query.reg) {
-      conditions.push(`reg_name = $${paramIdx++}`);
+      conditions.push(`r.reg_name = $${paramIdx++}`);
       params.push(query.reg);
     }
     if (query.prv) {
-      conditions.push(`prv_name = $${paramIdx++}`);
+      conditions.push(`r.prv_name = $${paramIdx++}`);
       params.push(query.prv);
     }
     if (query.mun) {
-      conditions.push(`mun_name = $${paramIdx++}`);
+      conditions.push(`r.mun_name = $${paramIdx++}`);
       params.push(query.mun);
     }
     if (query.brgy) {
-      conditions.push(`brgy_name = $${paramIdx++}`);
+      conditions.push(`r.brgy_name = $${paramIdx++}`);
       params.push(query.brgy);
     }
     if (query.search) {
-      conditions.push(`acm_id ILIKE '%' || $${paramIdx++} || '%'`);
+      conditions.push(`r.acm_id ILIKE '%' || $${paramIdx++} || '%'`);
       params.push(query.search);
     }
     if (query.validation_status === 'No') {
-      conditions.push(`validation_status = 'No'`);
+      conditions.push(`COALESCE(s.scan_count, 0) = 0`);
     } else if (query.validation_status === 'Partial') {
-      conditions.push(`validation_status = 'Partial'`);
+      conditions.push(`COALESCE(s.scan_count, 0) = 1`);
     } else if (query.validation_status === 'Yes') {
-      conditions.push(`validation_status = 'Yes'`);
+      conditions.push(`COALESCE(s.scan_count, 0) >= 2`);
     }
 
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
     const countResult = await this.pool.query(
-      `SELECT COUNT(*) FROM ref_precincts ${where}`,
+      `SELECT COUNT(*) ${this.fromClause} ${where}`,
       params,
     );
     const total = Number.parseInt(countResult.rows[0].count, 10);
@@ -60,7 +79,10 @@ export class PrecinctService {
     const offset = (page - 1) * limit;
 
     const dataResult = await this.pool.query(
-      `SELECT * FROM ref_precincts ${where} ORDER BY acm_id ASC LIMIT $${paramIdx++} OFFSET $${paramIdx++}`,
+      `SELECT r.*, ${this.statusExpr} AS validation_status
+       ${this.fromClause}
+       ${where}
+       ORDER BY r.acm_id ASC LIMIT $${paramIdx++} OFFSET $${paramIdx++}`,
       [...params, limit, offset],
     );
 

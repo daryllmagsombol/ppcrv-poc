@@ -15,6 +15,10 @@ apps/api/.env
 sample-csv/results.csv
 output.txt
 
+# Web local env profiles (never commit — machine-specific overrides)
+apps/web/.env.local
+apps/web/.env*.local
+
 # IDE
 .commandcode/
 .DS_Store

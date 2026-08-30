@@ -1,3 +1,4 @@
+import json
 import sys
 import threading
 import time
@@ -31,6 +32,44 @@ def _install_boto3_stub() -> tuple[types.ModuleType, MagicMock, MagicMock]:
 
 BOTO3_STUB, S3_CLIENT, SNS_CLIENT = _install_boto3_stub()
 
+
+def _install_redis_stub() -> tuple[types.ModuleType, MagicMock]:
+    # Reuse a stub another test module (e.g. test_lambda_trigger) already put in
+    # sys.modules: pytest imports every test module before running any test, so
+    # a second competing stub would make lazily-importing code (index.handler,
+    # PhaseReporter) bind to the wrong client mock at call time. Tests here also
+    # monkeypatch-pin sys.modules["redis"] to REDIS_STUB so this file stays
+    # order-independent regardless of which stub won collection.
+    existing = sys.modules.get("redis")
+    if existing is not None and hasattr(existing, "Redis"):
+        redis_stub = existing
+    else:
+        redis_stub = types.ModuleType("redis")
+        redis_stub.Redis = MagicMock(name="Redis")
+        sys.modules["redis"] = redis_stub
+    redis_client = redis_stub.Redis.from_url.return_value
+    return redis_stub, redis_client
+
+
+REDIS_STUB, REDIS_CLIENT = _install_redis_stub()
+
+
+def _install_psycopg2_stub() -> tuple[types.ModuleType, MagicMock]:
+    # Same reuse + pinning rationale as _install_redis_stub (test_load_ref_data
+    # installs its own psycopg2 stub).
+    existing = sys.modules.get("psycopg2")
+    if existing is not None and hasattr(existing, "connect"):
+        pg_mod = existing
+    else:
+        pg_mod = types.ModuleType("psycopg2")
+        pg_mod.connect = MagicMock(name="psycopg2.connect")
+        sys.modules["psycopg2"] = pg_mod
+    pg_conn = pg_mod.connect.return_value
+    return pg_mod, pg_conn
+
+
+PG_STUB, PG_CONN = _install_psycopg2_stub()
+
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
@@ -61,13 +100,32 @@ def base_env(monkeypatch):
     monkeypatch.setenv("PGDATABASE", "ppcrv")
     monkeypatch.setenv("PGUSER", "etl")
     monkeypatch.setenv("PGPASSWORD", "s3cr3t")
-    monkeypatch.delenv("CONTEST_NAMES_KEY", raising=False)
+    monkeypatch.delenv("CONTEST_CSV_KEY", raising=False)
     monkeypatch.delenv("CANDIDATES_KEY", raising=False)
     monkeypatch.delenv("PARQUET_BASE_PATH", raising=False)
     monkeypatch.delenv("ETL_VERSION", raising=False)
     monkeypatch.delenv("SNS_TOPIC_ARN", raising=False)
     monkeypatch.delenv("JOB_ID", raising=False)
     monkeypatch.delenv("ETL_CLOUD_MODE", raising=False)
+
+    # Route run_etl_job's lazy `import redis` / `import psycopg2` at the stubs
+    # this module asserts on (and restore whatever another test module
+    # installed afterwards) so main()-level tests are stub-order-independent.
+    monkeypatch.setitem(sys.modules, "redis", REDIS_STUB)
+    monkeypatch.setitem(sys.modules, "psycopg2", PG_STUB)
+
+    # main() now creates a PhaseReporter and reports phases to Redis (stubbed),
+    # and regenerates contest-names.json from the downloaded /tmp/contest.csv —
+    # pre-seed it so the stubbed S3 download doesn't need to be real.
+    Path("/tmp/contest.csv").write_text(
+        "CONTEST_CODE,CONTEST_NAME\n0000000001,President\n"
+    )
+    REDIS_CLIENT.reset_mock()
+    REDIS_CLIENT.hget.return_value = None
+    REDIS_CLIENT.hset.side_effect = None
+    PG_CONN.reset_mock()
+    PG_CONN.cursor.side_effect = None
+    run_etl_job._REPORTER = None
 
 
 def _make_level_result():
@@ -100,9 +158,9 @@ def test_missing_redis_url_exits_2(monkeypatch, base_env):
     assert exc.value.code == 2
 
 
-def test_default_contest_names_key(monkeypatch, base_env):
+def test_default_contest_csv_key(monkeypatch, base_env):
     cfg = run_etl_job.get_config()
-    assert cfg["contest_names_key"] == "ref/contest-names.json"
+    assert cfg["contest_csv_key"] == "ref/contest.csv"
     assert cfg["candidates_key"] == "ref/candidates.csv"
     assert cfg["parquet_base_path"] == "/mnt/parquet"
     assert cfg["etl_version"] == "1"
@@ -137,9 +195,9 @@ def test_happy_path(monkeypatch, tmp_path, base_env):
     assert S3_CLIENT.download_file.call_count == 4
     dl = S3_CLIENT.download_file.call_args_list
     keys = sorted(c.args[1] for c in dl)
-    assert keys == ["ref/candidates.csv", "ref/contest-names.json", "uploads/precincts.csv", "uploads/results.csv"]
+    assert keys == ["ref/candidates.csv", "ref/contest.csv", "uploads/precincts.csv", "uploads/results.csv"]
     dests = sorted(c.args[2] for c in dl)
-    assert dests == ["/tmp/candidates.csv", "/tmp/contest-names.json", "/tmp/precincts.csv", "/tmp/results.csv"]
+    assert dests == ["/tmp/candidates.csv", "/tmp/contest.csv", "/tmp/precincts.csv", "/tmp/results.csv"]
 
     AGG_MOD.aggregate_all_levels.assert_called_once()
     call_kw = AGG_MOD.aggregate_all_levels.call_args.kwargs
@@ -476,3 +534,79 @@ def test_cloud_mode_seed_precedes_gc_and_exits_zero(monkeypatch, tmp_path, base_
 
     assert exc.value.code == 0
     assert order == ["seed", "gc"]
+
+
+class TestGenerateContestNames:
+    def test_writes_code_to_name_map(self, tmp_path):
+        src = tmp_path / "contest.csv"
+        src.write_text(
+            'CONTEST_CODE,CONTEST_NAME\n'
+            '0000000001,"President"\n'
+            '0000000002,"Vice-President, Philippines"\n'
+        )
+        dest = tmp_path / "contest-names.json"
+
+        run_etl_job.generate_contest_names(src, dest)
+
+        assert json.loads(dest.read_text()) == {
+            "0000000001": "President",
+            "0000000002": "Vice-President, Philippines",
+        }
+
+
+class TestPhaseReporter:
+    def test_reports_phase_and_history(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "redis", REDIS_STUB)
+        REDIS_CLIENT.reset_mock()
+        REDIS_CLIENT.hget.return_value = None
+
+        reporter = run_etl_job.PhaseReporter("redis://red-ish:6379", "job-1")
+        reporter.report("download", "")
+        reporter.report("aggregate", "started")
+
+        first_call = REDIS_CLIENT.hset.call_args_list[0]
+        mapping = first_call.kwargs["mapping"]
+        assert mapping["phase"] == "download"
+        assert mapping["history"] == json.dumps(
+            [{"phase": "download", "detail": "", "updatedAt": mapping["updated_at"]}]
+        )
+        REDIS_CLIENT.expire.assert_called_with("etl:job:job-1", 86400)
+
+    def test_redis_failure_never_raises(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "redis", REDIS_STUB)
+        REDIS_CLIENT.reset_mock()
+        REDIS_CLIENT.hset.side_effect = RuntimeError("redis down")
+
+        reporter = run_etl_job.PhaseReporter("redis://red-ish:6379", "job-2")
+        reporter.report("aggregate")  # must not raise
+
+
+class TestFailedParseHistory:
+    def test_inserts_failed_row(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "psycopg2", PG_STUB)
+        REDIS_CLIENT.reset_mock()
+        PG_CONN.reset_mock()
+        PG_CONN.cursor.return_value.__enter__.return_value.execute.assert_not_called()
+
+        run_etl_job._insert_failed_parse_history(
+            {"results_key": "uploads/results.csv", "etl_version": "1"},
+            RuntimeError("boom"),
+        )
+
+        sql = PG_CONN.cursor.return_value.__enter__.return_value.execute.call_args.args[0]
+        assert "INSERT INTO parse_history" in sql
+        params = PG_CONN.cursor.return_value.__enter__.return_value.execute.call_args.args[1]
+        assert params[0] == "uploads/results.csv"
+        assert params[3] == "FAILED"
+        assert "boom" in params[4]
+        PG_CONN.commit.assert_called_once()
+
+    def test_pg_failure_never_raises(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "psycopg2", PG_STUB)
+        PG_CONN.reset_mock()
+        PG_CONN.cursor.side_effect = RuntimeError("pg down")
+
+        run_etl_job._insert_failed_parse_history(
+            {"results_key": "uploads/results.csv", "etl_version": "1"},
+            RuntimeError("boom"),
+        )

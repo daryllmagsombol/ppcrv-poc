@@ -10,7 +10,7 @@ jest.mock('child_process', () => ({
 
 type RedisMock = Pick<
   RedisService,
-  'isAvailable' | 'hgetallGeoStatus' | 'getVoteShare' | 'getUndervotes'
+  'isAvailable' | 'hgetallGeoStatus' | 'getVoteShare'
 >;
 
 function createMockRedis(available: boolean): jest.Mocked<RedisMock> {
@@ -18,7 +18,6 @@ function createMockRedis(available: boolean): jest.Mocked<RedisMock> {
     isAvailable: jest.fn().mockResolvedValue(available),
     hgetallGeoStatus: jest.fn().mockResolvedValue({}),
     getVoteShare: jest.fn().mockResolvedValue(null),
-    getUndervotes: jest.fn().mockResolvedValue(null),
   } as jest.Mocked<RedisMock>;
 }
 
@@ -130,20 +129,26 @@ describe('AnalyticsService', () => {
       expect(result).toEqual({ contest: '00399000', contestName: '', totalVotes: 0, candidates: [] });
     });
 
-    it('getUndervotes returns data from Redis', async () => {
-      const uvData = { totalVotes: 1000, totalUndervotes: 50, totalOvervotes: 10, undervoteRate: 5, overvoteRate: 1 };
-      (availableRedis.getUndervotes as jest.Mock).mockResolvedValue(uvData);
+    // Key format must match the seeder: analytics:votes:{contest}:{level}[:{geo}]
+    it('getVoteShare builds region key without doubling the level', async () => {
+      (availableRedis.getVoteShare as jest.Mock).mockResolvedValue(null);
       const { service: svc } = await buildServiceWith(availableRedis);
-      const result = await svc.getUndervotes({ contest: '00399000' });
-      expect(result).toEqual(uvData);
-      expect(availableRedis.getUndervotes).toHaveBeenCalledWith('analytics:undervotes:00399000:nat');
+      await svc.getVoteShare({ contest: '01836007', reg: 'BARMM' });
+      expect(availableRedis.getVoteShare).toHaveBeenCalledWith('analytics:votes:01836007:reg:BARMM');
     });
 
-    it('getUndervotes returns zeros when key missing', async () => {
-      (availableRedis.getUndervotes as jest.Mock).mockResolvedValue(null);
+    it('getVoteShare builds province key', async () => {
+      (availableRedis.getVoteShare as jest.Mock).mockResolvedValue(null);
       const { service: svc } = await buildServiceWith(availableRedis);
-      const result = await svc.getUndervotes({ contest: '00399000' });
-      expect(result).toEqual({ totalVotes: 0, totalUndervotes: 0, totalOvervotes: 0, undervoteRate: 0, overvoteRate: 0 });
+      await svc.getVoteShare({ contest: '01836007', reg: 'BARMM', prv: 'LANAO DEL SUR' });
+      expect(availableRedis.getVoteShare).toHaveBeenCalledWith('analytics:votes:01836007:prv:LANAO DEL SUR');
+    });
+
+    it('getVoteShare builds municipality key', async () => {
+      (availableRedis.getVoteShare as jest.Mock).mockResolvedValue(null);
+      const { service: svc } = await buildServiceWith(availableRedis);
+      await svc.getVoteShare({ contest: '01836007', reg: 'BARMM', prv: 'LANAO DEL SUR', mun: 'MARAWI CITY' });
+      expect(availableRedis.getVoteShare).toHaveBeenCalledWith('analytics:votes:01836007:mun:MARAWI CITY');
     });
   });
 
@@ -245,40 +250,6 @@ describe('AnalyticsService', () => {
       expect(result.contest).toBe('00399000');
       expect(result.candidates).toEqual([]);
       expect(result.totalVotes).toBe(0);
-    });
-
-    it('getUndervotes queries DuckDB and returns parsed data', async () => {
-      execFileSyncMock.mockReturnValue(
-        JSON.stringify([{ total_votes: '1000', total_under_votes: '50', total_over_votes: '10' }]),
-      );
-
-      const result = await service.getUndervotes({ contest: '00399000' });
-
-      expect(result.totalVotes).toBe(1000);
-      expect(result.totalUndervotes).toBe(50);
-      expect(result.totalOvervotes).toBe(10);
-      expect(result.undervoteRate).toBe(5);
-      expect(result.overvoteRate).toBe(1);
-    });
-
-    it('getUndervotes handles empty DuckDB results', async () => {
-      execFileSyncMock.mockReturnValue(JSON.stringify([]));
-
-      const result = await service.getUndervotes({ contest: '00399000' });
-
-      expect(result.totalVotes).toBe(0);
-      expect(result.totalUndervotes).toBe(0);
-    });
-
-    it('getUndervotes handles DuckDB error gracefully', async () => {
-      execFileSyncMock.mockImplementation(() => {
-        throw new Error('DuckDB unavailable');
-      });
-
-      const result = await service.getUndervotes({ contest: '00399000' });
-
-      expect(result.totalVotes).toBe(0);
-      expect(result.totalUndervotes).toBe(0);
     });
 
     it('getVoteShare uses geo filters for region/province/municipality', async () => {

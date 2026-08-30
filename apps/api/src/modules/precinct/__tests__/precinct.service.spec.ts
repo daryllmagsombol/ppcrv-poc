@@ -99,7 +99,7 @@ describe('PrecinctService', () => {
       expect(sql).toContain("ILIKE '%' || $1 || '%'");
     });
 
-    it('applies validation_status = No', async () => {
+    it('applies validation_status = No via derived scan count', async () => {
       mockQuery
         .mockResolvedValueOnce(mockQueryResult([{ count: '0' }]))
         .mockResolvedValueOnce(mockQueryResult([]));
@@ -107,10 +107,10 @@ describe('PrecinctService', () => {
       await service.queryPrecincts({ validation_status: 'No' } as any);
 
       const sql = mockQuery.mock.calls[0][0] as string;
-      expect(sql).toContain("validation_status = 'No'");
+      expect(sql).toContain('COALESCE(s.scan_count, 0) = 0');
     });
 
-    it('applies validation_status = Partial', async () => {
+    it('applies validation_status = Partial via derived scan count', async () => {
       mockQuery
         .mockResolvedValueOnce(mockQueryResult([{ count: '0' }]))
         .mockResolvedValueOnce(mockQueryResult([]));
@@ -118,10 +118,10 @@ describe('PrecinctService', () => {
       await service.queryPrecincts({ validation_status: 'Partial' } as any);
 
       const sql = mockQuery.mock.calls[0][0] as string;
-      expect(sql).toContain("validation_status = 'Partial'");
+      expect(sql).toContain('COALESCE(s.scan_count, 0) = 1');
     });
 
-    it('applies validation_status = Yes', async () => {
+    it('applies validation_status = Yes via derived scan count', async () => {
       mockQuery
         .mockResolvedValueOnce(mockQueryResult([{ count: '0' }]))
         .mockResolvedValueOnce(mockQueryResult([]));
@@ -129,7 +129,25 @@ describe('PrecinctService', () => {
       await service.queryPrecincts({ validation_status: 'Yes' } as any);
 
       const sql = mockQuery.mock.calls[0][0] as string;
-      expect(sql).toContain("validation_status = 'Yes'");
+      expect(sql).toContain('COALESCE(s.scan_count, 0) >= 2');
+    });
+
+    it('joins scan_records and derives validation_status instead of reading a stored column', async () => {
+      mockQuery
+        .mockResolvedValueOnce(mockQueryResult([{ count: '0' }]))
+        .mockResolvedValueOnce(mockQueryResult([]));
+
+      await service.queryPrecincts({} as any);
+
+      const countSql = mockQuery.mock.calls[0][0] as string;
+      const dataSql = mockQuery.mock.calls[1][0] as string;
+      for (const sql of [countSql, dataSql]) {
+        expect(sql).toContain('LEFT JOIN');
+        expect(sql).toContain('FROM scan_records');
+        expect(sql).toContain('s.precinct_id = r.acm_id');
+        expect(sql).not.toContain('ref_precincts.validation_status');
+      }
+      expect(dataSql).toContain('AS validation_status');
     });
 
     it('combines multiple filters', async () => {

@@ -153,6 +153,18 @@ jobs:
             -backend-config="region=ap-southeast-1" \
             -backend-config="dynamodb_table=ppcrv-tfstate-lock"
 
+      # apps/etl/lambda/vendor/ is gitignored (operator-populated), but the
+      # etl-trigger module zips apps/etl/lambda/ at APPLY time via
+      # data.archive_file. Without vendor/redis the shipped Lambda raises
+      # ModuleNotFoundError on invoke — manual runs would start tasks but lose
+      # the dedup lock + etl:jobs audit record, breaking the dashboard's
+      # run-status flow. Vendor on every deploy (every apply rebuilds the zip).
+      - name: Vendor ETL Lambda deps (archive_file zips them at apply)
+        run: |
+          python3 -m pip install --target apps/etl/lambda/vendor/ -r apps/etl/lambda/requirements.txt
+          test -f apps/etl/lambda/vendor/redis/__init__.py \
+            || { echo "vendor/redis missing - pip install failed"; exit 1; }
+
       - name: Terraform apply
         working-directory: infra/terraform
         run: terraform apply -auto-approve -input=false -var="aws_profile=" -lock-timeout=15m

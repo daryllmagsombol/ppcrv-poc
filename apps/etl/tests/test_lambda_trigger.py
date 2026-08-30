@@ -1,3 +1,4 @@
+import json
 import sys
 import types
 from pathlib import Path
@@ -79,6 +80,7 @@ def base_env(monkeypatch):
     monkeypatch.setenv("ECS_SUBNETS", "subnet-aaa,subnet-bbb")
     monkeypatch.setenv("ECS_SG", "sg-etl")
     monkeypatch.setenv("SNS_TOPIC_ARN", "arn:aws:sns:ap-southeast-1:123:etl-failures")
+    monkeypatch.setenv("ECS_REF_TASK_DEFINITION_ARN", "arn:aws:ecs:ap-southeast-1:123:task-definition/ppcrv-prod-load-ref:1")
 
 
 def _record(key: str) -> dict:
@@ -93,14 +95,17 @@ def _record(key: str) -> dict:
 
 
 def _reset_all():
-    S3_CLIENT.reset_mock()
-    ECS_CLIENT.reset_mock()
-    SNS_CLIENT.reset_mock()
-    REDIS_CLIENT.reset_mock()
-    REDIS_STUB.Redis.from_url.reset_mock()
+    S3_CLIENT.reset_mock(side_effect=True, return_value=True)
+    ECS_CLIENT.reset_mock(side_effect=True, return_value=True)
+    SNS_CLIENT.reset_mock(side_effect=True, return_value=True)
+    REDIS_CLIENT.reset_mock(side_effect=True, return_value=True)
+    REDIS_STUB.Redis.from_url.reset_mock(side_effect=True, return_value=True)
     REDIS_STUB.Redis.from_url.return_value = REDIS_CLIENT
-    S3_CLIENT.head_object.side_effect = None
-    ECS_CLIENT.run_task.side_effect = None
+    REDIS_CLIENT.set.return_value = True
+    ECS_CLIENT.run_task.return_value = {
+        "tasks": [{"taskArn": "arn:aws:ecs:ap-southeast-1:123:task/ppcrv-prod-cluster/manual"}],
+        "failures": [],
+    }
 
 
 def test_handler_no_op_when_other_file_missing(base_env):
@@ -242,3 +247,71 @@ def test_handler_filters_non_csv_events(base_env):
     S3_CLIENT.head_object.assert_not_called()
     REDIS_STUB.Redis.from_url.assert_not_called()
     ECS_CLIENT.run_task.assert_not_called()
+
+
+def test_manual_aggregate_runs_etl_task(base_env):
+    _reset_all()
+    S3_CLIENT.head_object.side_effect = None
+
+    result = index.handler({"job_type": "aggregate"}, None)
+
+    assert result["status"] == "ok"
+    assert result["job_type"] == "aggregate"
+    assert result["task_arn"]
+    kwargs = ECS_CLIENT.run_task.call_args.kwargs
+    assert kwargs["taskDefinition"] == "arn:aws:ecs:ap-southeast-1:123:task-definition/ppcrv-prod-etl:1"
+    env_pairs = kwargs["overrides"]["containerOverrides"][0]["environment"]
+    env_map = {p["name"]: p["value"] for p in env_pairs}
+    assert env_map["RESULTS_KEY"] == "uploads/results.csv"
+    assert env_map["PRECINCTS_KEY"] == "uploads/precincts.csv"
+    assert "JOB_ID" in env_map
+    record = json.loads(REDIS_CLIENT.lpush.call_args.args[1])
+    assert record["job_type"] == "aggregate"
+    assert record["status"] == "RUNNING"
+    assert record["task_arn"] == result["task_arn"]
+    lock_key = REDIS_CLIENT.set.call_args.args[0]
+    assert lock_key == "etl:trigger:lock:aggregate"
+
+
+def test_manual_ref_load_runs_load_ref_task(base_env):
+    _reset_all()
+
+    result = index.handler({"job_type": "ref_load"}, None)
+
+    assert result["status"] == "ok"
+    assert result["job_type"] == "ref_load"
+    kwargs = ECS_CLIENT.run_task.call_args.kwargs
+    assert kwargs["taskDefinition"] == "arn:aws:ecs:ap-southeast-1:123:task-definition/ppcrv-prod-load-ref:1"
+    assert kwargs["overrides"]["containerOverrides"][0]["environment"] == []
+    lock_key = REDIS_CLIENT.set.call_args.args[0]
+    assert lock_key == "etl:trigger:lock:ref_load"
+
+
+def test_manual_skips_when_lock_held(base_env):
+    _reset_all()
+    REDIS_CLIENT.set.return_value = False
+
+    result = index.handler({"job_type": "aggregate"}, None)
+
+    assert result["status"] == "skipped"
+    assert result["reason"] == "lock-held"
+    ECS_CLIENT.run_task.assert_not_called()
+
+
+def test_manual_invalid_job_type_no_op(base_env):
+    _reset_all()
+
+    result = index.handler({"job_type": "bogus"}, None)
+
+    assert result["status"] == "no-op"
+    ECS_CLIENT.run_task.assert_not_called()
+
+
+def test_manual_publishes_sns_on_runtask_failure(base_env):
+    _reset_all()
+    ECS_CLIENT.run_task.side_effect = RuntimeError("capacity")
+
+    with pytest.raises(RuntimeError):
+        index.handler({"job_type": "ref_load"}, None)
+
+    SNS_CLIENT.publish.assert_called_once()

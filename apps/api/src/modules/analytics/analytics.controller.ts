@@ -1,7 +1,6 @@
 import { Controller, Get, Param, Query, UsePipes, ValidationPipe } from '@nestjs/common';
-import { AnalyticsService, RegionStatus, ProvinceStatus, CityStatus, VoteShareResponse, UndervoteResponse } from './analytics.service';
+import { AnalyticsService, RegionStatus, ProvinceStatus, CityStatus, VoteShareResponse } from './analytics.service';
 import { VoteShareQueryDto } from './dto/vote-share-query.dto';
-import { UndervotesQueryDto } from './dto/undervotes-query.dto';
 import { Public } from '../auth/public.decorator';
 
 @Public()
@@ -28,10 +27,5 @@ export class AnalyticsController {
   @Get('vote-share')
   getVoteShare(@Query() query: VoteShareQueryDto): Promise<VoteShareResponse> {
     return this.analyticsService.getVoteShare(query);
-  }
-
-  @Get('undervotes')
-  getUndervotes(@Query() query: UndervotesQueryDto): Promise<UndervoteResponse> {
-    return this.analyticsService.getUndervotes(query);
   }
 }
