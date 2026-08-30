@@ -8,6 +8,16 @@ import { ScanParseDto } from './dto/scan-parse.dto';
 import { ScanUploadDto } from './dto/scan-upload.dto';
 import { ComparisonResult, ContestResult, CandidateVote, Discrepancy, VcmMetadata, ParseResult } from './interfaces';
 
+/**
+ * Derive a precinct's validation status from its scan_records count.
+ * 0 scans → 'No', 1 scan → 'Partial', 2 scans → 'Yes'.
+ */
+export function deriveValidationStatus(scanCount: number): string {
+  if (scanCount >= 2) return 'Yes';
+  if (scanCount === 1) return 'Partial';
+  return 'No';
+}
+
 @Injectable()
 export class ScanService implements OnModuleInit {
   private readonly pool: Pool;
@@ -73,16 +83,17 @@ export class ScanService implements OnModuleInit {
       DO $$
       BEGIN
         IF EXISTS (
-          SELECT 1 FROM information_schema.columns
-          WHERE table_name = 'ref_precincts' AND column_name = 'is_validated'
-        ) AND NOT EXISTS (
-          SELECT 1 FROM information_schema.columns
-          WHERE table_name = 'ref_precincts' AND column_name = 'validation_status'
+          SELECT 1 FROM information_schema.tables
+          WHERE table_name = 'ref_precincts'
         ) THEN
-          ALTER TABLE ref_precincts RENAME COLUMN is_validated TO validation_status;
+          ALTER TABLE ref_precincts DROP COLUMN IF EXISTS validation_status;
         END IF;
       END $$;
     `);
+
+    await this.pool.query(
+      'CREATE INDEX IF NOT EXISTS idx_scan_records_precinct_id ON scan_records(precinct_id)',
+    );
   }
 
   getPool(): Pool {
@@ -271,11 +282,6 @@ export class ScanService implements OnModuleInit {
     const newCount = existingCount + 1;
     const newStatus = newCount === 1 ? 'Partial' : 'Yes';
 
-    await this.pool.query(
-      'UPDATE ref_precincts SET validation_status = $1 WHERE acm_id = $2',
-      [newStatus, dto.precinct_id],
-    );
-
     return { id: result.rows[0].id, uploaded: true, validation_status: newStatus, scan_count: newCount };
   }
 
@@ -294,15 +300,7 @@ export class ScanService implements OnModuleInit {
     );
     const scanCount = Number.parseInt(countResult.rows[0].count, 10);
 
-    const statusResult = await this.pool.query(
-      'SELECT validation_status FROM ref_precincts WHERE acm_id = $1',
-      [precinctId],
-    );
-    const validationStatus = statusResult.rows.length > 0
-      ? statusResult.rows[0].validation_status
-      : 'No';
-
-    return { scan_count: scanCount, validation_status: validationStatus };
+    return { scan_count: scanCount, validation_status: deriveValidationStatus(scanCount) };
   }
 
   async getPrecinctRecords(precinctId: string): Promise<{
