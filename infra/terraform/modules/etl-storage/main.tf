@@ -64,6 +64,25 @@ resource "aws_s3_bucket_versioning" "this" {
   }
 }
 
+# ------------------------------------------------------------------
+# CORS — the admin dashboard uploads CSVs browser-direct with presigned
+# PUT URLs (Content-Type: text/csv is not a CORS-safelisted value, so
+# the browser preflights). Without a rule the preflight fails with
+# "No 'Access-Control-Allow-Origin' header". Origins are pinned to the
+# app origin(s) via var.cors_allowed_origins — never '*'.
+# ------------------------------------------------------------------
+
+resource "aws_s3_bucket_cors_configuration" "this" {
+  bucket = aws_s3_bucket.this.id
+
+  cors_rule {
+    allowed_headers = ["*"]
+    allowed_methods = ["PUT"]
+    allowed_origins = var.cors_allowed_origins
+    max_age_seconds = 3000
+  }
+}
+
 resource "aws_s3_bucket_lifecycle_configuration" "this" {
   bucket = aws_s3_bucket.this.id
 
