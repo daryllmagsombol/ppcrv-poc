@@ -19,7 +19,7 @@ const CONTEXT_MUNI_URL = '/analytics/data/barmm-context-muni.json';
 
 // Canvas units per CSS px — keeps callout cards visually identical to the
 // HTML hover tooltip regardless of viewport width.
-const computePxScale = (containerWidth: number) => CANVAS_WIDTH / (containerWidth || 1);
+
 
 interface HoverInfo {
   name: string;
@@ -221,7 +221,7 @@ function ContextBackdrop({
 }
 
 /** Grey province names above every shape, below callouts and tooltip. */
-function ContextLabels({ contextPaths, pxScale }: Readonly<{ contextPaths: RenderedFeature[]; pxScale: number }>) {
+function ContextLabels({ contextPaths }: Readonly<{ contextPaths: RenderedFeature[] }>) {
   return (
     <>
       {contextPaths.map((f) => (
@@ -231,7 +231,7 @@ function ContextLabels({ contextPaths, pxScale }: Readonly<{ contextPaths: Rende
           y={f.ly}
           textAnchor="middle"
           dominantBaseline="central"
-          fontSize={12 * pxScale}
+          fontSize={12}
           fontWeight={600}
           fill="rgb(140 151 167)"
           className="pointer-events-none select-none"
@@ -278,12 +278,10 @@ function NationalRateLabels({
 function CalloutLayer({
   callouts,
   rates,
-  pxScale,
   shadowFilterId,
 }: Readonly<{
   callouts: CalloutLayout[];
   rates: ReadonlyMap<string, number>;
-  pxScale: number;
   shadowFilterId: string;
 }>) {
   return (
@@ -300,15 +298,15 @@ function CalloutLayer({
               y={c.y}
               width={c.w}
               height={c.h}
-              rx={8 * pxScale}
+              rx={8}
               fill="rgb(255 255 255)"
               stroke="rgb(0 0 0 / 12%)"
               filter={`url(#${shadowFilterId})`}
             />
-            <text x={c.tx} y={c.tyName} fontSize={14 * pxScale} fontWeight={700} fill="rgb(30 41 59)">
+            <text x={c.tx} y={c.tyName} fontSize={14} fontWeight={700} fill="rgb(30 41 59)">
               {c.name}
             </text>
-            <text x={c.tx} y={c.tyRate} fontSize={12 * pxScale} fill="rgb(100 116 139)">
+            <text x={c.tx} y={c.tyRate} fontSize={12} fill="rgb(100 116 139)">
               Vote Completion Rate:{' '}
               <tspan fontWeight={700} fill={hasRate ? getRateColor(rate).solid : NO_DATA_COLOR}>
                 {hasRate ? `${rate}%` : 'no data'}
@@ -414,7 +412,7 @@ export default function ChoroplethMap({
 
   const callouts = useMemo<CalloutLayout[] | null>(() => {
     if (!showRates || effectiveMode !== 'barmm' || !transform || !barmmPaths || containerWidth === 0) return null;
-    return computeCalloutLayouts({ barmmPaths, transform, containerWidth, rates: provinceRates });
+    return computeCalloutLayouts({ barmmPaths, transform, rates: provinceRates });
   }, [showRates, effectiveMode, transform, barmmPaths, containerWidth, provinceRates]);
 
   if (loadError) {
@@ -442,7 +440,6 @@ export default function ChoroplethMap({
   }
 
   const hoveredName = hover?.name ?? null;
-  const pxScale = computePxScale(containerWidth);
   const viewBoxHeight = Math.ceil(transform.height);
   const isBarmmView = effectiveMode === 'barmm';
   const tooltipFlipX = hover !== null && containerEl !== null && hover.x > containerEl.clientWidth - 210;
@@ -495,7 +492,7 @@ export default function ChoroplethMap({
           />
         ))}
 
-        {isBarmmView && contextPaths && <ContextLabels contextPaths={contextPaths} pxScale={pxScale} />}
+        {isBarmmView && contextPaths && <ContextLabels contextPaths={contextPaths} />}
 
         {showRates && !isBarmmView && (
           <NationalRateLabels paths={[...regionPaths, ...barmmPaths]} rateFor={rateFor} />
@@ -505,7 +502,6 @@ export default function ChoroplethMap({
           <CalloutLayer
             callouts={callouts}
             rates={provinceRates}
-            pxScale={pxScale}
             shadowFilterId={shadowFilterId}
           />
         )}

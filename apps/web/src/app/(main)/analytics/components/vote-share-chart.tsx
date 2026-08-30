@@ -1,20 +1,23 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  PieChart, Pie,
+  PieChart, Pie, Cell, LabelList,
 } from 'recharts';
 import { VoteShareCandidate, VoteShareResponse } from '../types';
-import { chartPalette } from '@/design-tokens';
+import { piePalette, PIE_OTHERS_COLOR } from '@/design-tokens';
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 20;
+const PIE_TOP_N = 5;
 
 type ChartType = 'bar' | 'pie';
 
 interface VoteShareChartProps {
   data: VoteShareResponse | null;
   loading: boolean;
+  /** Max candidates shown in pie chart before grouping into "Others". Default 12. */
+  pieTopN?: number;
 }
 
 interface PageItem {
@@ -38,8 +41,6 @@ function getInactivePageButtonClass(): string {
   return 'flex h-[34px] w-[34px] items-center justify-center rounded-input bg-surface text-sm font-semibold text-primary';
 }
 
-// Windowed page list: first/last page always shown, current page with one
-// neighbor on each side, "…" placeholders in between.
 function buildPageItems(current: number, total: number): PageItem[] {
   if (total <= 7) {
     return Array.from({ length: total }, (_, i) => ({ id: `page-${i + 1}`, value: i + 1 }));
@@ -102,18 +103,58 @@ function Spinner() {
 function EmptyState() {
   return (
     <div className="flex h-64 items-center justify-center text-sm text-legend">
-      Select a geography to view vote share
+      Select a location to view vote share graph
     </div>
   );
 }
 
-export default function VoteShareChart({ data, loading }: Readonly<VoteShareChartProps>) {
+const BAR_COLORS_RANKED = [
+  'rgb(30 95 180)',
+  'rgb(55 130 210)',
+  'rgb(98 178 253)',
+];
+const BAR_COLOR_DEFAULT = 'rgb(150 190 230)';
+
+function getBarColor(index: number): string {
+  if (index < BAR_COLORS_RANKED.length) return BAR_COLORS_RANKED[index];
+  return BAR_COLOR_DEFAULT;
+}
+
+export default function VoteShareChart({ data, loading, pieTopN = PIE_TOP_N }: Readonly<VoteShareChartProps>) {
   const [chartType, setChartType] = useState<ChartType>('bar');
   const [page, setPage] = useState(1);
+  const [showLabels, setShowLabels] = useState(true);
 
   useEffect(() => {
     setPage(1);
   }, [data]);
+
+  const pieData = useMemo(() => {
+    if (!data || data.candidates.length === 0) return [];
+    const sorted = [...data.candidates].sort((a, b) => b.votes - a.votes);
+    const top = sorted.slice(0, pieTopN);
+    const rest = sorted.slice(pieTopN);
+    const othersVotes = rest.reduce((sum, c) => sum + c.votes, 0);
+    const items: { name: string; votes: number; fill: string; percentage: number }[] = [];
+    top.forEach((c, i) => {
+      items.push({
+        name: c.name,
+        votes: c.votes,
+        fill: piePalette[i % piePalette.length],
+        percentage: c.percentage,
+      });
+    });
+    if (rest.length > 0 && othersVotes > 0) {
+      const totalVotes = data.candidates.reduce((s, c) => s + c.votes, 0);
+      items.push({
+        name: `Others (${rest.length})`,
+        votes: othersVotes,
+        fill: PIE_OTHERS_COLOR,
+        percentage: totalVotes > 0 ? Math.round((othersVotes / totalVotes) * 1000) / 10 : 0,
+      });
+    }
+    return items;
+  }, [data, pieTopN]);
 
   if (loading) return <Spinner />;
   if (!data || data.candidates.length === 0) return <EmptyState />;
@@ -122,30 +163,15 @@ export default function VoteShareChart({ data, loading }: Readonly<VoteShareChar
   const totalPages = Math.max(1, Math.ceil(totalCandidates / PAGE_SIZE));
   const pageStart = (page - 1) * PAGE_SIZE;
   const pageCandidates = data.candidates.slice(pageStart, pageStart + PAGE_SIZE);
-  const pieData = pageCandidates.map((candidate, index) => ({
-    ...candidate,
-    fill: chartPalette[(pageStart + index) % chartPalette.length],
-  }));
 
   return (
     <div>
-      <div className="mb-1 flex flex-wrap items-center gap-2">
-        <h3 className="text-[22px] font-bold leading-[30px] text-darkTitle">Vote Distribution</h3>
-        <span className="flex items-center gap-2 rounded-input bg-legendPillBg px-2.5 py-1">
-          <span className="h-2 w-2 rounded-full bg-legendDot" aria-hidden="true" />
-          <span className="text-xs font-semibold text-legendLabel">Contribution Score</span>
-        </span>
-      </div>
-      <p className="mb-4 text-sm text-soft">
-        {pageCandidates.length} out of {totalCandidates} positions shown
-      </p>
-
       {/* Bar / Pie segmented toggle */}
       <fieldset
-        className="mb-4 flex h-10 w-full rounded-card bg-surface p-1 sm:w-60"
+        className="mb-6 flex h-10 w-full gap-2 rounded-card bg-surface p-1"
         aria-label="Chart display"
       >
-        {(['bar', 'pie'] as const).map(type => (
+        {(['bar', 'pie'] as const).map((type) => (
           <button
             key={type}
             type="button"
@@ -158,28 +184,100 @@ export default function VoteShareChart({ data, loading }: Readonly<VoteShareChar
         ))}
       </fieldset>
 
-      <div className="h-64">
-        {chartType === 'bar' ? (
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={pageCandidates} layout="vertical" margin={{ left: 20, right: 20 }}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis type="number" tick={{ fontSize: 11 }} />
-              <YAxis
-                dataKey="name"
-                type="category"
-                width={120}
-                tick={{ fontSize: 10 }}
+      {chartType === 'bar' && (
+        <>
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-sm text-soft">
+              {pageCandidates.length === totalCandidates
+                ? 'All candidates are shown'
+                : `${pageCandidates.length} out of ${totalCandidates} candidates shown`}
+            </p>
+            <label className="flex items-center gap-2 text-sm text-soft select-none">
+              <input
+                type="checkbox"
+                checked={showLabels}
+                onChange={(e) => setShowLabels(e.target.checked)}
+                className="h-4 w-4 rounded border-border text-primary accent-primary"
               />
-              <Tooltip
-                formatter={(value, _name, props) => [
-                  `${Number(value).toLocaleString()} (${(props.payload as VoteShareCandidate).percentage}%)`,
-                  'Votes',
-                ]}
+              Show vote counts
+            </label>
+          </div>
+          <div className="h-80 [&_*]:outline-none">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={pageCandidates} layout="vertical" margin={{ left: 0, right: 20 }}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis type="number" tick={{ fontSize: 11 }} />
+                <YAxis
+                  dataKey="name"
+                  type="category"
+                  width={160}
+                  tick={{ fontSize: 10 }}
+                />
+                <Tooltip
+                  formatter={(value, _name, props) => [
+                    `${Number(value).toLocaleString()} (${(props.payload as VoteShareCandidate).percentage}%)`,
+                    'Votes',
+                  ]}
+                />
+                <Bar dataKey="votes" barSize={16} radius={[0, 4, 4, 0]}>
+                  {pageCandidates.map((_entry, index) => (
+                    <Cell key={`cell-${pageStart + index}`} fill={getBarColor(pageStart + index)} />
+                  ))}
+                  {showLabels && (
+                    <LabelList
+                      dataKey="votes"
+                      position="right"
+                      formatter={(value) => Number(value).toLocaleString()}
+                      style={{ fontSize: 11, fill: '#64748B' }}
+                    />
+                  )}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          {totalPages > 1 && (
+            <div className="mt-6 flex items-center justify-center gap-2">
+              <PageArrow
+                direction="prev"
+                disabled={page === 1}
+                onNavigate={() => setPage(prev => Math.max(1, prev - 1))}
               />
-              <Bar dataKey="votes" fill={chartPalette[0]} radius={[0, 4, 4, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        ) : (
+              {buildPageItems(page, totalPages).map(item => {
+                if (typeof item.value !== 'number') {
+                  return (
+                    <span
+                      key={item.id}
+                      className="flex h-[34px] w-[34px] items-center justify-center text-sm text-body"
+                    >
+                      …
+                    </span>
+                  );
+                }
+                const pageNumber = item.value;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setPage(pageNumber)}
+                    aria-current={pageNumber === page ? 'page' : undefined}
+                    className={pageNumber === page ? getActivePageButtonClass() : getInactivePageButtonClass()}
+                  >
+                    {pageNumber}
+                  </button>
+                );
+              })}
+              <PageArrow
+                direction="next"
+                disabled={page === totalPages}
+                onNavigate={() => setPage(prev => Math.min(totalPages, prev + 1))}
+              />
+            </div>
+          )}
+        </>
+      )}
+
+      {chartType === 'pie' && (
+        <div className="h-96 [&_*]:outline-none">
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               <Pie
@@ -188,57 +286,22 @@ export default function VoteShareChart({ data, loading }: Readonly<VoteShareChar
                 nameKey="name"
                 cx="50%"
                 cy="50%"
-                outerRadius={80}
+                outerRadius={110}
                 label={({ name, percent }) => `${name ?? ''} ${((percent ?? 0) * 100).toFixed(0)}%`}
                 labelLine={true}
-              />
+              >
+                {pieData.map((entry, index) => (
+                  <Cell key={`pie-${index}`} fill={entry.fill} />
+                ))}
+              </Pie>
               <Tooltip
                 formatter={(value, _name, props) => [
-                  `${Number(value).toLocaleString()} (${(props.payload as VoteShareCandidate).percentage}%)`,
+                  `${Number(value).toLocaleString()} (${(props.payload as { percentage: number }).percentage}%)`,
                   'Votes',
                 ]}
               />
             </PieChart>
           </ResponsiveContainer>
-        )}
-      </div>
-
-      {totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-center gap-2">
-          <PageArrow
-            direction="prev"
-            disabled={page === 1}
-            onNavigate={() => setPage(prev => Math.max(1, prev - 1))}
-          />
-          {buildPageItems(page, totalPages).map(item => {
-            if (typeof item.value !== 'number') {
-              return (
-                <span
-                  key={item.id}
-                  className="flex h-[34px] w-[34px] items-center justify-center text-sm text-body"
-                >
-                  …
-                </span>
-              );
-            }
-            const pageNumber = item.value;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setPage(pageNumber)}
-                aria-current={pageNumber === page ? 'page' : undefined}
-                className={pageNumber === page ? getActivePageButtonClass() : getInactivePageButtonClass()}
-              >
-                {pageNumber}
-              </button>
-            );
-          })}
-          <PageArrow
-            direction="next"
-            disabled={page === totalPages}
-            onNavigate={() => setPage(prev => Math.min(totalPages, prev + 1))}
-          />
         </div>
       )}
     </div>
