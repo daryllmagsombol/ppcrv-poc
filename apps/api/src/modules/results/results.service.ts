@@ -3,30 +3,13 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+
 import { ResultQueryDto } from './dto/result-query.dto';
 import { ResultsResponse, CandidateResult, ContestGroup } from './dto/results-response.dto';
 import { ContestInfo } from './dto/contest-info.dto';
+import { CATEGORY_MAP } from './category-map';
 
 const execFileAsync = promisify(execFile);
-
-const CATEGORY_MAP: Record<string, string> = {
-  '003': 'Senator',
-  '004': 'Governor',
-  '005': 'Vice Governor',
-  '006': 'Provincial Board',
-  '007': 'House of Reps',
-  '008': 'Mayor',
-  '009': 'Vice Mayor',
-  '010': 'Councilor',
-  '011': 'Party List',
-  '012': 'BARMM Party Rep',
-  '013': 'BARMM Sectoral Rep',
-  '014': 'BARMM Parliament',
-  '015': 'BARMM Sectoral Rep',
-  '016': 'BARMM Sectoral Rep',
-  '017': 'BARMM Sectoral Rep',
-  '018': 'BARMM District Rep',
-};
 
 interface ContestQueryParams {
   reg?: string;
