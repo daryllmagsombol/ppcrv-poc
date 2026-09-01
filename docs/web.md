@@ -104,7 +104,7 @@ src/app/
 │       └── hooks/use-etl-uploads.ts #   per-file upload progress state
 └── (standalone)/barmm/              # No header; six public BARMM contest pages
     ├── config.ts                    # contest code map
-    ├── dedicated-contest-page.tsx   # shared client component (30s polling)
+    ├── dedicated-contest-page.tsx   # shared client component (SSE push + polling fallback)
     └── {parliamentary-political-party, sectoral-settler-communities,
          sectoral-traditional-leaders, sectoral-ulama, sectoral-women,
          sectoral-youth}/page.tsx
@@ -129,7 +129,8 @@ export function getApiBase(): string {
 - `NEXT_PUBLIC_API_URL=http://localhost:3001` (dev) → absolute cross-origin fetch, bypassing the
   rewrite.
 
-All HTTP is browser `fetch()` — no axios.
+All HTTP is browser `fetch()` — no axios. The one non-fetch channel is SSE: the BARMM pages
+subscribe with the browser `EventSource` API (`dedicated-contest-page.tsx:163`).
 
 ### 4.2 Endpoint inventory
 
@@ -142,8 +143,9 @@ All HTTP is browser `fetch()` — no axios.
 | `POST /api/users` | `lib/api.ts:163` | include | `UserRow` |
 | `PATCH /api/users/:id/reset-password` | `lib/api.ts:172` | include | void |
 | `PATCH /api/users/:id/status` | `lib/api.ts:182` | include | void |
-| `GET /api/results?level&reg&prv&mun&brgy&vc&contest&national_only` | `results/page.tsx:68`, `dedicated-contest-page.tsx:111` | bare fetch | `ResultsData { level, filters, contests: ContestGroup[] }` (`results/page.tsx:12-25`) |
-| `GET /api/last-updated` | `results/page.tsx:49`, `analytics/page.tsx:61`, `dedicated-contest-page.tsx:135` | bare fetch | `{ updatedAt } \| null` |
+| `GET /api/results?level&reg&prv&mun&brgy&vc&contest&national_only` | `results/page.tsx:68`, `dedicated-contest-page.tsx:114` | bare fetch | `ResultsData { level, filters, contests: ContestGroup[] }` (`results/page.tsx:12-25`) |
+| `GET /api/last-updated` | `results/page.tsx:49`, `analytics/page.tsx:61`, `dedicated-contest-page.tsx:137` | bare fetch | `{ updatedAt, filename, hash, rowCount, version } \| null` |
+| `GET /api/events/results` (SSE) | `dedicated-contest-page.tsx:163` | bare fetch (EventSource) | named `results`/`ping` events |
 | `GET /api/regions`, `/api/regions/:reg/provinces[/:prv/municipalities[/:mun/barangays]]` | `results/components/selection-panel.tsx:68-145`, `validate/page.tsx` | bare fetch | `string[]` |
 | `GET /api/barangays/:brgy/voting-centers?reg&prv&mun` | `selection-panel.tsx:160` | bare fetch | `string[]` |
 | `GET /api/contests[?reg&prv&mun]` | `selection-panel.tsx:78`, `use-analytics.ts:48` | bare fetch | `{ code, name, category }[]` |
@@ -199,8 +201,10 @@ This middleware is a navigation gate only; the API's global JWT guard is the rea
 - Stale-response protection is manual: generation counters (`selection-panel.tsx:59-64`),
   `AbortController` refs (`results/page.tsx:45-46`, `validate/page.tsx:406-434`), and a
   StrictMode double-boot guard (`analytics/page.tsx:71-80`).
-- BARMM standalone pages poll results every 30 s via `setInterval`
-  (`dedicated-contest-page.tsx:146-148`).
+- BARMM standalone pages open an EventSource to `/api/events/results` and refetch results +
+  last-updated on connect (the initial current-version event) AND on each published
+  `results:changed` version (deduped by version); 30 s polling is a fallback when SSE errors or
+  no event arrives for 5 minutes (`dedicated-contest-page.tsx:163-190`).
 - QR scanning uses an explicit state machine (`compare/components/qr-scanner/state-machine.ts`)
   and a `Map<string,string>` of scanned categories held in page state (`compare/page.tsx:48`).
 

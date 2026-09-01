@@ -84,6 +84,8 @@ export default function DedicatedContestPage({
   const [useTwoColumns, setUseTwoColumns] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const lastVersionRef = useRef<number | null>(null);
+  const lastPushAtRef = useRef<number>(0);
 
   useEffect(() => {
     function evaluateColumns() {
@@ -129,29 +131,69 @@ export default function DedicatedContestPage({
     }
   }, [contestCode]);
 
+  const fetchLastUpdated = useCallback(async () => {
+    try {
+      const res = await fetch(`${API}/last-updated`);
+      if (!res.ok) return;
+      const data = (await res.json()) as { updatedAt: string } | null;
+      if (data?.updatedAt) {
+        setLastUpdated(new Date(data.updatedAt).toLocaleString());
+      }
+    } catch {
+      // Non-critical metadata; ignore fetch failures.
+    }
+  }, []);
+
   useEffect(() => {
     void fetchData();
+    void fetchLastUpdated();
 
-    void fetch(`${API}/last-updated`)
-      .then((res) =>
-        res.ok ? (res.json() as Promise<{ updatedAt: string } | null>) : null,
-      )
-      .then((data) => {
-        if (data?.updatedAt) {
-          setLastUpdated(new Date(data.updatedAt).toLocaleString());
-        }
-      })
-      .catch(() => {});
+    const startFallback = () => {
+      if (intervalRef.current) return;
+      intervalRef.current = setInterval(() => void fetchData(), 30000);
+    };
+    const stopFallback = () => {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
+    };
 
-    intervalRef.current = setInterval(() => {
-      void fetchData();
-    }, 30000);
+    const es = new EventSource(`${API}/events/results`);
+
+    es.addEventListener('results', (ev) => {
+      stopFallback();
+      lastPushAtRef.current = Date.now();
+      try {
+        const data = JSON.parse((ev as MessageEvent).data as string) as {
+          version: number | null;
+        };
+        if (data.version === null || data.version === lastVersionRef.current) return;
+        lastVersionRef.current = data.version;
+        void fetchData();
+        void fetchLastUpdated();
+      } catch {
+        // Malformed payload — rely on the safety net below.
+      }
+    });
+
+    // EventSource auto-reconnects: while down we poll, on recovery we stop.
+    es.onerror = startFallback;
+    es.onopen = stopFallback;
+
+    // Safety net for the connected-but-silent case (e.g. API has no Redis):
+    // if no push for 5 minutes, poll every 30 s again until the next event.
+    const safetyNet = setInterval(() => {
+      if (Date.now() - lastPushAtRef.current > 300000) startFallback();
+    }, 60000);
 
     return () => {
       abortRef.current?.abort();
-      if (intervalRef.current) clearInterval(intervalRef.current);
+      es.close();
+      stopFallback();
+      clearInterval(safetyNet);
     };
-  }, [fetchData]);
+  }, [fetchData, fetchLastUpdated]);
 
   return (
     <main className="min-h-screen bg-bg">
