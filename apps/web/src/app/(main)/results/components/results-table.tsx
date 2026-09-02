@@ -120,35 +120,39 @@ function ContestTable({ contest, positions }: Readonly<{ contest: ContestGroup; 
   return (
     // content-visibility skips layout/paint of off-screen tables, keeping the
     // loading re-render of large contest lists cheap.
-    <div className="mb-8 flex flex-col gap-4 [content-visibility:auto] [contain-intrinsic-size:auto_480px]">
+    <div className="flex flex-col [content-visibility:auto] [contain-intrinsic-size:auto_480px]">
       {/* Subtitle outside the card — "National - " prefix only on the national
            contest (Senator); other contests keep the header without it. */}
-      <h2 className="text-3xl font-bold text-primary">
+      <h2 className="text-[32px] font-bold text-primary mb-4 text-center md:text-left">
         {contest.category === 'Senator'
           ? `National - ${titleCase(contest.name)}`
           : titleCase(contest.name)}
       </h2>
 
-      {/* Card 1: heading + positions (Figma: "Senator Candidate List" separate card) */}
-      <div className="rounded-card border border-border bg-surface px-6 py-5 shadow-card">
-        <h3 className="text-2xl font-bold text-title">
+      <div className="mb-4 md:flex md:items-center md:justify-between">
+        <h3 className="text-[18px] font-bold text-title text-center md:text-left">
           {contest.category} Candidate List
         </h3>
-        <p className="mt-1 text-lg text-body">
+        <p className="mt-1 text-center text-[14px] text-title md:mt-0 md:text-right">
           {getShownRangeLabel(pageStartRank, pageEndRank, totalCandidates)}
         </p>
       </div>
 
-      {/* Card 2: table + pagination (separate card with gap above) */}
-      <div className="overflow-x-auto overscroll-x-contain rounded-card border border-border bg-surface shadow-card">
-        <table className="w-full min-w-[600px] lg:min-w-0">
+      {/* Table card */}
+      <div className="mb-[15px] overflow-x-auto overscroll-x-contain rounded-card border border-border bg-surface shadow-card">
+        <table className="w-full lg:min-w-0">
           <thead>
             <tr className="bg-primary text-left text-base font-medium text-surface">
-              <th className="px-4 py-4 sm:px-6">Rank</th>
-              <th className="px-4 py-4 sm:px-6">Candidate</th>
-              <th className="px-4 py-4 sm:px-6">Party</th>
-              <th className="px-4 py-4 text-right sm:px-6">Votes</th>
-              <th className="px-4 py-4 text-right sm:px-6">%</th>
+              {/* Mobile: 3 columns */}
+              <th className="px-4 py-4 text-[16px] font-medium md:hidden">Rank</th>
+              <th className="px-4 py-4 text-center text-[16px] font-medium md:hidden">Party</th>
+              <th className="px-4 py-4 text-right text-[16px] font-medium md:hidden">Votes</th>
+              {/* Web: 5 columns */}
+              <th className="hidden px-4 py-4 sm:px-6 md:table-cell">Rank</th>
+              <th className="hidden px-4 py-4 sm:px-6 md:table-cell">Candidate</th>
+              <th className="hidden px-4 py-4 sm:px-6 md:table-cell">Party</th>
+              <th className="hidden px-4 py-4 text-right sm:px-6 md:table-cell">Votes</th>
+              <th className="hidden px-4 py-4 text-right sm:px-6 md:table-cell">%</th>
             </tr>
           </thead>
           <tbody>
@@ -156,13 +160,28 @@ function ContestTable({ contest, positions }: Readonly<{ contest: ContestGroup; 
               // m8: Use unique key (code + rank + name) instead of rank-only
               <tr
                 key={`${contest.code}-${c.rank}-${c.name}`}
-                className="h-[73px] border-b border-divider even:bg-zebra"
+                className="border-b border-divider even:bg-zebra md:h-[73px]"
               >
-                <td className="px-4 text-base font-semibold tabular-nums text-body sm:px-6">{c.rank}</td>
-                <td className="px-4 text-base font-semibold text-body sm:px-6">{c.name}</td>
-                <td className="px-4 text-base font-semibold text-body sm:px-6">{c.party}</td>
-                <td className="px-4 text-right text-base font-semibold tabular-nums text-body sm:px-6">{c.votes.toLocaleString()}</td>
-                <td className="px-4 text-right text-base font-semibold tabular-nums text-body sm:px-6">{c.percentage}%</td>
+                {/* Mobile: Rank + Name side by side */}
+                <td className="px-4 py-4 text-left md:hidden">
+                  <span className="font-bold text-[16px] text-primary">{c.rank}</span>
+                  <span className="ml-2 font-bold text-[16px] text-primary">{c.name}</span>
+                </td>
+                {/* Mobile: Party center */}
+                <td className="px-4 py-4 text-center md:hidden">
+                  <span className="font-semibold text-[16px] text-body">{c.party}</span>
+                </td>
+                {/* Mobile: Votes + Percentage stacked right */}
+                <td className="px-4 py-4 text-right md:hidden">
+                  <div className="font-bold text-[16px] text-primary">{c.votes.toLocaleString()}</div>
+                  <div className="mt-1 font-semibold text-[16px] text-body">{c.percentage}%</div>
+                </td>
+                {/* Web: original 5 columns */}
+                <td className="hidden px-4 text-base font-semibold tabular-nums text-body sm:px-6 md:table-cell">{c.rank}</td>
+                <td className="hidden px-4 text-base font-semibold text-body sm:px-6 md:table-cell">{c.name}</td>
+                <td className="hidden px-4 text-base font-semibold text-body sm:px-6 md:table-cell">{c.party}</td>
+                <td className="hidden px-4 text-right text-base font-semibold tabular-nums text-body sm:px-6 md:table-cell">{c.votes.toLocaleString()}</td>
+                <td className="hidden px-4 text-right text-base font-semibold tabular-nums text-body sm:px-6 md:table-cell">{c.percentage}%</td>
               </tr>
             ))}
           </tbody>
@@ -219,9 +238,10 @@ function ContestTable({ contest, positions }: Readonly<{ contest: ContestGroup; 
           </button>
         </div>
       </div>
-      <div className="mt-2 text-right text-sm text-body">
+      <div className="mb-6 text-center text-[18px] text-title md:text-right">
         Total votes: {contest.totalVotes.toLocaleString()}
       </div>
+      <div className="border-t-[0.5px] border-border mb-6" />
     </div>
   );
 }
