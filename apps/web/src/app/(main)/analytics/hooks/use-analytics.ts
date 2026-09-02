@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { RegionStatus, ProvinceStatus, CityStatus, VoteShareResponse, GeoSelection, ContestItem } from '../types';
 
 const API_ORIGIN = process.env.NEXT_PUBLIC_API_URL || '';
@@ -38,33 +38,47 @@ export function useAnalytics() {
   const [voteShare, setVoteShare] = useState<VoteShareResponse | null>(null);
   const [voteShareLoading, setVoteShareLoading] = useState(false);
   const [contests, setContests] = useState<ContestItem[]>([]);
+  const [loadingContests, setLoadingContests] = useState(false);
   // No hardcoded code: the default is derived from the fetched contest list,
   // since seeded datasets vary (e.g. BARMM-only has no national codes).
   const [selectedContest, setSelectedContest] = useState('');
 
-  // Fetch contest list once on mount, then pick a default contest.
-  useEffect(() => {
-    let cancelled = false;
-    void fetchJson<ContestItem[]>(CONTESTS_API)
-      .then((list: ContestItem[]) => {
-        if (cancelled) return;
-        setContests(list);
-        const fallback = list.find(c => c.category === 'Senator') ?? list[0];
-        if (fallback) {
-          setSelectedContest(fallback.code);
-        } else {
-          setError('No contests available.');
-        }
-      })
-      .catch((err) => {
-        console.error('Failed to load contests', err);
-        if (!cancelled) setError('Failed to load contest list.');
+  /** Stale-response guard — incremented on every fetch so an older in-flight
+   *  response is discarded when a newer one completes first. */
+  const fetchGen = useRef(0);
+
+  /** Fetch the contest list scoped to the given geography. */
+  const fetchContests = useCallback(async (geo?: GeoSelection) => {
+    const gen = ++fetchGen.current;
+    setLoadingContests(true);
+    const params = new URLSearchParams();
+    if (geo?.region) params.set('reg', geo.region);
+    if (geo?.province) params.set('prv', geo.province);
+    if (geo?.city) params.set('mun', geo.city);
+    const url = params.toString() ? `${CONTESTS_API}?${params}` : CONTESTS_API;
+    try {
+      const list = await fetchJson<ContestItem[]>(url);
+      if (gen !== fetchGen.current) return;
+      setContests(list);
+      setSelectedContest((prev) => {
+        if (list.some((c) => c.code === prev)) return prev;
+        const fallback = list.find((c) => c.category === 'Senator') ?? list[0];
+        return fallback?.code ?? '';
       });
-    return () => {
-      cancelled = true;
-    };
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only; selectedContest intentionally read-free (always '' here)
+    } catch (err) {
+      if (gen !== fetchGen.current) return;
+      console.error('Failed to load contests', err);
+      setContests([]);
+      setSelectedContest('');
+    } finally {
+      if (gen === fetchGen.current) setLoadingContests(false);
+    }
   }, []);
+
+  // Re-fetch contests whenever the geographic scope changes.
+  useEffect(() => {
+    void fetchContests(geoSelection);
+  }, [fetchContests, geoSelection]);
 
   // --- Geography fetching ---------------------------------------------------
 
@@ -200,6 +214,7 @@ export function useAnalytics() {
     voteShare,
     voteShareLoading,
     contests,
+    loadingContests,
     selectedContest,
     selectContest,
     selectRegion,

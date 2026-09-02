@@ -249,6 +249,12 @@ export default function AnalyticsPage() {
             regionStatuses={mapRegionStatuses}
             provinceStatuses={mapProvinceStatuses}
             showRates={showRates}
+            selectedProvince={geoSelection.province ?? null}
+            onProvinceClick={(name) => {
+              setShowRates(false);
+              const region = geoSelection.region;
+              if (region) void selectProvince(region, name);
+            }}
           />
         </div>
 
@@ -313,7 +319,7 @@ export default function AnalyticsPage() {
               isDraggingSplit ? 'select-none' : ''
             }`}
           >
-            <div className="w-full shrink-0 p-4 md:p-6 md:w-[var(--split)]">
+            <div className="w-full shrink-0 overflow-y-auto p-4 md:p-6 md:w-[var(--split)]" style={{ maxHeight: 'calc(100vh - 220px)' }}>
               <h2 className="mb-3 text-2xl font-bold text-title">Explore by Location</h2>
               <GeoTree
                 regions={regionStatuses}
@@ -345,13 +351,29 @@ export default function AnalyticsPage() {
               onPointerCancel={handleSplitPointerEnd}
               onKeyDown={handleSplitKeyDown}
               onDoubleClick={() => setSplitPct(SPLIT_DEFAULT)}
-              className="group hidden w-[10px] shrink-0 cursor-col-resize touch-none items-stretch justify-center outline-none focus-visible:bg-primary/10 md:flex"
+              className="group relative hidden w-[18px] shrink-0 cursor-col-resize touch-none items-stretch justify-center outline-none focus-visible:bg-primary/10 md:flex"
             >
               <span
-                className={`h-full w-px transition-colors group-hover:bg-primary/50 ${
-                  isDraggingSplit ? 'bg-primary' : 'bg-divider'
+                className={`mx-auto h-full w-px transition-colors ${
+                  isDraggingSplit ? 'bg-primary' : 'bg-divider group-hover:bg-primary/30'
                 }`}
               />
+              <span
+                className={`absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col gap-[4px] rounded-full px-[5px] py-2 transition-colors ${
+                  isDraggingSplit
+                    ? 'bg-primary/15'
+                    : 'bg-surface ring-1 ring-divider group-hover:bg-primary/10 group-hover:ring-primary/30'
+                }`}
+              >
+                {[0, 1, 2].map((i) => (
+                  <span
+                    key={i}
+                    className={`block h-[6px] w-[3px] rounded-full transition-colors ${
+                      isDraggingSplit ? 'bg-primary' : 'bg-legend group-hover:bg-primary/50'
+                    }`}
+                  />
+                ))}
+              </span>
             </div>
 
             <div className="flex min-w-0 flex-1 flex-col border-t border-divider p-4 md:p-6 md:border-t-0">
