@@ -10,6 +10,8 @@ jest.mock('ioredis', () => {
     hgetall: jest.fn().mockResolvedValue({}),
     get: jest.fn().mockResolvedValue(null),
     set: jest.fn().mockResolvedValue('OK'),
+    subscribe: jest.fn().mockResolvedValue(undefined),
+    duplicate: jest.fn(),
   }));
 });
 
@@ -24,6 +26,8 @@ const createMockRedis = (overrides: Partial<Record<string, any>> = {}): any => (
   hgetall: jest.fn().mockResolvedValue({}),
   get: jest.fn().mockResolvedValue(null),
   set: jest.fn().mockResolvedValue('OK'),
+  subscribe: jest.fn().mockResolvedValue(undefined),
+  duplicate: jest.fn(),
   ...overrides,
 });
 
@@ -40,6 +44,17 @@ describe('RedisService', () => {
       const result = await service.isAvailable();
 
       expect(result).toBe(false);
+    });
+
+    it('subscribeToResultsChanged registers the handler and is inert without Redis', async () => {
+      delete process.env.REDIS_URL;
+      const service = new RedisService();
+      const received: Array<number | null> = [];
+      const unsub = service.subscribeToResultsChanged((v) => received.push(v));
+      await Promise.resolve();
+      await service.onModuleDestroy();
+      unsub();
+      expect(received).toEqual([]);
     });
   });
 
@@ -185,6 +200,106 @@ describe('RedisService', () => {
         (mockRedis as any).get = jest.fn().mockResolvedValue(null);
         const result = await service.getResultsVersion();
         expect(result).toBe(1);
+      });
+    });
+
+    describe('subscribeToResultsChanged', () => {
+      let mockSub: any;
+
+      beforeEach(() => {
+        mockSub = {
+          on: jest.fn(),
+          subscribe: jest.fn().mockResolvedValue(undefined),
+          quit: jest.fn().mockResolvedValue(undefined),
+        };
+        (mockRedis as any).duplicate = jest.fn().mockReturnValue(mockSub);
+      });
+
+      it('subscribes on a duplicate client and forwards parsed versions', async () => {
+        const received: Array<number | null> = [];
+        const unsub = service.subscribeToResultsChanged((v) => received.push(v));
+
+        await Promise.resolve(); // flush ensureSubscriber() chain
+        expect((mockRedis as any).duplicate).toHaveBeenCalled();
+        expect(mockSub.subscribe).toHaveBeenCalledWith('results:changed');
+
+        const messageHandler = mockSub.on.mock.calls.find(
+          (c: unknown[]) => c[0] === 'message',
+        )![1] as (channel: string, message: string) => void;
+        messageHandler('results:changed', '9');
+        expect(received).toEqual([9]);
+
+        unsub();
+        messageHandler('results:changed', '10');
+        expect(received).toEqual([9]);
+      });
+
+      it('forwards null for non-numeric payloads', async () => {
+        const received: Array<number | null> = [];
+        service.subscribeToResultsChanged((v) => received.push(v));
+        await Promise.resolve();
+
+        const messageHandler = mockSub.on.mock.calls.find(
+          (c: unknown[]) => c[0] === 'message',
+        )![1] as (channel: string, message: string) => void;
+        messageHandler('results:changed', 'not-a-number');
+        expect(received).toEqual([null]);
+      });
+
+      it('registers handler even when subscribe fails (retryable)', async () => {
+        mockSub.subscribe = jest.fn().mockRejectedValue(new Error('boom'));
+        const received: Array<number | null> = [];
+        const unsub = service.subscribeToResultsChanged((v) => received.push(v));
+        await Promise.resolve();
+        expect(received).toEqual([]); // no events delivered, no throw
+        unsub();
+      });
+
+      it('quits the subscriber client on module destroy', async () => {
+        service.subscribeToResultsChanged(() => {});
+        await Promise.resolve();
+        await service.onModuleDestroy();
+        expect(mockSub.quit).toHaveBeenCalled();
+      });
+
+      it('does not re-subscribe when quit emits end during module destroy', async () => {
+        service.subscribeToResultsChanged(() => {});
+        await Promise.resolve();
+        expect((mockRedis as any).duplicate).toHaveBeenCalledTimes(1);
+
+        const endHandler = mockSub.on.mock.calls.find(
+          (c: unknown[]) => c[0] === 'end',
+        )![1] as () => void;
+        (mockSub as any).quit = jest.fn().mockImplementation(async () => {
+          endHandler();
+        });
+
+        await service.onModuleDestroy();
+
+        expect((mockRedis as any).duplicate).toHaveBeenCalledTimes(1);
+      });
+
+      it('re-subscribes after the subscriber connection emits end', async () => {
+        const received: Array<number | null> = [];
+        service.subscribeToResultsChanged((v) => received.push(v));
+        await Promise.resolve();
+
+        expect((mockRedis as any).duplicate).toHaveBeenCalledTimes(1);
+        const endHandler = mockSub.on.mock.calls.find(
+          (c: unknown[]) => c[0] === 'end',
+        )![1] as () => void;
+        endHandler();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect((mockRedis as any).duplicate).toHaveBeenCalledTimes(2);
+        expect(mockSub.subscribe).toHaveBeenCalledWith('results:changed');
+
+        const messageHandler = mockSub.on.mock.calls.find(
+          (c: unknown[]) => c[0] === 'message',
+        )![1] as (channel: string, message: string) => void;
+        messageHandler('results:changed', '11');
+        expect(received).toEqual([11]);
       });
     });
 

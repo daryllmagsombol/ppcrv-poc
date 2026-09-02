@@ -6,6 +6,10 @@ import type { GeoStatusData, VoteShareData } from './redis.types';
 export class RedisService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RedisService.name);
   private readonly client: Redis | null = null;
+  private subscriber: Redis | null = null;
+  private subscriberPromise: Promise<void> | null = null;
+  private destroyed = false;
+  private readonly changeHandlers = new Set<(version: number | null) => void>();
 
   constructor() {
     const url = process.env.REDIS_URL;
@@ -125,6 +129,69 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return Number.parseInt(raw, 10);
   }
 
+  // --- Results change pub/sub (SSE push) ---
+
+  /**
+   * Register a handler invoked when the ETL publishes `results:changed`.
+   * Returns an unsubscribe function. Uses a dedicated duplicate connection —
+   * subscriber-mode connections cannot run GET/SET.
+   */
+  subscribeToResultsChanged(handler: (version: number | null) => void): () => void {
+    this.changeHandlers.add(handler);
+    void this.ensureSubscriber();
+    return () => {
+      this.changeHandlers.delete(handler);
+    };
+  }
+
+  private ensureSubscriber(): Promise<void> {
+    if (!this.client) return Promise.resolve();
+    if (!this.subscriberPromise) {
+      this.subscriberPromise = this.connectSubscriber().catch((err: unknown) => {
+        this.logger.warn(
+          `Redis subscriber unavailable: ${(err as Error).message} — SSE push disabled, clients fall back to polling`,
+        );
+        this.subscriberPromise = null; // allow retry on next subscriber
+      });
+    }
+    return this.subscriberPromise;
+  }
+
+  private async connectSubscriber(): Promise<void> {
+    if (!this.client) return;
+    if (this.client.status !== 'ready' && this.client.status !== 'connect') {
+      await this.client.connect();
+    }
+    const sub = this.client.duplicate();
+    sub.on('error', (err: Error) =>
+      this.logger.warn(`Redis subscriber error: ${err.message}`),
+    );
+    sub.on('message', (channel: string, message: string) => {
+      if (channel !== 'results:changed') return;
+      const parsed = Number.parseInt(message, 10);
+      const version = Number.isNaN(parsed) ? null : parsed;
+      for (const handler of this.changeHandlers) handler(version);
+    });
+    sub.on('end', () => {
+      if (this.destroyed) return;
+      if (this.subscriber !== sub) return;
+      this.subscriber = null;
+      this.subscriberPromise = null;
+      if (this.changeHandlers.size > 0) void this.ensureSubscriber();
+    });
+    try {
+      await sub.subscribe('results:changed');
+    } catch (err) {
+      try {
+        await sub.quit();
+      } catch {
+        sub.disconnect();
+      }
+      throw err;
+    }
+    this.subscriber = sub;
+  }
+
   // --- ETL dashboard (generic reads) ---
 
   async hgetallRaw(key: string): Promise<Record<string, string>> {
@@ -140,6 +207,14 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy() {
+    this.destroyed = true;
+    if (this.subscriber) {
+      try {
+        await this.subscriber.quit();
+      } catch {
+        // Subscriber already gone — ignore; the process is exiting.
+      }
+    }
     if (this.client) {
       await this.client.quit();
     }
