@@ -88,7 +88,6 @@ function BranchMessage({
     <div
       aria-live="polite"
       className="flex items-center py-1.5 text-xs italic text-legend"
-      style={{ paddingLeft: depth * 16 }}
     >
       <span className="flex h-7 w-7 shrink-0 items-center justify-center" aria-hidden="true">
         ·
@@ -141,7 +140,6 @@ function TreeNode({
         className={`group flex w-full items-center gap-1 rounded-input pr-1 transition-colors ${
           active ? 'bg-primary/10' : 'hover:bg-primary/5'
         }`}
-        style={{ paddingLeft: depth * 16 }}
       >
         {/* Toggle zone: chevron for branch nodes, spacer for leaves */}
         {hasChildren ? (
@@ -179,7 +177,7 @@ function TreeNode({
       </div>
 
       {hasChildren && expanded && (
-        <div className="border-l border-divider" style={{ marginLeft: depth * 16 + 14 }}>
+        <div className="border-l border-divider" style={{ marginLeft: 13 }}>
           {loadingChildren ? (
             <BranchMessage label={loadingLabel} depth={depth + 1} />
           ) : showEmptyBranch ? (

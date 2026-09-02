@@ -1,32 +1,16 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, OnModuleInit } from '@nestjs/common';
+import { Pool } from 'pg';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+
 import { ResultQueryDto } from './dto/result-query.dto';
 import { ResultsResponse, CandidateResult, ContestGroup } from './dto/results-response.dto';
 import { ContestInfo } from './dto/contest-info.dto';
+import { CATEGORY_MAP } from './category-map';
 
 const execFileAsync = promisify(execFile);
-
-const CATEGORY_MAP: Record<string, string> = {
-  '003': 'Senator',
-  '004': 'Governor',
-  '005': 'Vice Governor',
-  '006': 'Provincial Board',
-  '007': 'House of Reps',
-  '008': 'Mayor',
-  '009': 'Vice Mayor',
-  '010': 'Councilor',
-  '011': 'Party List',
-  '012': 'BARMM Party Rep',
-  '013': 'BARMM Sectoral Rep',
-  '014': 'BARMM Parliament',
-  '015': 'BARMM Sectoral Rep',
-  '016': 'BARMM Sectoral Rep',
-  '017': 'BARMM Sectoral Rep',
-  '018': 'BARMM District Rep',
-};
 
 interface ContestQueryParams {
   reg?: string;
@@ -53,11 +37,18 @@ function esc(val: string): string {
 const VALID_LEVELS = new Set<string>(['national', 'region', 'province', 'municipality', 'barangay', 'precinct']);
 
 @Injectable()
-export class ResultsService {
+export class ResultsService implements OnModuleInit {
+  private readonly pool: Pool;
   private readonly parquetBase: string;
   private readonly contestNames: Record<string, string> = {};
+  private readonly partyMap = new Map<string, string>();
 
   constructor() {
+    this.pool = new Pool({
+      host: process.env.PGHOST || 'localhost',
+      database: process.env.PGDATABASE || 'pprcv_local',
+      user: process.env.PGUSER || process.env.USER || 'postgres',
+    });
     // Default: resolve relative to project root (2 levels up from apps/api/)
     this.parquetBase =
       process.env.PARQUET_BASE_PATH ||
@@ -70,6 +61,19 @@ export class ResultsService {
       this.contestNames = JSON.parse(fs.readFileSync(namesPath, 'utf-8'));
     } catch {
       console.warn('contest-names.json not found, falling back to contest_code as name');
+    }
+  }
+
+  async onModuleInit() {
+    try {
+      const result = await this.pool.query('SELECT parties_code, parties_alias FROM ref_parties');
+      for (const row of result.rows) {
+        if (row.parties_alias) {
+          this.partyMap.set(row.parties_code, row.parties_alias);
+        }
+      }
+    } catch {
+      console.warn('ref_parties table not found, party codes will be displayed as-is');
     }
   }
 
@@ -117,7 +121,7 @@ export class ResultsService {
       const candidates: CandidateResult[] = contestRows.map((r, i) => ({
         rank: i + 1,
         name: r.candidate_name,
-        party: r.party_code || '',
+        party: this.partyMap.get(r.party_code) || r.party_code || '',
         votes: Number(r.votes),
         percentage: totalVotes > 0 ? Math.round((Number(r.votes) / totalVotes) * 1000) / 10 : 0,
       }));

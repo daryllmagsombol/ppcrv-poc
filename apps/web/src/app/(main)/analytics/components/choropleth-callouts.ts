@@ -18,8 +18,8 @@ export const CALLOUT_COLS: Record<string, { col: number; row: number; leader?: n
   'MAGUINDANAO DEL NORTE': { col: 9, row: 3 },
   'SPECIAL GEOGRAPHIC AREA': { col: 9, row: 5 },
   'MAGUINDANAO DEL SUR': { col: 10, row: 8 },
-  'BASILAN': { col: 5, row: 7, leader: 1.6 },
-  'TAWI-TAWI': { col: 2, row: 9, leader: 1.4 },
+  'BASILAN': { col: 5, row: 4 },
+  'TAWI-TAWI': { col: 6, row: 10 },
 };
 
 // Fixed callout card dimensions in canvas units.

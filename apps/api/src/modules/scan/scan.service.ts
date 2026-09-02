@@ -3,10 +3,12 @@ import { Pool } from 'pg';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+
 import { ScanCompareDto } from './dto/scan-compare.dto';
 import { ScanParseDto } from './dto/scan-parse.dto';
 import { ScanUploadDto } from './dto/scan-upload.dto';
 import { ComparisonResult, ContestResult, CandidateVote, Discrepancy, VcmMetadata, ParseResult } from './interfaces';
+import { CATEGORY_MAP } from '../results/category-map';
 
 /**
  * Derive a precinct's validation status from its scan_records count.
@@ -611,18 +613,7 @@ export class ScanService implements OnModuleInit {
 
   private categoryFromCode(contestCode: string): string {
     const prefix = contestCode.slice(0, 3);
-    const map: Record<string, string> = {
-      '003': 'Senator',
-      '004': 'Governor',
-      '005': 'Vice Governor',
-      '006': 'Provincial Board',
-      '007': 'House of Reps',
-      '008': 'Mayor',
-      '009': 'Vice Mayor',
-      '010': 'Councilor',
-      '011': 'Party List',
-    };
-    return map[prefix] || 'Unknown';
+    return CATEGORY_MAP[prefix] || 'Unknown';
   }
 
   /**

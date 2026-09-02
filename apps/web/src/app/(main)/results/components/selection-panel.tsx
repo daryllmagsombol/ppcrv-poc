@@ -26,8 +26,8 @@ interface ContestInfo {
 
 const CATEGORY_ORDER = [
   'All','Senator','Party List','Governor','Vice Governor','House of Reps',
-  'Provincial Board','Mayor','Vice Mayor','Councilor','BARMM Party Rep','BARMM Parliament',
-  'BARMM Sectoral Rep','BARMM District Rep',
+  'Provincial Board','Mayor','Vice Mayor','Councilor','BARMM REGIONAL PARLIAMENT',
+  'PARLIAMENTARY SECTORAL REPRESENTATIVE','LEGISLATIVE DISTRICT REPRESENTATIVE',
 ];
 
 export function SelectionPanel({ onSelectionChange }: Readonly<SelectionPanelProps>) {

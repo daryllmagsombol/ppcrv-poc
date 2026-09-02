@@ -53,10 +53,10 @@ Bootstrap: `src/main.ts` — CORS `origin: true, credentials: true`, `cookiePars
 |---|---|---|
 | `auth` | Login/logout/me, JWT-in-cookie auth, **global guards** (`APP_GUARD`: `JwtAuthGuard` then `RolesGuard`, `auth.module.ts:46-47`), Argon2 hashing, account lockout | `auth.service.ts`, `jwt-auth.guard.ts`, `password-hasher.ts` |
 | `users` | ADMIN-only user CRUD + `user_audit_log`; boot-time DDL + default-admin seed | `users.service.ts:10-104` |
-| `results` | Results + geography drill-down + contests, from DuckDB-over-Parquet with Redis caching (24h TTL + in-flight dedup) | `results.service.ts`, `results-cache.service.ts` |
+| `results` | Results + geography drill-down + contests, from DuckDB-over-Parquet with Redis caching (24h TTL + in-flight dedup); SSE push channel for result changes | `results.service.ts`, `results-cache.service.ts`, `events.controller.ts` |
 | `scan` | QR-scan pipeline: parse, compare vs Parquet results, upload records, per-precinct status/records | `scan.service.ts` |
 | `analytics` | Geography reporting status + vote share — Redis-first (ETL-seeded), DuckDB fallback | `analytics.service.ts` |
-| `redis` | `@Global()` `RedisService` wrapping ioredis; graceful no-op when `REDIS_URL` unset | `redis.service.ts:10-28` |
+| `redis` | `@Global()` `RedisService` wrapping ioredis; graceful no-op when `REDIS_URL` unset; duplicate subscriber connection for `results:changed` pub/sub (`subscribeToResultsChanged`, `redis.service.ts:138-176`) | `redis.service.ts:10-28` |
 | `precinct` | Paginated precinct list from `ref_precincts` with derived validation status | `precinct.service.ts:28-34` |
 | `parse-history` | ETL run history from the `parse_history` Postgres table | `parse-history.service.ts` |
 | `etl` | Admin ETL dashboard: presigned S3 uploads, manual run trigger (Lambda invoke), run status from Redis+ECS | `etl.service.ts`, `etl.types.ts` |
@@ -150,6 +150,10 @@ show its local-mode banner.
 | GET | `/api/last-updated` | `@Public()` | `{ updatedAt, filename, hash, rowCount, version } \| null` |
 | GET | `/api/parse-history?limit=` | `@Roles(ADMIN)` | `ParseRecord[]` (default 20) |
 | GET | `/healthz` | `@Public()` | `{ status: 'ok' }` |
+| GET | `/api/events/results` | `@Public()` | SSE stream — named `results` events (`data: {"version":<n>}`, initial + on every ETL publish) and 25 s `ping` heartbeats; source: Redis pub/sub `results:changed` (`events.controller.ts`) |
+
+> This endpoint is public with no per-IP concurrency cap; abuse would exhaust ALB/API sockets
+> (a 503 connection cap is a deferred follow-up — clients fall back to polling on any failure).
 
 ## 5. Consumers
 
@@ -168,7 +172,8 @@ consumers:
 | `/api/results`, geography drill-down, `/api/contests` | `results/page.tsx`, `results/components/selection-panel.tsx`, `validate/page.tsx` |
 | `/api/precincts` | `validate/page.tsx` |
 | `/api/analytics/*` | `analytics/hooks/use-analytics.ts:75-131` |
-| `/api/last-updated` | `results/page.tsx:61` |
+| `/api/last-updated` | `results/page.tsx:49` |
+| `/api/events/results` | `dedicated-contest-page.tsx` (EventSource, 30 s polling fallback) |
 | `/api/etl/*` (capabilities, upload-url, run, status) + `/api/parse-history` | `apps/web/src/app/(main)/etl-dashboard/page.tsx` via `lib/api.ts:254-280`; uploads then PUT directly to S3 with the presigned URL (`apps/web/src/lib/s3-upload.ts`) |
 
 Not consumed by web: `/api/scan/history`, `/api/scan/precinct-status/:id`,
@@ -188,9 +193,11 @@ tables, and shared Redis keys**:
    `analytics.service.ts:74`; `scan.service.ts:582`.
 2. **Redis keys.** The ETL's final phase runs `apps/api/scripts/seed-redis.ts` (vendored into the
    ETL image, `apps/etl/Dockerfile:34`), which writes `analytics:geo:*` and vote-share keys and
-   `INCR results:version` (`seed-redis.ts:459-461`). The API reads these
+   `INCR results:version` (`seed-redis.ts:459-461`), then `PUBLISH results:changed <version>` on
+   Redis pub/sub (`seed-redis.ts:463-466`). The API reads these
    (`analytics.service.ts:183-224`) and version-keys its results cache off `results:version`
-   (`results-cache.service.ts:26-28`).
+   (`results-cache.service.ts:26-28`); the SSE endpoint `GET /api/events/results`
+   (`events.controller.ts:20`) forwards each `results:changed` publish to connected browsers.
 3. **Postgres.** The ETL's `scripts/load_ref_data.py` creates/loads `ref_parties`, `ref_contests`,
    `ref_precincts`, `ref_candidates`; the API reads `ref_precincts`
    (`scan.service.ts:143-147,325-329,558-562`; `precinct.service.ts:28-34`) and `ref_candidates`
@@ -311,6 +318,7 @@ in a transaction that ROLLBACKs (e.g. `auth.service.spec.ts:55-82`). See root `A
   Hive-partitioned Parquet at `PARQUET_BASE_PATH/{level}/contest_code=…/*.parquet` queried via the
   DuckDB CLI (`results.service.ts`, `scan.service.ts`); (b) Postgres tables `ref_precincts`,
   `ref_candidates`, `ref_contests`, `ref_parties`, `parse_history` created/loaded by ETL scripts;
-  (c) Redis keys `analytics:geo:*`, vote-share keys, and `results:version` written by
-  `apps/api/scripts/seed-redis.ts` (executed by the ETL as its final phase), which invalidates the
-  results cache.
+   (c) Redis keys `analytics:geo:*`, vote-share keys, and `results:version` written by
+   `apps/api/scripts/seed-redis.ts` (executed by the ETL as its final phase), which invalidates the
+   results cache; each run also publishes `results:changed <version>`, which the API's SSE
+   endpoint `GET /api/events/results` pushes to connected browsers.
