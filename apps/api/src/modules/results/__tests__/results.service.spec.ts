@@ -1,8 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException } from '@nestjs/common';
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+
 import { ResultsService } from '../results.service';
 
 describe('ResultsService', () => {
@@ -94,29 +95,39 @@ describe('ResultsService', () => {
       expect(result).toBe('Party List');
     });
 
-    it('should return BARMM Sectoral Rep for code 013', () => {
+    it('should return BARMM REGIONAL PARLIAMENT for code 012', () => {
+      const result = (service as any).categoryFromCode('01295000');
+      expect(result).toBe('BARMM REGIONAL PARLIAMENT');
+    });
+
+    it('should return PARLIAMENTARY SECTORAL REPRESENTATIVE for code 013', () => {
       const result = (service as any).categoryFromCode('01395000');
-      expect(result).toBe('BARMM Sectoral Rep');
+      expect(result).toBe('PARLIAMENTARY SECTORAL REPRESENTATIVE');
     });
 
-    it('should return BARMM Sectoral Rep for code 015', () => {
+    it('should return PARLIAMENTARY SECTORAL REPRESENTATIVE for code 014', () => {
+      const result = (service as any).categoryFromCode('01495000');
+      expect(result).toBe('PARLIAMENTARY SECTORAL REPRESENTATIVE');
+    });
+
+    it('should return PARLIAMENTARY SECTORAL REPRESENTATIVE for code 015', () => {
       const result = (service as any).categoryFromCode('01595000');
-      expect(result).toBe('BARMM Sectoral Rep');
+      expect(result).toBe('PARLIAMENTARY SECTORAL REPRESENTATIVE');
     });
 
-    it('should return BARMM Sectoral Rep for code 016', () => {
+    it('should return PARLIAMENTARY SECTORAL REPRESENTATIVE for code 016', () => {
       const result = (service as any).categoryFromCode('01695000');
-      expect(result).toBe('BARMM Sectoral Rep');
+      expect(result).toBe('PARLIAMENTARY SECTORAL REPRESENTATIVE');
     });
 
-    it('should return BARMM Sectoral Rep for code 017', () => {
+    it('should return PARLIAMENTARY SECTORAL REPRESENTATIVE for code 017', () => {
       const result = (service as any).categoryFromCode('01795000');
-      expect(result).toBe('BARMM Sectoral Rep');
+      expect(result).toBe('PARLIAMENTARY SECTORAL REPRESENTATIVE');
     });
 
-    it('should return BARMM District Rep for code 018', () => {
+    it('should return LEGISLATIVE DISTRICT REPRESENTATIVE for code 018', () => {
       const result = (service as any).categoryFromCode('01807001');
-      expect(result).toBe('BARMM District Rep');
+      expect(result).toBe('LEGISLATIVE DISTRICT REPRESENTATIVE');
     });
   });
 

@@ -278,7 +278,7 @@ describe('ScanService (unit — mocks)', () => {
       process.env.CONTEST_NAMES_PATH = '/nonexistent/contest-names.json';
       const svc: any = new ScanService();
       expect(svc.contestNames).toEqual({});
-      expect((svc as any).resolveContestName('01295000')).toBe('Unknown');
+      expect((svc as any).resolveContestName('01295000')).toBe('BARMM REGIONAL PARLIAMENT');
     });
   });
 
