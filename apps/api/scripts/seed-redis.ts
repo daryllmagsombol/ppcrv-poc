@@ -460,15 +460,17 @@ async function main() {
     const newVersion = await redis.incr('results:version');
     console.log(`Results cache version bumped to ${newVersion}`);
 
+    // Insert parse history record if CSV_PATH is provided. Done BEFORE the
+    // publish below so push-triggered /api/last-updated fetches already see
+    // this run's timestamp.
+    if (CSV_PATH && fs.existsSync(CSV_PATH)) {
+      await insertParseHistory(newVersion);
+    }
+
     // Notify connected SSE clients (EventsController) that results changed.
     // Awaited so the publish completes before quit() in the finally block.
     await redis.publish('results:changed', String(newVersion));
     console.log(`Published results:changed ${newVersion}`);
-
-    // Insert parse history record if CSV_PATH is provided
-    if (CSV_PATH && fs.existsSync(CSV_PATH)) {
-      await insertParseHistory(newVersion);
-    }
   } finally {
     await redis.quit();
     if (db) {

@@ -104,7 +104,7 @@ export default function DedicatedContestPage({
     return () => window.removeEventListener('resize', evaluateColumns);
   }, [contest?.candidates.length]);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (opts?: { force?: boolean }) => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -112,6 +112,7 @@ export default function DedicatedContestPage({
     try {
       const res = await fetch(`${API}/results?level=national`, {
         signal: controller.signal,
+        cache: opts?.force ? 'reload' : 'default',
       });
       if (!res.ok) throw new Error(`API error: ${res.status}`);
       const data: ResultsData = await res.json();
@@ -131,9 +132,11 @@ export default function DedicatedContestPage({
     }
   }, [contestCode]);
 
-  const fetchLastUpdated = useCallback(async () => {
+  const fetchLastUpdated = useCallback(async (opts?: { force?: boolean }) => {
     try {
-      const res = await fetch(`${API}/last-updated`);
+      const res = await fetch(`${API}/last-updated`, {
+        cache: opts?.force ? 'reload' : 'default',
+      });
       if (!res.ok) return;
       const data = (await res.json()) as { updatedAt: string } | null;
       if (data?.updatedAt) {
@@ -170,8 +173,10 @@ export default function DedicatedContestPage({
         };
         if (data.version === null || data.version === lastVersionRef.current) return;
         lastVersionRef.current = data.version;
-        void fetchData();
-        void fetchLastUpdated();
+        // force: bypass the HTTP cache so a push always yields a full 200 —
+        // a conditional revalidation (304) would keep showing the previous run.
+        void fetchData({ force: true });
+        void fetchLastUpdated({ force: true });
       } catch {
         // Malformed payload — rely on the safety net below.
       }
