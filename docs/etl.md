@@ -80,11 +80,14 @@ BARMM format additionally LEFT JOINs candidates on padded contest+candidate code
    prv_name, mun_name, brgy_name, pollplace, clustered_prec, registered_voters), `ref_candidates`
    (with `position` from results.csv `TOTALIZATION_ORDER`) — `scripts/load_ref_data.py:44-75,109-152`.
 3. **Redis** — analytics keys + `results:version` bump, written by the bundled
-   `apps/api/scripts/seed-redis.ts` (`run_etl_job.py:157-159`; `seed-redis.ts:459-461`). After the
-   `INCR results:version` the seed script also `PUBLISH results:changed <version>` on Redis
-   pub/sub (`seed-redis.ts:463-466`), which the API's SSE endpoint forwards to connected browsers.
+   `apps/api/scripts/seed-redis.ts` (`run_etl_job.py:157-159`; `seed-redis.ts:459-461`).
 4. **`parse_history`** Postgres table — filename, sha256, row count, etl_version
-   (`seed-redis.ts:393-427`), which the API surfaces as `/api/last-updated`.
+   (`seed-redis.ts:393-427`), which the API surfaces as `/api/last-updated`. A new row
+   (fresh `parsed_at`) is inserted on every successful seed, even for an identical CSV.
+5. **Pub/Sub notify** — last, after the `parse_history` insert, the seed script
+   `PUBLISH results:changed <version>` on Redis pub/sub (`seed-redis.ts`), which the API's
+   SSE endpoint forwards to connected browsers. Publishing last guarantees push-triggered
+   `/api/last-updated` fetches already see the new run's timestamp.
 
 ## 4. Pipeline / Job Structure
 
