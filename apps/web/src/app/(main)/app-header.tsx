@@ -118,27 +118,6 @@ function LogoutIcon() {
   );
 }
 
-// 24×24 login glyph (1.5px stroke). Inherits color from the button text.
-function LoginIcon() {
-  return (
-    <svg
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
-      fill="none"
-      aria-hidden="true"
-      className="stroke-current"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M8.8999 7.56C9.2099 3.96 11.0599 2.49 15.1099 2.49H15.2399C19.7099 2.49 21.4999 4.28 21.4999 8.75V15.27C21.4999 19.74 19.7099 21.53 15.2399 21.53H15.1099C11.0899 21.53 9.2399 20.08 8.9099 16.54" />
-      <path d="M2 12H14.88" />
-      <path d="M12.6499 8.65L15.9999 12L12.6499 15.35" />
-    </svg>
-  );
-}
-
 function RoleChip({ user }: Readonly<{ user: SafeUser }>) {
   return (
     <div className="flex items-center gap-1">
@@ -163,21 +142,9 @@ function LogoutButton({ onClick }: Readonly<{ onClick: () => void }>) {
   );
 }
 
-// Guest CTA: same button treatment as Logout.
-function LoginLink() {
-  return (
-    <Link
-      href="/login"
-      className="flex h-10 w-full md:w-[93px] items-center justify-center px-1.5 py-3 gap-1 rounded-card border-2 border-primary bg-primary text-sm font-semibold text-white hover:opacity-90"
-    >
-      <LoginIcon />
-      Login
-    </Link>
-  );
-}
-
 // Right zone: role chip + CTA. Renders nothing while the user state is
-// loading (`undefined`) and shows Login once the session is known to be absent.
+// loading (`undefined`) or absent — login is reached via the /login URL
+// directly (and via the post-logout redirect), not a header button.
 function AuthControls({
   user,
   onLogout,
@@ -194,9 +161,6 @@ function AuthControls({
       <LogoutButton onClick={onLogout} />
       </>
     );
-  }
-  if (user === null) {
-    return <LoginLink />;
   }
   return null;
 }
