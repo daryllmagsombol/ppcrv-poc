@@ -1127,6 +1127,27 @@ describe('ScanService (unit — mocks)', () => {
     });
   });
 
+  describe('upload discrepancy persistence', () => {
+    it('calls updateForPrecinct with the compare results after insert', async () => {
+      mockQuery
+        .mockResolvedValueOnce({ rows: [{ count: '0' }], rowCount: 1, command: '', oid: 0, fields: [] })
+        .mockResolvedValueOnce({ rows: [{ id: 42 }], rowCount: 1, command: '', oid: 0, fields: [] });
+
+      const updateForPrecinct = jest.fn().mockResolvedValue(undefined);
+      const svc = new ScanService({ updateForPrecinct } as any);
+      await svc.upload({
+        precinct_id: '01010001',
+        qr_parsed: [{ contest_code: '00000001', contest_name: 'T', category: 'C', candidates: [] }],
+        db_results: [{ contest_code: '00000001', contest_name: 'T', category: 'C', candidates: [] }],
+        has_discrepancy: true,
+      } as any);
+
+      expect(updateForPrecinct).toHaveBeenCalledWith('01010001', [
+        { contest_code: '00000001', contest_name: 'T', category: 'C', candidates: [] },
+      ]);
+    });
+  });
+
   describe('getHistory', () => {
     it('returns array of scan records', async () => {
       const svc = makeScanService();
@@ -1184,6 +1205,17 @@ describe('ScanService (unit — mocks)', () => {
   });
 
   describe('getPrecinctRecords', () => {
+    const GEO_ROWS = [
+      { reg_name: 'NCR', prv_name: 'MANILA', mun_name: 'MANILA', brgy_name: 'BRGY1' },
+    ];
+
+    /** Mock the live parquet lookup inside getPrecinctRecords:
+        queryPrecinctResults re-queries ref_precincts, then runs duckdb. */
+    function mockParquet(rows: unknown[]): void {
+      mockQuery.mockResolvedValueOnce({ rows: GEO_ROWS, rowCount: 1 });
+      mockExecFileSync.mockReturnValueOnce(JSON.stringify(rows));
+    }
+
     it('throws NotFoundException when precinct not found', async () => {
       const svc = makeScanService();
       mockQuery.mockResolvedValueOnce({ rows: [], rowCount: 0 });
@@ -1195,16 +1227,54 @@ describe('ScanService (unit — mocks)', () => {
       const svc = makeScanService();
       mockQuery
         .mockResolvedValueOnce({
-          rows: [{ reg_name: 'NCR', prv_name: 'MANILA', mun_name: 'MANILA', brgy_name: 'BRGY1' }],
+          rows: GEO_ROWS,
           rowCount: 1,
         })
         .mockResolvedValueOnce({ rows: [] });
+      mockParquet([
+        { contest_code: '00399000', candidate_name: 'ALPHA', party_code: 'IND', votes: 5 },
+      ]);
 
       const result = await svc.getPrecinctRecords('01010001');
 
       expect(result.precinct_id).toBe('01010001');
       expect(result.region).toBe('NCR');
       expect(result.scan_records).toEqual([]);
+      expect(result.db_results).toEqual([
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [{ candidate: 'ALPHA', party: 'IND', votes: 5 }],
+        },
+      ]);
+    });
+
+    it('returns db_results null when parquet has no rows for the precinct', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({ rows: GEO_ROWS, rowCount: 1 })
+        .mockResolvedValueOnce({ rows: [] });
+      mockParquet([]);
+
+      const result = await svc.getPrecinctRecords('01010001');
+
+      expect(result.db_results).toBeNull();
+    });
+
+    it('returns db_results null when the parquet query fails', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({ rows: GEO_ROWS, rowCount: 1 })
+        .mockResolvedValueOnce({ rows: [] });
+      mockQuery.mockResolvedValueOnce({ rows: GEO_ROWS, rowCount: 1 });
+      mockExecFileSync.mockImplementationOnce(() => {
+        throw new Error('duckdb not found');
+      });
+
+      const result = await svc.getPrecinctRecords('01010001');
+
+      expect(result.db_results).toBeNull();
     });
 
     it('returns scan_records with discrepancy details', async () => {
@@ -1214,7 +1284,7 @@ describe('ScanService (unit — mocks)', () => {
       ];
       mockQuery
         .mockResolvedValueOnce({
-          rows: [{ reg_name: 'NCR', prv_name: 'MANILA', mun_name: 'MANILA', brgy_name: 'BRGY1' }],
+          rows: GEO_ROWS,
           rowCount: 1,
         })
         .mockResolvedValueOnce({
@@ -1228,6 +1298,7 @@ describe('ScanService (unit — mocks)', () => {
             },
           ],
         });
+      mockParquet([]);
 
       const result = await svc.getPrecinctRecords('01010001');
 
@@ -1256,6 +1327,7 @@ describe('ScanService (unit — mocks)', () => {
             },
           ],
         });
+      mockParquet([]);
 
       const result = await svc.getPrecinctRecords('01010001');
 
@@ -1271,7 +1343,7 @@ describe('ScanService (unit — mocks)', () => {
       ];
       mockQuery
         .mockResolvedValueOnce({
-          rows: [{ reg_name: 'NCR', prv_name: 'MANILA', mun_name: 'MANILA', brgy_name: 'BRGY1' }],
+          rows: GEO_ROWS,
           rowCount: 1,
         })
         .mockResolvedValueOnce({
@@ -1290,6 +1362,9 @@ describe('ScanService (unit — mocks)', () => {
             },
           ],
         });
+      mockParquet([
+        { contest_code: '00399000', candidate_name: 'ALPHA', party_code: '', votes: 90 },
+      ]);
 
       const result = await svc.getPrecinctRecords('01010001');
 
@@ -1299,13 +1374,21 @@ describe('ScanService (unit — mocks)', () => {
       expect(record.result_hash).toBe('HASH2');
       expect(record.registered_voters).toBe(922);
       expect(record.ballots_counted).toBe(300);
+      expect(result.db_results).toEqual([
+        {
+          contest_code: '00399000',
+          contest_name: 'Senator',
+          category: 'Senator',
+          candidates: [{ candidate: 'ALPHA', party: '', votes: 90 }],
+        },
+      ]);
     });
 
     it('returns multiple scan records ordered by scanned_at DESC', async () => {
       const svc = makeScanService();
       mockQuery
         .mockResolvedValueOnce({
-          rows: [{ reg_name: 'NCR', prv_name: 'MANILA', mun_name: 'MANILA', brgy_name: 'BRGY1' }],
+          rows: GEO_ROWS,
           rowCount: 1,
         })
         .mockResolvedValueOnce({
@@ -1314,6 +1397,7 @@ describe('ScanService (unit — mocks)', () => {
             { id: 1, scanned_by: 'volunteer1', scanned_at: '2025-05-01T00:00:00.000Z', has_discrepancy: true, discrepancy_details: [] },
           ],
         });
+      mockParquet([]);
 
       const result = await svc.getPrecinctRecords('01010001');
 

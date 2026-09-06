@@ -24,6 +24,10 @@ interface PrecinctRow {
   clustered_prec: string;
   registered_voters: number;
   validation_status: string;
+  scan_count?: number;
+  has_electronic?: boolean;
+  transmission_status?: string;
+  discrepancy?: string;
 }
 
 interface PrecinctData {
@@ -40,9 +44,9 @@ interface PrecinctData {
 
 // Status label shown in the table and mobile cards.
 function getStatusText(status: string): string {
-  if (status === 'Yes') return 'Validated';
+  if (status === 'Yes') return 'Complete';
   if (status === 'Partial') return 'Partial';
-  return 'Not Validated';
+  return 'None';
 }
 
 // Plain text color for the table Status cell (design: badge-free text).
@@ -57,6 +61,30 @@ function getStatusPillClass(status: string): string {
   if (status === 'Yes') return 'bg-green-100 text-green-700';
   if (status === 'Partial') return 'bg-amber-100 text-amber-700';
   return 'bg-red-100 text-alert';
+}
+
+function getTransmissionText(value: string): string {
+  return value === 'Complete' ? 'Complete' : 'No Data';
+}
+
+function getTransmissionTextClass(value: string): string {
+  return value === 'Complete' ? 'text-green-700' : 'text-body';
+}
+
+function getTransmissionPillClass(value: string): string {
+  return value === 'Complete' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-body';
+}
+
+function getDiscrepancyTextClass(value: string): string {
+  if (value === 'Yes') return 'text-alert';
+  if (value === 'No') return 'text-green-700';
+  return 'text-body';
+}
+
+function getDiscrepancyPillClass(value: string): string {
+  if (value === 'Yes') return 'bg-red-100 text-alert';
+  if (value === 'No') return 'bg-green-100 text-green-700';
+  return 'bg-gray-100 text-body';
 }
 
 type PageItem = { type: 'page'; page: number } | { type: 'ellipsis'; key: string };
@@ -223,6 +251,77 @@ function FilterInput({
 }
 
 /* ------------------------------------------------------------------ */
+/* Multi-select status buttons — union filter, ALL when empty           */
+/* ------------------------------------------------------------------ */
+
+const STATUS_OPTIONS = [
+  { value: 'PARTIAL', label: 'PARTIAL SCANNED' },
+  { value: 'COMPLETE', label: 'COMPLETE SCANNED' },
+  { value: 'WITH_ELECTRONIC', label: 'WITH ELECTRONIC DATA' },
+  { value: 'NO_ELECTRONIC', label: 'NO ELECTRONIC DATA' },
+  { value: 'NO_DATA', label: 'NO DATA' },
+];
+
+const DISCREPANCY_OPTIONS = [
+  { value: 'YES', label: 'YES' },
+  { value: 'NO', label: 'NO' },
+];
+
+function getElectronicCounterpart(value: string): string | null {
+  if (value === 'WITH_ELECTRONIC') return 'NO_ELECTRONIC';
+  if (value === 'NO_ELECTRONIC') return 'WITH_ELECTRONIC';
+  return null;
+}
+
+interface FilterButtonGroupProps {
+  selected: string[];
+  onToggle: (value: string) => void;
+  onClear: () => void;
+  options: { value: string; label: string }[];
+  ariaLabel: string;
+}
+
+function FilterButtonGroup({
+  selected,
+  onToggle,
+  onClear,
+  options,
+  ariaLabel,
+}: Readonly<FilterButtonGroupProps>) {
+  const allActive = selected.length === 0;
+  const activeClasses =
+    'h-10 rounded-input border-2 border-primary bg-primary px-4 text-sm font-semibold text-surface';
+  const inactiveClasses =
+    'h-10 rounded-input border-[0.5px] border-border bg-surface px-4 text-sm font-medium text-body hover:bg-zebra';
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label={ariaLabel}>
+      <button
+        type="button"
+        aria-pressed={allActive}
+        onClick={onClear}
+        className={allActive ? activeClasses : inactiveClasses}
+      >
+        ALL
+      </button>
+      {options.map(option => {
+        const active = selected.includes(option.value);
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onToggle(option.value)}
+            className={active ? activeClasses : inactiveClasses}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Mobile precinct card (rendered below md instead of the table)        */
 /* ------------------------------------------------------------------ */
 
@@ -236,6 +335,15 @@ function PrecinctCard({ row }: Readonly<{ row: PrecinctRow }>) {
         </span>
       </div>
       <p className="mt-1 text-2xl font-bold text-fieldValue">{row.acm_id}</p>
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        <span className={`rounded-xl px-3 py-1 text-xs font-semibold ${getTransmissionPillClass(row.transmission_status || 'No Data')}`}>
+          Transmission: {getTransmissionText(row.transmission_status || 'No Data')}
+        </span>
+        <span className={`rounded-xl px-3 py-1 text-xs font-semibold ${getDiscrepancyPillClass(row.discrepancy || 'No Data')}`}>
+          Discrepancy: {row.discrepancy || 'No Data'}
+        </span>
+      </div>
 
       <div className="my-4 border-t-[0.5px] border-divider" />
 
@@ -337,7 +445,8 @@ export default function ValidatePage() {
   const [selectedProvince, setSelectedProvince] = useState('');
   const [selectedMunicipality, setSelectedMunicipality] = useState('');
   const [selectedBarangay, setSelectedBarangay] = useState('');
-  const [validatedFilter, setValidatedFilter] = useState('');
+  const [statusFilters, setStatusFilters] = useState<string[]>([]);
+  const [discrepancyFilter, setDiscrepancyFilter] = useState('');
 
   // Precinct Id search — debounced so typing doesn't fire a request per key
   const [precinctSearchInput, setPrecinctSearchInput] = useState('');
@@ -355,6 +464,20 @@ export default function ValidatePage() {
   const [page, setPage] = useState(1);
   const abortRef = useRef<AbortController | null>(null);
   const geoGen = useRef(0);
+
+  const toggleStatusFilter = (value: string) => {
+    const electronicCounterpart = getElectronicCounterpart(value);
+    setStatusFilters(prev => {
+      if (prev.includes(value)) return prev.filter(v => v !== value);
+      if (value === 'NO_DATA') return ['NO_DATA'];
+      return [...prev.filter(v => v !== 'NO_DATA' && v !== electronicCounterpart), value];
+    });
+    if (value === 'NO_DATA') setDiscrepancyFilter('');
+  };
+
+  const toggleDiscrepancyFilter = (value: string) => {
+    setDiscrepancyFilter(prev => (prev === value ? '' : value));
+  };
 
   useEffect(() => {
     setLoading(prev => ({ ...prev, regions: true }));
@@ -401,7 +524,7 @@ export default function ValidatePage() {
 
   useEffect(() => {
     setPage(1);
-  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, validatedFilter, precinctSearch]);
+  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, statusFilters, discrepancyFilter, precinctSearch]);
 
   const fetchPrecincts = useCallback(async (currentPage: number) => {
     abortRef.current?.abort();
@@ -416,7 +539,8 @@ export default function ValidatePage() {
       if (selectedProvince) params.set('prv', selectedProvince);
       if (selectedMunicipality) params.set('mun', selectedMunicipality);
       if (selectedBarangay) params.set('brgy', selectedBarangay);
-      if (validatedFilter) params.set('validation_status', validatedFilter);
+      if (statusFilters.length > 0) params.set('validation_status', statusFilters.join(','));
+      if (discrepancyFilter) params.set('discrepancy', discrepancyFilter);
       params.set('page', String(currentPage));
       params.set('limit', '50');
 
@@ -431,7 +555,7 @@ export default function ValidatePage() {
     } finally {
       if (!controller.signal.aborted) setLoadingData(false);
     }
-  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, validatedFilter, precinctSearch]);
+  }, [selectedRegion, selectedProvince, selectedMunicipality, selectedBarangay, statusFilters, discrepancyFilter, precinctSearch]);
 
   useEffect(() => {
     void fetchPrecincts(page);
@@ -522,17 +646,24 @@ export default function ValidatePage() {
           <div className="mt-5 border-t-[0.5px] border-border pt-5">
             <h2 className="text-2xl font-bold text-title">Validation Status</h2>
             <div className="mt-4">
-              <FilterSelect
-                id="status-select"
+              <FilterButtonGroup
+                selected={statusFilters}
+                onToggle={toggleStatusFilter}
+                onClear={() => setStatusFilters([])}
+                options={STATUS_OPTIONS}
                 ariaLabel="Validation Status"
-                value={validatedFilter}
-                onChange={setValidatedFilter}
-                placeholder="Select validation status"
-              >
-                <option value="No">Not Validated</option>
-                <option value="Partial">Partial</option>
-                <option value="Yes">Validated</option>
-              </FilterSelect>
+              />
+            </div>
+
+            <div className="mt-4">
+              <p className="mb-2 text-base font-semibold text-body">Discrepancy</p>
+              <FilterButtonGroup
+                selected={discrepancyFilter ? [discrepancyFilter] : []}
+                onToggle={toggleDiscrepancyFilter}
+                onClear={() => setDiscrepancyFilter('')}
+                options={DISCREPANCY_OPTIONS}
+                ariaLabel="Discrepancy"
+              />
             </div>
 
             <button
@@ -583,10 +714,10 @@ export default function ValidatePage() {
               {data.rows.map(row => <PrecinctCard key={row.acm_id} row={row} />)}
             </div>
 
-            {/* 8-column table — md and up */}
+            {/* 10-column table — md and up */}
             <div className="hidden overflow-x-auto md:block">
               <div className="overflow-hidden rounded-card border-[0.5px] border-border bg-surface shadow-card">
-                <table className="w-full min-w-[960px] xl:min-w-0">
+                <table className="w-full min-w-[1120px] xl:min-w-0">
                   <thead>
                     <tr className="bg-primary text-left text-base font-medium text-surface">
                       <th className="px-4 py-4">Precinct ID</th>
@@ -596,7 +727,9 @@ export default function ValidatePage() {
                       <th className="px-4 py-4">Barangay</th>
                       <th className="px-4 py-4">Clustered Precinct</th>
                       <th className="px-4 py-4 text-right">Registered Voters</th>
-                      <th className="px-4 py-4 text-right">Status</th>
+                      <th className="px-4 py-4 text-right">Scan Status</th>
+                      <th className="px-4 py-4 text-right">Transmission Status</th>
+                      <th className="px-4 py-4 text-right">Discrepancy</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -626,6 +759,12 @@ export default function ValidatePage() {
                         </td>
                         <td className={`px-4 py-4 text-right text-base font-semibold ${getStatusTextClass(row.validation_status)}`}>
                           {getStatusText(row.validation_status)}
+                        </td>
+                        <td className={`px-4 py-4 text-right text-base font-semibold ${getTransmissionTextClass(row.transmission_status || 'No Data')}`}>
+                          {getTransmissionText(row.transmission_status || 'No Data')}
+                        </td>
+                        <td className={`px-4 py-4 text-right text-base font-semibold ${getDiscrepancyTextClass(row.discrepancy || 'No Data')}`}>
+                          {row.discrepancy || 'No Data'}
                         </td>
                       </tr>
                     ))}

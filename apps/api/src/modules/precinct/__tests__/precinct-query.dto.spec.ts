@@ -16,10 +16,19 @@ describe('PrecinctQueryDto', () => {
       mun: 'MANILA',
       brgy: 'SAN ISIDRO',
       search: '0101',
-      validation_status: 'Yes',
+      validation_status: 'NONE,PARTIAL',
       page: '1',
       limit: '20',
     });
+    const errors = await validate(dto as object);
+    expect(errors).toHaveLength(0);
+  });
+
+  it('should accept a comma-separated multi-select', async () => {
+    const dto = plainToInstance(PrecinctQueryDto, {
+      validation_status: 'NONE, WITH_ELECTRONIC ,NO_DATA',
+    });
+    expect(dto.validation_status).toEqual(['NONE', 'WITH_ELECTRONIC', 'NO_DATA']);
     const errors = await validate(dto as object);
     expect(errors).toHaveLength(0);
   });
@@ -29,6 +38,26 @@ describe('PrecinctQueryDto', () => {
     const errors = await validate(dto as object);
     expect(errors).toHaveLength(1);
     expect(errors[0].property).toBe('validation_status');
+  });
+
+  it('should reject a list containing an invalid value', async () => {
+    const dto = plainToInstance(PrecinctQueryDto, { validation_status: 'NONE,BOGUS' });
+    const errors = await validate(dto as object);
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors[0].property).toBe('validation_status');
+  });
+
+  it('should accept a valid discrepancy filter', async () => {
+    const dto = plainToInstance(PrecinctQueryDto, { discrepancy: 'YES' });
+    const errors = await validate(dto as object);
+    expect(errors).toHaveLength(0);
+  });
+
+  it('should reject an invalid discrepancy filter', async () => {
+    const dto = plainToInstance(PrecinctQueryDto, { discrepancy: 'MAYBE' });
+    const errors = await validate(dto as object);
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors[0].property).toBe('discrepancy');
   });
 
   it('should reject non-numeric page', async () => {

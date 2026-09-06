@@ -87,7 +87,26 @@ src/app/
 │   │   └── components/              # choropleth-map, contest-picker, geo-tree,
 │   │                                #   vote-share-chart, choropleth-{geometry,callouts}
 │   ├── validate/
-│   │   ├── page.tsx                 # /validate        precinct list (protected)
+│   │   ├── page.tsx                 # /validate        precinct list (protected): multi-select
+│   │   │                            #   Validation Status toggle button group (ALL — default,
+│   │   │                            #   clears; PARTIAL SCANNED; COMPLETE SCANNED; WITH
+│   │   │                            #   ELECTRONIC DATA; NO ELECTRONIC DATA; NO DATA —
+│   │   │                            #   multiple selections union, except NO DATA which
+│   │   │                            #   is mutually exclusive with the others (selecting
+│   │   │                            #   it clears the rest and vice versa), and the
+│   │   │                            #   WITH/NO ELECTRONIC DATA pair which cannot be
+│   │   │                            #   co-selected (their union is just ALL); combining
+│   │   │                            #   a scan-count status with an electronic status
+│   │   │                            #   intersects them (e.g. PARTIAL SCANNED + WITH
+│   │   │                            #   ELECTRONIC DATA = 1 scan with Parquet data)), plus a
+│   │   │                            #   single-select Discrepancy button row below it
+│   │   │                            #   (ALL — default / YES / NO; YES and NO AND-compose
+│   │   │                            #   with the other filters; selecting the NO DATA
+│   │   │                            #   status resets this row to ALL), and a 10-column table:
+│   │   │                            #   Precinct ID, Region, Province, Municipality, Barangay,
+│   │   │                            #   Clustered Precinct, Registered Voters, Scan Status
+│   │   │                            #   (None/Partial/Complete), Transmission Status
+│   │   │                            #   (Complete/No Data), Discrepancy (Yes/No/No Data)
 │   │   └── [precinctId]/page.tsx    # /validate/:id    scan records detail (protected)
 │   ├── compare/page.tsx             # /compare         scan & compare vs DB (protected)
 │   │   └── components/qr-scanner/   # Full QR module: state-machine.ts, use-camera.ts,
@@ -149,11 +168,11 @@ subscribe with the browser `EventSource` API (`dedicated-contest-page.tsx:163`).
 | `GET /api/regions`, `/api/regions/:reg/provinces[/:prv/municipalities[/:mun/barangays]]` | `results/components/selection-panel.tsx:68-145`, `validate/page.tsx` | bare fetch | `string[]` |
 | `GET /api/barangays/:brgy/voting-centers?reg&prv&mun` | `selection-panel.tsx:160` | bare fetch | `string[]` |
 | `GET /api/contests[?reg&prv&mun]` | `selection-panel.tsx:78`, `use-analytics.ts:48` | bare fetch | `{ code, name, category }[]` |
-| `GET /api/precincts?search&reg&prv&mun&brgy&validation_status&page&limit` | `validate/page.tsx:423` | bare fetch | `{ rows: PrecinctRow[], total, page, limit, totalPages }` (`validate/page.tsx:17-35`) |
+| `GET /api/precincts?search&reg&prv&mun&brgy&validation_status&discrepancy&page&limit` | `validate/page.tsx:501` | bare fetch | `{ rows: PrecinctRow[], total, page, limit, totalPages }` (`validate/page.tsx:17-39`) — `validation_status` is a comma-separated multi-select (`NONE\|PARTIAL\|COMPLETE\|WITH_ELECTRONIC\|NO_ELECTRONIC\|NO_DATA`; values OR within their group — scan-count vs electronic — and the groups intersect); `discrepancy` is `YES\|NO` (single-select, AND-composed with the other filters; reads the persisted `precinct_discrepancy_status` table); rows also carry `scan_count`, `has_electronic`, `transmission_status`, `discrepancy` |
 | `POST /api/scan/parse` | `qr-scanner/page.tsx:57` | bare fetch | `ParseResult` (`qr-scanner/page.tsx:21-31`) |
 | `POST /api/scan/compare` | `compare/page.tsx:59` | bare fetch | `ComparisonResult` (`compare/page.tsx:21-33`) |
 | `POST /api/scan/upload` | `qr-scanner/page.tsx:124` | bare fetch | `{ validation_status, scan_count }` |
-| `GET /api/scan/precinct/:precinctId/records` | `validate/[precinctId]/page.tsx:219` | bare fetch | `PrecinctRecords` (`[precinctId]/page.tsx:8-57`) |
+| `GET /api/scan/precinct/:precinctId/records` | `validate/[precinctId]/page.tsx:219` | bare fetch | `PrecinctRecords` (`[precinctId]/page.tsx:8-58`) — includes `db_results` (live parquet, `null` when unavailable). Contest tables always label the scanned column SCANNED VOTES, add a DB VOTES column (header: ELECTRONIC VOTES, from `db_results`) with /compare-style red row highlight on mismatch, and the card badge shows Discrepancies Found / No Discrepancies / No Electronic Data Yet (`RecordStatusBadge`) |
 | `GET /api/analytics/geography-status[/regions/:reg][/provinces/:prv]` | `use-analytics.ts:75-112` | bare fetch | `RegionStatus[]` / `ProvinceStatus[]` / `CityStatus[]` (`analytics/types.ts`) |
 | `GET /api/analytics/vote-share?contest&reg&prv&mun` | `use-analytics.ts:131` | bare fetch | `VoteShareResponse` (`analytics/types.ts:22-34`) |
 | `GET /api/etl/capabilities` | `etl-dashboard` (`lib/api.ts:254`) | include | `{ uploadsEnabled, runsEnabled }` (`api.ts:194+`) |
