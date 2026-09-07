@@ -1,5 +1,4 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ConflictException } from '@nestjs/common';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as nodePath from 'node:path';
@@ -1061,16 +1060,20 @@ describe('ScanService (unit — mocks)', () => {
       expect(statements.every(sql => !sql.includes('ref_precincts'))).toBe(true);
     });
 
-    it('throws ConflictException when already fully validated', async () => {
+    it('accepts a third scan for a precinct and reports complete status', async () => {
       const svc = makeScanService();
-      mockQuery.mockResolvedValueOnce({ rows: [{ count: '2' }] });
+      mockQuery
+        .mockResolvedValueOnce({ rows: [{ count: '2' }] }) // COUNT
+        .mockResolvedValueOnce({ rows: [{ id: 3 }] }); // INSERT
 
-      await expect(svc.upload({
+      const result = await svc.upload({
         precinct_id: '01010001',
-        qr_raw_1: 'test-data',
+        qr_raw_1: 'test-data-3',
         has_discrepancy: false,
-        scanned_by: 'Test',
-      })).rejects.toThrow(ConflictException);
+        scanned_by: 'Test3',
+      });
+
+      expect(result).toEqual({ id: 3, uploaded: true, validation_status: 'Yes', scan_count: 3 });
     });
 
     it('handles null optional fields in upload payload', async () => {
@@ -1221,6 +1224,20 @@ describe('ScanService (unit — mocks)', () => {
       mockQuery.mockResolvedValueOnce({ rows: [], rowCount: 0 });
 
       await expect(svc.getPrecinctRecords('ZZZZZZZZ')).rejects.toThrow('Precinct ZZZZZZZZ not found');
+    });
+
+    it('limits the records query to the 2 most recent scans', async () => {
+      const svc = makeScanService();
+      mockQuery
+        .mockResolvedValueOnce({ rows: GEO_ROWS, rowCount: 1 }) // geo lookup
+        .mockResolvedValueOnce({ rows: [] }); // records query
+      mockParquet([]);
+
+      await svc.getPrecinctRecords('01010001');
+
+      const recordsSql = mockQuery.mock.calls[1][0] as string;
+      expect(recordsSql).toContain('ORDER BY scanned_at DESC, id DESC');
+      expect(recordsSql).toContain('LIMIT 2');
     });
 
     it('returns precinct with empty scan_records when no scans exist', async () => {

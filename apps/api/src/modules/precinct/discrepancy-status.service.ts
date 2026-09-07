@@ -175,9 +175,16 @@ export class DiscrepancyStatusService implements OnModuleInit {
   }
 
   private async fetchQrResults(ids: string[]): Promise<Map<string, ContestResult[][]>> {
+    // Only the 2 most recent records per precinct drive the discrepancy flag;
+    // older records are audit-only and must not keep a precinct flagged.
     const result = await this.pool.query(
-      `SELECT precinct_id, qr_parsed FROM scan_records
-       WHERE precinct_id = ANY($1) AND qr_parsed IS NOT NULL`,
+      `SELECT precinct_id, qr_parsed FROM (
+         SELECT precinct_id, qr_parsed,
+                ROW_NUMBER() OVER (PARTITION BY precinct_id ORDER BY scanned_at DESC, id DESC) AS rn
+         FROM scan_records
+         WHERE precinct_id = ANY($1) AND qr_parsed IS NOT NULL
+       ) ranked
+       WHERE rn <= 2`,
       [ids],
     );
     const map = new Map<string, ContestResult[][]>();
