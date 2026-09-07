@@ -1,3 +1,11 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@keyframes autoAdvanceTimer {
+  0% { width: 0%; }
+  100% { width: 100%; }
+}
+.timer-progress-fill {
+  animation: autoAdvanceTimer 10s linear infinite;
+}

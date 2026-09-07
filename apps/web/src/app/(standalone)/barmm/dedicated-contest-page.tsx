@@ -1,77 +1,16 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { type ContestGroup, type ResultsData, type DedicatedContestPageProps } from './components/types';
+import Logo from './components/logo';
+import MainHeader from './components/main-header';
+import CandidateGrid from './components/candidate-grid';
+import ContestFooter from './components/contest-footer';
 
 function getApiUrl(): string {
   return (process.env.NEXT_PUBLIC_API_URL || '') + '/api';
 }
 const API = getApiUrl();
-
-interface Candidate {
-  rank: number;
-  name: string;
-  party: string;
-  votes: number;
-  percentage: number;
-}
-
-interface ContestGroup {
-  code: string;
-  name: string;
-  category: string;
-  totalVotes: number;
-  candidates: Candidate[];
-  totals: { votesCast: number; overVotes: number; underVotes: number };
-}
-
-interface ResultsData {
-  level: string;
-  contests: ContestGroup[];
-}
-
-interface DedicatedContestPageProps {
-  contestCode: string;
-  displayTitle: string;
-}
-
-function formatVotes(n: number): string {
-  return n.toLocaleString('en-PH');
-}
-
-function CandidateCard({ candidate }: Readonly<{ candidate: Candidate }>) {
-  return (
-    <div className="flex h-[108px] min-h-[108px] w-full rounded-lg border border-[#E9E9E9] bg-[#F9FAFB]">
-      <div className="flex w-[52px] shrink-0 items-center justify-center text-[32px] font-extrabold text-[#00A1E4]">
-        {candidate.rank}
-      </div>
-      <div className="h-[74px] w-[2px] shrink-0 self-center rounded-full bg-[#B0B0B0]" />
-      <div className="flex flex-1 flex-col justify-between overflow-hidden py-[17px] pl-4 pr-4">
-        <span className="truncate text-[16px] font-semibold uppercase leading-[16px] text-[#1E293B]">
-          {candidate.name}
-        </span>
-        <div className="flex items-baseline justify-between">
-          <div>
-            <span className="text-[24px] font-extrabold leading-[24px] text-[#1E293B]">
-              {formatVotes(candidate.votes)}
-            </span>
-            <span className="ml-1 text-[16px] font-medium leading-[16px] text-[#64748B]">
-              Votes
-            </span>
-          </div>
-          <span className="shrink-0 pr-4 text-[24px] font-extrabold leading-[24px] text-[#0284C7]">
-            {candidate.percentage.toFixed(1)}%
-          </span>
-        </div>
-        <div className="h-3 w-full overflow-hidden rounded-md bg-[#0284C7]/15">
-          <div
-            className="h-full rounded-md bg-[#0284C7] transition-all duration-300"
-            style={{ width: `${Math.min(candidate.percentage, 100)}%` }}
-          />
-        </div>
-      </div>
-    </div>
-  );
-}
 
 export default function DedicatedContestPage({
   contestCode,
@@ -81,28 +20,53 @@ export default function DedicatedContestPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
-  const [useTwoColumns, setUseTwoColumns] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [timerKey, setTimerKey] = useState(0);
+  const [countdown, setCountdown] = useState(10);
+  const [bp, setBp] = useState({ sm: false, md: false, lg: false });
   const abortRef = useRef<AbortController | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastVersionRef = useRef<number | null>(null);
   const lastPushAtRef = useRef<number>(0);
 
-  useEffect(() => {
-    function evaluateColumns() {
-      const candidateCount = contest?.candidates.length ?? 0;
-      if (candidateCount === 0) {
-        setUseTwoColumns(false);
-        return;
-      }
-      const singleColHeight = candidateCount * 120;
-      const availableHeight = window.innerHeight - 200;
-      setUseTwoColumns(singleColHeight > availableHeight);
-    }
+  const ITEMS_PER_PAGE = 10;
+  const totalPages = Math.max(1, Math.ceil((contest?.candidates.length ?? 0) / ITEMS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pageStart = (safePage - 1) * ITEMS_PER_PAGE;
+  const pageCandidates = contest?.candidates.slice(pageStart, pageStart + ITEMS_PER_PAGE) ?? [];
+  const totalCandidates = contest?.candidates.length ?? 0;
+  const showTwoColumns = totalCandidates > 5;
+  const pageStartRank = pageCandidates[0]?.rank;
+  const pageEndRank = pageCandidates.at(-1)?.rank;
 
-    evaluateColumns();
-    window.addEventListener('resize', evaluateColumns);
-    return () => window.removeEventListener('resize', evaluateColumns);
-  }, [contest?.candidates.length]);
+  const columns = bp.lg && showTwoColumns ? 2 : 1;
+  const gridRows = totalPages > 1
+    ? Math.ceil(ITEMS_PER_PAGE / columns)
+    : Math.ceil(pageCandidates.length / columns);
+
+  useEffect(() => {
+    const smQ = window.matchMedia('(min-width: 640px)');
+    const mdQ = window.matchMedia('(min-width: 768px)');
+    const lgQ = window.matchMedia('(min-width: 1024px)');
+
+    const update = () => setBp({ sm: smQ.matches, md: mdQ.matches, lg: lgQ.matches });
+    update();
+
+    smQ.addEventListener('change', update);
+    mdQ.addEventListener('change', update);
+    lgQ.addEventListener('change', update);
+
+    return () => {
+      smQ.removeEventListener('change', update);
+      mdQ.removeEventListener('change', update);
+      lgQ.removeEventListener('change', update);
+    };
+  }, []);
+
+  function goToPage(page: number) {
+    setCurrentPage(page);
+    setTimerKey((k) => k + 1);
+  }
 
   const fetchData = useCallback(async (opts?: { force?: boolean }) => {
     abortRef.current?.abort();
@@ -173,8 +137,6 @@ export default function DedicatedContestPage({
         };
         if (data.version === null || data.version === lastVersionRef.current) return;
         lastVersionRef.current = data.version;
-        // force: bypass the HTTP cache so a push always yields a full 200 —
-        // a conditional revalidation (304) would keep showing the previous run.
         void fetchData({ force: true });
         void fetchLastUpdated({ force: true });
       } catch {
@@ -182,12 +144,9 @@ export default function DedicatedContestPage({
       }
     });
 
-    // EventSource auto-reconnects: while down we poll, on recovery we stop.
     es.onerror = startFallback;
     es.onopen = stopFallback;
 
-    // Safety net for the connected-but-silent case (e.g. API has no Redis):
-    // if no push for 5 minutes, poll every 30 s again until the next event.
     const safetyNet = setInterval(() => {
       if (Date.now() - lastPushAtRef.current > 300000) startFallback();
     }, 60000);
@@ -200,42 +159,43 @@ export default function DedicatedContestPage({
     };
   }, [fetchData, fetchLastUpdated]);
 
+  // Auto-advance pagination every 10 seconds
+  useEffect(() => {
+    if (totalPages <= 1) return;
+    const id = setInterval(() => {
+      setCurrentPage((p) => (p >= totalPages ? 1 : p + 1));
+      setTimerKey((k) => k + 1);
+    }, 10000);
+    return () => clearInterval(id);
+  }, [totalPages]);
+
+  // Countdown — decrements every second
+  useEffect(() => {
+    if (totalPages <= 1) return;
+    const id = setInterval(() => {
+      setCountdown((c) => (c <= 1 ? 10 : c - 1));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [totalPages]);
+
+  // Reset countdown when page advances
+  useEffect(() => {
+    setCountdown(10);
+  }, [timerKey]);
+
   return (
-    <main className="min-h-screen bg-bg">
-      {/* Simplified top bar — PPCRV logo only, no nav */}
-      <div className="sticky top-0 z-50 flex h-[75px] items-center bg-surface px-6 shadow-header md:px-16">
-        {/* eslint-disable-next-line @next/next/no-img-element -- static logo asset */}
-        <img
-          src="/ppcrv-logo.png"
-          alt="PPCRV"
-          className="h-9 w-9 shrink-0 object-contain"
-        />
-        <span className="ml-1 font-display text-[28px] leading-[39px] text-logo">
-          PPCRV
-        </span>
-      </div>
+    <main className="relative min-h-screen bg-[#f1f5f9]">
+      <Logo />
 
-      <div className="mx-auto w-full max-w-[1440px] px-4 py-8 md:px-8 lg:px-16">
-        {/* Title area */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <h1 className="text-[32px] font-extrabold leading-tight text-primary md:text-[40px] md:leading-[54px]">
-            {displayTitle}
-          </h1>
-          {lastUpdated && (
-            <p className="text-[15px] font-medium text-body md:text-base">
-              Data last updated: {lastUpdated}
-            </p>
-          )}
-        </div>
+      <div className="mx-auto w-full max-w-[1600px] px-4 pt-[92px] pb-5 md:px-8">
+        <MainHeader title={displayTitle} lastUpdated={lastUpdated} />
 
-        {/* Loading state */}
         {loading && !contest && (
           <div className="flex items-center justify-center py-20">
             <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
           </div>
         )}
 
-        {/* Error state */}
         {error && (
           <div className="py-20 text-center">
             <p className="text-lg font-semibold text-title">{error}</p>
@@ -249,7 +209,6 @@ export default function DedicatedContestPage({
           </div>
         )}
 
-        {/* Empty state */}
         {!loading && !error && !contest && (
           <div className="py-20 text-center">
             <p className="text-lg font-semibold text-title">
@@ -258,16 +217,25 @@ export default function DedicatedContestPage({
           </div>
         )}
 
-        {/* Candidate grid */}
         {contest && (
-          <div className="rounded-[8px] border border-border bg-surface p-4">
-            <div className={`grid grid-cols-1 gap-3 ${useTwoColumns ? 'lg:grid-flow-col lg:grid-cols-2' : ''}`} style={useTwoColumns ? { gridTemplateRows: `repeat(${Math.ceil(contest.candidates.length / 2)}, auto)` } : undefined}>
-              {contest.candidates.map((c) => (
-                <CandidateCard
-                  key={`${contest.code}-${c.rank}-${c.name}`}
-                  candidate={c}
-                />
-              ))}
+          <div className="w-full">
+            <div className="rounded-xl bg-surface p-4 shadow-sm md:p-6">
+              <CandidateGrid
+                candidates={pageCandidates}
+                contestCode={contest.code}
+                twoColumns={showTwoColumns}
+                gridRows={gridRows}
+              />
+              <ContestFooter
+                safePage={safePage}
+                totalPages={totalPages}
+                pageStartRank={pageStartRank}
+                pageEndRank={pageEndRank}
+                totalCandidates={totalCandidates}
+                countdown={countdown}
+                timerKey={timerKey}
+                goToPage={goToPage}
+              />
             </div>
           </div>
         )}
