@@ -1,4 +1,5 @@
-import { Injectable, OnModuleInit, ConflictException, NotFoundException } from '@nestjs/common';
+import { Injectable, OnModuleInit, ConflictException, NotFoundException, Optional } from '@nestjs/common';
+import { DiscrepancyStatusService } from '../precinct/discrepancy-status.service';
 import { Pool } from 'pg';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -9,6 +10,7 @@ import { ScanParseDto } from './dto/scan-parse.dto';
 import { ScanUploadDto } from './dto/scan-upload.dto';
 import { ComparisonResult, ContestResult, CandidateVote, Discrepancy, VcmMetadata, ParseResult } from './interfaces';
 import { CATEGORY_MAP } from '../results/category-map';
+import { findDiscrepancies as matchDiscrepancies } from './discrepancy-matcher';
 
 /**
  * Derive a precinct's validation status from its scan_records count.
@@ -26,7 +28,9 @@ export class ScanService implements OnModuleInit {
   private readonly parquetBase: string;
   private readonly contestNames: Record<string, string> = {};
 
-  constructor() {
+  constructor(
+    @Optional() private readonly discrepancyStatus?: DiscrepancyStatusService,
+  ) {
     this.pool = new Pool({
       host: process.env.PGHOST || 'localhost',
       database: process.env.PGDATABASE || 'pprcv_local',
@@ -284,6 +288,10 @@ export class ScanService implements OnModuleInit {
     const newCount = existingCount + 1;
     const newStatus = newCount === 1 ? 'Partial' : 'Yes';
 
+    if (this.discrepancyStatus) {
+      await this.discrepancyStatus.updateForPrecinct(dto.precinct_id, dto.db_results ?? null);
+    }
+
     return { id: result.rows[0].id, uploaded: true, validation_status: newStatus, scan_count: newCount };
   }
 
@@ -311,6 +319,7 @@ export class ScanService implements OnModuleInit {
     province: string | null;
     municipality: string | null;
     barangay: string | null;
+    db_results: ContestResult[] | null;
     scan_records: {
       id: number;
       scanned_by: string | null;
@@ -343,12 +352,24 @@ export class ScanService implements OnModuleInit {
       [precinctId],
     );
 
+    // One live parquet query serves every scan card for this precinct.
+    // Null when parquet data is unavailable (no rows, DuckDB missing/failed)
+    // so the UI can show "No Electronic Data Yet" instead of stale numbers.
+    let dbResults: ContestResult[] | null = null;
+    try {
+      const results = await this.queryPrecinctResults(precinctId);
+      dbResults = results.length > 0 ? results : null;
+    } catch {
+      dbResults = null;
+    }
+
     return {
       precinct_id: precinctId,
       region: geo.rows[0].reg_name,
       province: geo.rows[0].prv_name,
       municipality: geo.rows[0].mun_name,
       barangay: geo.rows[0].brgy_name,
+      db_results: dbResults,
       scan_records: records.rows.map(r => ({
         id: r.id,
         scanned_by: r.scanned_by,
@@ -662,182 +683,6 @@ export class ScanService implements OnModuleInit {
   }
 
   private findDiscrepancies(qr: ContestResult[], db: ContestResult[]): Discrepancy[] {
-    return [
-      ...this.findQrToDbDiscrepancies(qr, db),
-      ...this.findDbToQrDiscrepancies(db, qr),
-    ];
-  }
-
-  /**
-   * Find a DB candidate matching a QR candidate. Tries name match first,
-   * then falls back to position-based matching when the QR candidate has
-   * a stored position number.
-   */
-  private matchDbCandidate(
-    dbList: CandidateVote[],
-    qrCandidate: CandidateVote,
-  ): CandidateVote | undefined {
-    // 1. Exact name match
-    const byName = dbList.find(c => c.candidate === qrCandidate.candidate);
-    if (byName) return byName;
-
-    // 2. Position-based fallback (QR position X → DB index X-1)
-    if (qrCandidate.position !== undefined) {
-      const idx = qrCandidate.position - 1;
-      const byPosition = dbList[idx];
-      if (byPosition && byPosition.votes === qrCandidate.votes) {
-        // Same position + same vote count → same candidate, different name
-        return byPosition;
-      }
-    }
-
-    return undefined;
-  }
-
-  /**
-   * Find a QR candidate matching a DB candidate. Same strategy.
-   */
-  private matchQrCandidate(
-    qrList: CandidateVote[],
-    dbCandidate: CandidateVote,
-    index: number, // position in the DB list (used for fallback)
-  ): CandidateVote | undefined {
-    // 1. Exact name match
-    const byName = qrList.find(c => c.candidate === dbCandidate.candidate);
-    if (byName) return byName;
-
-    // 2. Position-based fallback (DB index X → QR position X+1)
-    const byPosition = qrList.find(c => c.position === index + 1);
-    if (byPosition && byPosition.votes === dbCandidate.votes) {
-      return byPosition;
-    }
-
-    return undefined;
-  }
-
-  private flagQrCandidateDiscrepancy(contest: ContestResult, candidate: CandidateVote): Discrepancy {
-    return {
-      contest_code: contest.contest_code,
-      contest_name: contest.contest_name,
-      candidate: candidate.candidate,
-      qr_votes: candidate.votes,
-      db_votes: 0,
-    };
-  }
-
-  private flagDbCandidateDiscrepancy(contest: ContestResult, candidate: CandidateVote): Discrepancy {
-    return {
-      contest_code: contest.contest_code,
-      contest_name: contest.contest_name,
-      candidate: candidate.candidate,
-      qr_votes: 0,
-      db_votes: candidate.votes,
-    };
-  }
-
-  private flagVoteMismatch(
-    contest: ContestResult,
-    qrCandidate: CandidateVote,
-    dbCandidate: CandidateVote,
-  ): Discrepancy {
-    return {
-      contest_code: contest.contest_code,
-      contest_name: contest.contest_name,
-      candidate: qrCandidate.candidate,
-      qr_votes: qrCandidate.votes,
-      db_votes: dbCandidate.votes,
-    };
-  }
-
-  /**
-   * Check QR → DB: flag QR candidates missing or mismatched in DB.
-   */
-  private findQrToDbDiscrepancies(qr: ContestResult[], db: ContestResult[]): Discrepancy[] {
-    const discrepancies: Discrepancy[] = [];
-    for (const qrContest of qr) {
-      // Skip RAW entries — they're unparsed text, not structured vote data
-      if (qrContest.contest_code === 'RAW') continue;
-      const dbContest = db.find(c => c.contest_code === qrContest.contest_code);
-      if (dbContest) {
-        discrepancies.push(...this.findQrContestDiscrepancies(qrContest, dbContest));
-      } else {
-        // QR contest not found in DB at all → flag every candidate
-        discrepancies.push(...this.findQrContestMissingInDb(qrContest));
-      }
-    }
-    return discrepancies;
-  }
-
-  private findQrContestMissingInDb(qrContest: ContestResult): Discrepancy[] {
-    const discrepancies: Discrepancy[] = [];
-    for (const qrCandidate of qrContest.candidates) {
-      if (qrCandidate.candidate === 'Unparsed QR Data') continue;
-      // Zero-vs-zero agreement: absent from DB but votes already match at 0
-      if (qrCandidate.votes === 0) continue;
-      discrepancies.push(this.flagQrCandidateDiscrepancy(qrContest, qrCandidate));
-    }
-    return discrepancies;
-  }
-
-  private findQrContestDiscrepancies(qrContest: ContestResult, dbContest: ContestResult): Discrepancy[] {
-    const discrepancies: Discrepancy[] = [];
-    for (const qrCandidate of qrContest.candidates) {
-      if (qrCandidate.candidate === 'Unparsed QR Data') continue;
-      const dbCandidate = this.matchDbCandidate(dbContest.candidates, qrCandidate);
-      if (!dbCandidate) {
-        // Zero-vs-zero agreement: absent from DB but votes already match at 0
-        if (qrCandidate.votes === 0) continue;
-        // QR candidate missing from DB → flag with db_votes: 0
-        discrepancies.push(this.flagQrCandidateDiscrepancy(qrContest, qrCandidate));
-      } else if (dbCandidate.votes !== qrCandidate.votes) {
-        discrepancies.push(this.flagVoteMismatch(qrContest, qrCandidate, dbCandidate));
-      }
-    }
-    return discrepancies;
-  }
-
-  /**
-   * Check DB → QR: flag DB candidates not found in QR.
-   * VCM receipts include zero-vote candidates, so zero-vs-zero counts as a
-   * match; a zero-vote DB candidate absent from QR is not flagged because
-   * the vote totals already agree at 0.
-   */
-  private findDbToQrDiscrepancies(db: ContestResult[], qr: ContestResult[]): Discrepancy[] {
-    const discrepancies: Discrepancy[] = [];
-    for (const dbContest of db) {
-      const qrContest = qr.find(c => c.contest_code === dbContest.contest_code);
-      if (qrContest) {
-        discrepancies.push(...this.findDbContestDiscrepancies(dbContest, qrContest));
-      } else {
-        // DB contest not found in QR → flag only non-zero candidates
-        discrepancies.push(...this.findDbContestMissingInQr(dbContest));
-      }
-    }
-    return discrepancies;
-  }
-
-  private findDbContestMissingInQr(dbContest: ContestResult): Discrepancy[] {
-    const discrepancies: Discrepancy[] = [];
-    for (const dbCandidate of dbContest.candidates) {
-      if (dbCandidate.votes === 0) continue;
-      discrepancies.push(this.flagDbCandidateDiscrepancy(dbContest, dbCandidate));
-    }
-    return discrepancies;
-  }
-
-  private findDbContestDiscrepancies(dbContest: ContestResult, qrContest: ContestResult): Discrepancy[] {
-    const discrepancies: Discrepancy[] = [];
-    for (let idx = 0; idx < dbContest.candidates.length; idx++) {
-      const dbCandidate = dbContest.candidates[idx];
-      if (dbCandidate.candidate === 'Unparsed QR Data') continue;
-      const qrCandidate = this.matchQrCandidate(qrContest.candidates, dbCandidate, idx);
-      if (!qrCandidate) {
-        // Zero-vs-zero agreement: absent from QR but votes already match at 0
-        if (dbCandidate.votes === 0) continue;
-        // DB candidate missing from QR → flag with qr_votes: 0
-        discrepancies.push(this.flagDbCandidateDiscrepancy(dbContest, dbCandidate));
-      }
-    }
-    return discrepancies;
+    return matchDiscrepancies(qr, db);
   }
 }

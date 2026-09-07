@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { PrecinctService } from '../precinct.service';
+import { ParquetStatusService } from '../parquet-status.service';
 import { Pool } from 'pg';
 
 jest.mock('pg', () => ({
@@ -13,6 +14,7 @@ function mockQueryResult(rows: any[]) {
 describe('PrecinctService', () => {
   let service: PrecinctService;
   let mockQuery: jest.Mock;
+  let ensureFreshMock: jest.Mock;
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -21,8 +23,12 @@ describe('PrecinctService', () => {
       query: mockQuery,
     }));
 
+    ensureFreshMock = jest.fn().mockResolvedValue(undefined);
     const module: TestingModule = await Test.createTestingModule({
-      providers: [PrecinctService],
+      providers: [
+        PrecinctService,
+        { provide: ParquetStatusService, useValue: { ensureFresh: ensureFreshMock } },
+      ],
     }).compile();
 
     service = module.get<PrecinctService>(PrecinctService);
@@ -99,37 +105,140 @@ describe('PrecinctService', () => {
       expect(sql).toContain("ILIKE '%' || $1 || '%'");
     });
 
-    it('applies validation_status = No via derived scan count', async () => {
+    it('applies validation_status = NONE via derived scan count', async () => {
       mockQuery
         .mockResolvedValueOnce(mockQueryResult([{ count: '0' }]))
         .mockResolvedValueOnce(mockQueryResult([]));
 
-      await service.queryPrecincts({ validation_status: 'No' } as any);
+      await service.queryPrecincts({ validation_status: ['NONE'] } as any);
 
       const sql = mockQuery.mock.calls[0][0] as string;
       expect(sql).toContain('COALESCE(s.scan_count, 0) = 0');
     });
 
-    it('applies validation_status = Partial via derived scan count', async () => {
+    it('applies validation_status = PARTIAL via derived scan count', async () => {
       mockQuery
         .mockResolvedValueOnce(mockQueryResult([{ count: '0' }]))
         .mockResolvedValueOnce(mockQueryResult([]));
 
-      await service.queryPrecincts({ validation_status: 'Partial' } as any);
+      await service.queryPrecincts({ validation_status: ['PARTIAL'] } as any);
 
       const sql = mockQuery.mock.calls[0][0] as string;
       expect(sql).toContain('COALESCE(s.scan_count, 0) = 1');
     });
 
-    it('applies validation_status = Yes via derived scan count', async () => {
+    it('applies validation_status = COMPLETE via derived scan count', async () => {
       mockQuery
         .mockResolvedValueOnce(mockQueryResult([{ count: '0' }]))
         .mockResolvedValueOnce(mockQueryResult([]));
 
-      await service.queryPrecincts({ validation_status: 'Yes' } as any);
+      await service.queryPrecincts({ validation_status: ['COMPLETE'] } as any);
 
       const sql = mockQuery.mock.calls[0][0] as string;
       expect(sql).toContain('COALESCE(s.scan_count, 0) >= 2');
+    });
+
+    it('applies electronic-data statuses against the presence table', async () => {
+      mockQuery
+        .mockResolvedValueOnce(mockQueryResult([{ count: '0' }]))
+        .mockResolvedValueOnce(mockQueryResult([]));
+
+      await service.queryPrecincts({ validation_status: ['WITH_ELECTRONIC', 'NO_ELECTRONIC', 'NO_DATA'] } as any);
+
+      const sql = mockQuery.mock.calls[0][0] as string;
+      expect(sql).toContain('COALESCE(p.has_electronic, false) = true');
+      expect(sql).toContain('COALESCE(p.has_electronic, false) = false');
+      expect(sql).toContain('(COALESCE(s.scan_count, 0) = 0 AND COALESCE(p.has_electronic, false) = false)');
+      expect(sql).toContain(' OR ');
+    });
+
+    it('intersects one scan status with one electronic status', async () => {
+      mockQuery
+        .mockResolvedValueOnce(mockQueryResult([{ count: '0' }]))
+        .mockResolvedValueOnce(mockQueryResult([]));
+
+      await service.queryPrecincts({ validation_status: ['PARTIAL', 'WITH_ELECTRONIC'] } as any);
+
+      const sql = mockQuery.mock.calls[0][0] as string;
+      expect(sql).toContain('COALESCE(s.scan_count, 0) = 1 AND COALESCE(p.has_electronic, false) = true');
+    });
+
+    it('intersects the scan-count OR group with a single electronic status', async () => {
+      mockQuery
+        .mockResolvedValueOnce(mockQueryResult([{ count: '0' }]))
+        .mockResolvedValueOnce(mockQueryResult([]));
+
+      await service.queryPrecincts({ validation_status: ['PARTIAL', 'COMPLETE', 'WITH_ELECTRONIC'] } as any);
+
+      const sql = mockQuery.mock.calls[0][0] as string;
+      expect(sql).toContain(
+        '(COALESCE(s.scan_count, 0) = 1 OR COALESCE(s.scan_count, 0) >= 2) AND COALESCE(p.has_electronic, false) = true',
+      );
+    });
+
+    it('intersects COMPLETE with NO_ELECTRONIC (scanned but no parquet)', async () => {
+      mockQuery
+        .mockResolvedValueOnce(mockQueryResult([{ count: '0' }]))
+        .mockResolvedValueOnce(mockQueryResult([]));
+
+      await service.queryPrecincts({ validation_status: ['COMPLETE', 'NO_ELECTRONIC'] } as any);
+
+      const sql = mockQuery.mock.calls[0][0] as string;
+      expect(sql).toContain('COALESCE(s.scan_count, 0) >= 2 AND COALESCE(p.has_electronic, false) = false');
+    });
+
+    it('joins the parquet presence table and selects enrichment fields', async () => {
+      mockQuery
+        .mockResolvedValueOnce(mockQueryResult([{ count: '0' }]))
+        .mockResolvedValueOnce(mockQueryResult([]));
+
+      await service.queryPrecincts({} as any);
+
+      const dataSql = mockQuery.mock.calls[1][0] as string;
+      expect(dataSql).toContain('LEFT JOIN precinct_parquet_status p ON p.precinct_id = r.acm_id');
+      expect(dataSql).toContain('COALESCE(s.scan_count, 0) AS scan_count');
+      expect(dataSql).toContain('COALESCE(p.has_electronic, false) AS has_electronic');
+      expect(dataSql).toContain('AS validation_status');
+    });
+
+    it('joins the discrepancy table and derives display values in SQL', async () => {
+      mockQuery
+        .mockResolvedValueOnce(mockQueryResult([{ count: '0' }]))
+        .mockResolvedValueOnce(mockQueryResult([]));
+
+      await service.queryPrecincts({} as any);
+
+      const dataSql = (mockQuery.mock.calls[1][0] as string).replace(/\s+/g, ' ');
+      expect(dataSql).toContain('LEFT JOIN precinct_discrepancy_status d ON d.precinct_id = r.acm_id');
+      expect(dataSql).toContain("WHEN d.has_discrepancy = true THEN 'Yes'");
+      expect(dataSql).toContain("WHEN d.has_discrepancy = false THEN 'No'");
+      expect(dataSql).toContain("ELSE 'No Data' END AS discrepancy");
+      expect(dataSql).toContain("THEN 'Complete' ELSE 'No Data' END AS transmission_status");
+    });
+
+    it('applies the discrepancy filter in SQL', async () => {
+      mockQuery
+        .mockResolvedValueOnce(mockQueryResult([{ count: '0' }]))
+        .mockResolvedValueOnce(mockQueryResult([]));
+
+      await service.queryPrecincts({ discrepancy: 'YES' } as any);
+      expect(mockQuery.mock.calls[0][0] as string).toContain('d.has_discrepancy = true');
+
+      mockQuery.mockClear();
+      mockQuery
+        .mockResolvedValueOnce(mockQueryResult([{ count: '0' }]))
+        .mockResolvedValueOnce(mockQueryResult([]));
+      await service.queryPrecincts({ discrepancy: 'NO' } as any);
+      expect(mockQuery.mock.calls[0][0] as string).toContain('d.has_discrepancy = false');
+    });
+
+    it('refreshes the parquet presence table before querying', async () => {
+      mockQuery
+        .mockResolvedValueOnce(mockQueryResult([{ count: '0' }]))
+        .mockResolvedValueOnce(mockQueryResult([]));
+
+      await service.queryPrecincts({} as any);
+      expect(ensureFreshMock).toHaveBeenCalled();
     });
 
     it('joins scan_records and derives validation_status instead of reading a stored column', async () => {

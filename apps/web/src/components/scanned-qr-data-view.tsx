@@ -13,6 +13,42 @@ export interface ContestResult {
   candidates: CandidateVote[];
 }
 
+/** Find the official-DB vote count for a QR candidate by name.
+    Returns null when the candidate has no DB counterpart. */
+function dbVotesFor(
+  dbResults: ContestResult[] | null | undefined,
+  contestCode: string,
+  candidateName: string,
+): number | null {
+  if (!dbResults) return null;
+  const dbContest = dbResults.find(c => c.contest_code === contestCode);
+  if (!dbContest) return null;
+  const match = dbContest.candidates.find(c => c.candidate === candidateName);
+  return match ? match.votes : null;
+}
+
+/** Contest-name divider row color treatment shared with /compare:
+    a row is discrepant when the DB count is known and differs from QR. */
+function isVoteMismatch(qrVotes: number, dbVotes: number | null): boolean {
+  return dbVotes !== null && dbVotes !== qrVotes;
+}
+
+/** True when any structured QR candidate's votes differ from the official
+    DB count. Unmatched candidates (no DB row, shown as "-") are not counted
+    as mismatches — there is no DB number to compare against. */
+export function hasVoteMismatch(
+  qrParsed: ContestResult[] | null | undefined,
+  dbResults: ContestResult[] | null | undefined,
+): boolean {
+  if (!dbResults || !Array.isArray(qrParsed)) return false;
+  return qrParsed.some(contest =>
+    contest.contest_code !== 'RAW' &&
+    contest.candidates.some(c =>
+      isVoteMismatch(c.votes, dbVotesFor(dbResults, contest.contest_code, c.candidate)),
+    ),
+  );
+}
+
 interface VcmMetadata {
   type: string;
   precinct_id: string;
@@ -46,7 +82,12 @@ function showCategoryBadge(category: string): boolean {
 
 export function ContestTable({
   contest,
-}: Readonly<{ contest: ContestResult }>) {
+  dbResults,
+}: Readonly<{
+  contest: ContestResult;
+  dbResults?: ContestResult[] | null;
+}>) {
+  const showDbVotes = dbResults !== undefined && dbResults !== null;
   return (
     <div className="mb-6">
       <div className="mb-2 flex items-center gap-2">
@@ -66,20 +107,49 @@ export function ContestTable({
           <thead>
             <tr className="text-left text-xs font-semibold uppercase tracking-widest text-body">
               <th className="px-3 py-2">Candidate</th>
-              <th className="px-3 py-2 text-right">Votes</th>
+              <th className="px-3 py-2 text-right">Scanned Votes</th>
+              {showDbVotes && (
+                <th className="px-3 py-2 text-right">Electronic Votes</th>
+              )}
             </tr>
           </thead>
           <tbody>
-            {contest.candidates.map(c => (
-              <tr key={`${contest.contest_code}-${c.candidate}`} className="even:bg-zebra">
-                <td className="px-3 py-1.5 text-sm font-medium text-title">
-                  {c.candidate}
-                </td>
-                <td className="px-3 py-1.5 text-right font-mono text-sm tabular-nums text-title">
-                  {c.votes.toLocaleString()}
-                </td>
-              </tr>
-            ))}
+            {contest.candidates.map(c => {
+              const dbVotes = showDbVotes
+                ? dbVotesFor(dbResults, contest.contest_code, c.candidate)
+                : null;
+              const discrepant = isVoteMismatch(c.votes, dbVotes);
+              return (
+                <tr
+                  key={`${contest.contest_code}-${c.candidate}`}
+                  className={discrepant ? 'bg-red-100' : 'even:bg-zebra'}
+                >
+                  <td
+                    className={`px-3 py-1.5 text-sm font-medium ${
+                      discrepant ? 'font-bold text-red-800' : 'text-title'
+                    }`}
+                  >
+                    {c.candidate}
+                  </td>
+                  <td
+                    className={`px-3 py-1.5 text-right font-mono text-sm tabular-nums ${
+                      discrepant ? 'font-bold text-red-700' : 'text-title'
+                    }`}
+                  >
+                    {c.votes.toLocaleString()}
+                  </td>
+                  {showDbVotes && (
+                    <td
+                      className={`px-3 py-1.5 text-right font-mono text-sm tabular-nums ${
+                        discrepant ? 'font-bold text-red-700' : 'text-title'
+                      }`}
+                    >
+                      {dbVotes === null ? '-' : dbVotes.toLocaleString()}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

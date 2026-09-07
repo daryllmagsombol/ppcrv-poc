@@ -3,7 +3,11 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ContestTable, type ContestResult } from '@/components/scanned-qr-data-view';
+import {
+  ContestTable,
+  hasVoteMismatch,
+  type ContestResult,
+} from '@/components/scanned-qr-data-view';
 
 interface Discrepancy {
   contest_code: string;
@@ -53,6 +57,7 @@ interface PrecinctRecords {
   province: string | null;
   municipality: string | null;
   barangay: string | null;
+  db_results: ContestResult[] | null;
   scan_records: ScanRecordDetail[];
 }
 
@@ -133,10 +138,50 @@ function truncateHash(hash: string): string {
   return hash.length > 16 ? `${hash.slice(0, 8)}…${hash.slice(-8)}` : hash;
 }
 
+/** Card-header status badge for one scan record, driven by the live
+    VOTES-vs-DB VOTES comparison: amber when a mismatch exists, green when
+    DB data is available and everything matches, neutral when the official
+    (parquet) data is not available for this precinct. Records without
+    structured QR data keep the stored has_discrepancy flag as fallback. */
+function RecordStatusBadge({
+  record,
+  dbResults,
+}: Readonly<{ record: ScanRecordDetail; dbResults: ContestResult[] | null }>) {
+  const contests = parsedContests(record.qr_parsed);
+  if (contests.length === 0) {
+    if (!record.has_discrepancy) return null;
+    return (
+      <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+        Discrepancies Found
+      </span>
+    );
+  }
+  if (dbResults === null) {
+    return (
+      <span className="rounded bg-zebra px-2 py-0.5 text-xs font-semibold text-body">
+        No Electronic Data Yet
+      </span>
+    );
+  }
+  if (hasVoteMismatch(record.qr_parsed, dbResults)) {
+    return (
+      <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+        Discrepancies Found
+      </span>
+    );
+  }
+  return (
+    <span className="rounded bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-800">
+      No Discrepancies
+    </span>
+  );
+}
+
 /** Scanned-QR section for one scan record: contest tables + report metadata. */
 function RecordQrDetails({
   record,
-}: Readonly<{ record: ScanRecordDetail }>) {
+  dbResults,
+}: Readonly<{ record: ScanRecordDetail; dbResults: ContestResult[] | null }>) {
   const contests = parsedContests(record.qr_parsed);
   const rawEntries = rawQrText(record.qr_parsed);
   const hasMetadata = Boolean(
@@ -184,7 +229,11 @@ function RecordQrDetails({
             Scanned QR Data
           </h4>
           {contests.map(contest => (
-            <ContestTable key={`qr-${contest.contest_code}-${contest.contest_name}`} contest={contest} />
+            <ContestTable
+              key={`qr-${contest.contest_code}-${contest.contest_name}`}
+              contest={contest}
+              dbResults={dbResults}
+            />
           ))}
         </div>
       )}
@@ -311,14 +360,12 @@ export default function PrecinctDetailPage() {
                     {formatDate(record.scanned_at)}
                   </span>
                 </div>
-                {/* Only surface the flag when discrepancies were actually
-                    found — ER Scanner records never compare against DB, so a
-                    "No Discrepancies" badge there would mislead users. */}
-                {record.has_discrepancy && (
-                  <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
-                    Discrepancies Found
-                  </span>
-                )}
+                {/* Status badge in its original header spot — now driven by
+                    the live VOTES-vs-DB VOTES comparison (see
+                    RecordStatusBadge). Stored has_discrepancy is only used as
+                    fallback for records without structured QR data, because
+                    ER Scanner records never compare against DB. */}
+                <RecordStatusBadge record={record} dbResults={data.db_results} />
               </div>
 
               {record.has_discrepancy && record.discrepancy_details && record.discrepancy_details.length > 0 ? (
@@ -341,7 +388,7 @@ export default function PrecinctDetailPage() {
                 </div>
               ) : null}
 
-              <RecordQrDetails record={record} />
+              <RecordQrDetails record={record} dbResults={data.db_results} />
             </div>
           ))}
         </div>
