@@ -28,6 +28,7 @@ variable "tags" {
   type    = map(string)
   default = {}
 }
+
 variable "aliases" {
   type        = list(string)
   default     = []

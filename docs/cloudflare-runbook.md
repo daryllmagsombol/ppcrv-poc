@@ -89,10 +89,14 @@ one less moving part, lower latency.
 Two Terraform merges, because CloudFront rejects an alias whose certificate is not yet issued. A
 single merge carrying both would fail the deploy.
 
-> **How deploys work here.** The `deploy` job in `.github/workflows/build-and-push-etl.yml` runs
-> `terraform apply -auto-approve` on every push to `master`, gated by the protected `prod`
-> environment. That workflow is the one that watches `infra/terraform/**` (the web and api
-> workflows do not), so a Terraform-only change triggers exactly that pipeline.
+> **How deploys work here.** All three `build-and-push-*` workflows run
+> `terraform apply -auto-approve` in their `deploy` job on every push to `master`, gated by the
+> protected `prod` environment. So a web-only or api-only change also applies Terraform, not just
+> an infra change.
+>
+> They differ only in what *triggers* them: `build-and-push-etl` is the one watching
+> `infra/terraform/**`, so a Terraform-only change runs that pipeline. `web` watches `apps/web/**`
+> and `api` watches `apps/api/**`, plus the shared root files.
 >
 > Set values as the committed `default` in `variables.tf`, **never** in `terraform.tfvars`.
 > `.gitignore` excludes tfvars and CI runs without it, so a tfvars-only value reads as empty in CI
