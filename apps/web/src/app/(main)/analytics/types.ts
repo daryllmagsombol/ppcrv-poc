@@ -1,23 +1,13 @@
-export interface RegionStatus {
+export interface GeoStatus {
   name: string;
   totalPrecincts: number;
   reportedPrecincts: number;
   completionRate: number;
 }
 
-export interface ProvinceStatus {
-  name: string;
-  totalPrecincts: number;
-  reportedPrecincts: number;
-  completionRate: number;
-}
-
-export interface CityStatus {
-  name: string;
-  totalPrecincts: number;
-  reportedPrecincts: number;
-  completionRate: number;
-}
+export type RegionStatus = GeoStatus;
+export type ProvinceStatus = GeoStatus;
+export type CityStatus = GeoStatus;
 
 export interface VoteShareCandidate {
   name: string;

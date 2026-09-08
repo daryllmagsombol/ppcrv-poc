@@ -49,6 +49,17 @@ function esc(val: string): string {
   return val.replace(/'/g, "''");
 }
 
+interface GeoStatus {
+  name: string;
+  totalPrecincts: number;
+  reportedPrecincts: number;
+  completionRate: number;
+}
+
+function completionRate(reportedPrecincts: number, totalPrecincts: number): number {
+  return totalPrecincts > 0 ? Math.round((reportedPrecincts / totalPrecincts) * 10000) / 100 : 0;
+}
+
 // ── Seed functions ──────────────────────────────────────────────────
 
 async function seedContestList(redis: Redis): Promise<number> {
@@ -75,34 +86,50 @@ async function seedContestList(redis: Redis): Promise<number> {
   return entries.length;
 }
 
-async function seedGeographyStatus(redis: Redis): Promise<number> {
+async function seedGeographyStatus(redis: Redis, pgPool: Pool): Promise<number> {
   console.log('Seeding geography status...');
   let totalKeys = 0;
 
+  // Helper: merge PostgreSQL totals with DuckDB reported counts
+  function mergeGeoStatus(
+    pgRows: Record<string, any>[],
+    duckRows: Record<string, any>[],
+    nameCol: string,
+  ): GeoStatus[] {
+    const reportedMap = new Map<string, number>();
+    for (const r of duckRows) {
+      reportedMap.set(String(r[nameCol]), Number(r.reported_precincts || 0));
+    }
+    return pgRows.map((r) => {
+      const name = String(r[nameCol]);
+      const totalPrecincts = Number(r.total_precincts || 0);
+      const reportedPrecincts = reportedMap.get(name) || 0;
+      return { name, totalPrecincts, reportedPrecincts, completionRate: completionRate(reportedPrecincts, totalPrecincts) };
+    });
+  }
+
   // ── Regions ──
   console.log('  Regions...');
-  const regions = await query(`
-    SELECT reg_name,
-           COUNT(*) as total_precincts,
-           SUM(CASE WHEN has_votes > 0 THEN 1 ELSE 0 END) as reported_precincts
-    FROM (
-      SELECT reg_name, pollplace, SUM(total_votes) as has_votes
-      FROM read_parquet('${esc(levelGlob('precinct'))}', union_by_name=true)
-      GROUP BY reg_name, pollplace
-    ) sub
+  const pgRegions = (await pgPool.query(`
+    SELECT reg_name, COUNT(*) as total_precincts
+    FROM ref_precincts
+    GROUP BY reg_name
+    ORDER BY reg_name
+  `.trim().replace(/\s+/g, ' '))).rows;
+
+  const reportedRegions = await query(`
+    SELECT reg_name, COUNT(DISTINCT precinct_code) as reported_precincts
+    FROM read_parquet('${esc(levelGlob('precinct'))}', union_by_name=true)
     GROUP BY reg_name
     ORDER BY reg_name
   `.trim().replace(/\s+/g, ' '));
 
+  const regions = mergeGeoStatus(pgRegions, reportedRegions, 'reg_name');
+
   if (regions.length > 0) {
     const pipeline = redis.pipeline();
     for (const r of regions) {
-      const total = Number(r.total_precincts || 0);
-      const reported = Number(r.reported_precincts || 0);
-      const cr = total > 0 ? Math.round((reported / total) * 100) : 0;
-      pipeline.hset('analytics:geo:regions', String(r.reg_name), JSON.stringify({
-        name: r.reg_name, totalPrecincts: total, reportedPrecincts: reported, completionRate: cr,
-      }));
+      pipeline.hset('analytics:geo:regions', r.name, JSON.stringify(r));
     }
     await pipeline.exec();
   }
@@ -113,30 +140,29 @@ async function seedGeographyStatus(redis: Redis): Promise<number> {
   console.log('  Provinces...');
   let provinceCount = 0;
   for (const reg of regions) {
-    const provinces = await query(`
-      SELECT prv_name,
-             COUNT(*) as total_precincts,
-             SUM(CASE WHEN has_votes > 0 THEN 1 ELSE 0 END) as reported_precincts
-      FROM (
-        SELECT prv_name, pollplace, SUM(total_votes) as has_votes
-        FROM read_parquet('${esc(levelGlob('precinct'))}', union_by_name=true)
-        WHERE reg_name = '${esc(String(reg.reg_name))}'
-        GROUP BY prv_name, pollplace
-      ) sub
+    const pgProvinces = (await pgPool.query(`
+      SELECT prv_name, COUNT(*) as total_precincts
+      FROM ref_precincts
+      WHERE reg_name = $1
+      GROUP BY prv_name
+      ORDER BY prv_name
+    `.trim().replace(/\s+/g, ' '), [reg.name])).rows;
+
+    const reportedProvinces = await query(`
+      SELECT prv_name, COUNT(DISTINCT precinct_code) as reported_precincts
+      FROM read_parquet('${esc(levelGlob('precinct'))}', union_by_name=true)
+      WHERE reg_name = '${esc(reg.name)}'
       GROUP BY prv_name
       ORDER BY prv_name
     `.trim().replace(/\s+/g, ' '));
 
+    const provinces = mergeGeoStatus(pgProvinces, reportedProvinces, 'prv_name');
+
     if (provinces.length > 0) {
       const pipeline = redis.pipeline();
-      const key = `analytics:geo:province:${reg.reg_name}`;
+      const key = `analytics:geo:province:${reg.name}`;
       for (const p of provinces) {
-        const total = Number(p.total_precincts || 0);
-        const reported = Number(p.reported_precincts || 0);
-        const cr = total > 0 ? Math.round((reported / total) * 100) : 0;
-        pipeline.hset(key, String(p.prv_name), JSON.stringify({
-          name: p.prv_name, totalPrecincts: total, reportedPrecincts: reported, completionRate: cr,
-        }));
+        pipeline.hset(key, p.name, JSON.stringify(p));
       }
       await pipeline.exec();
       provinceCount += provinces.length;
@@ -149,30 +175,37 @@ async function seedGeographyStatus(redis: Redis): Promise<number> {
   console.log('  Cities (batch query)...');
   let cityCount = 0;
 
-  const allCities = await query(`
-    SELECT reg_name, prv_name, mun_name,
-           COUNT(*) as total_precincts,
-           SUM(CASE WHEN has_votes > 0 THEN 1 ELSE 0 END) as reported_precincts
-    FROM (
-      SELECT reg_name, prv_name, mun_name, pollplace, SUM(total_votes) as has_votes
-      FROM read_parquet('${esc(levelGlob('precinct'))}', union_by_name=true)
-      GROUP BY reg_name, prv_name, mun_name, pollplace
-    ) sub
+  const pgCities = (await pgPool.query(`
+    SELECT reg_name, prv_name, mun_name, COUNT(*) as total_precincts
+    FROM ref_precincts
+    GROUP BY reg_name, prv_name, mun_name
+    ORDER BY reg_name, prv_name, mun_name
+  `.trim().replace(/\s+/g, ' '))).rows;
+
+  const reportedCities = await query(`
+    SELECT reg_name, prv_name, mun_name, COUNT(DISTINCT precinct_code) as reported_precincts
+    FROM read_parquet('${esc(levelGlob('precinct'))}', union_by_name=true)
     GROUP BY reg_name, prv_name, mun_name
     ORDER BY reg_name, prv_name, mun_name
   `.trim().replace(/\s+/g, ' '));
 
+  // Merge by composite key: reg/prv/mun
+  const reportedCityMap = new Map<string, number>();
+  for (const r of reportedCities) {
+    reportedCityMap.set(`${r.reg_name}|${r.prv_name}|${r.mun_name}`, Number(r.reported_precincts || 0));
+  }
+
   // Group cities by region:province and load into Redis
-  const cityGroups: Map<string, { name: string; totalPrecincts: number; reportedPrecincts: number; completionRate: number }[]> = new Map();
-  for (const c of allCities) {
+  const cityGroups: Map<string, GeoStatus[]> = new Map();
+  for (const c of pgCities) {
     const reg = String(c.reg_name);
     const prv = String(c.prv_name);
+    const mun = String(c.mun_name);
     const groupKey = `${reg}:${prv}`;
-    const total = Number(c.total_precincts || 0);
-    const reported = Number(c.reported_precincts || 0);
-    const cr = total > 0 ? Math.round((reported / total) * 100) : 0;
+    const totalPrecincts = Number(c.total_precincts || 0);
+    const reportedPrecincts = reportedCityMap.get(`${reg}|${prv}|${mun}`) || 0;
     if (!cityGroups.has(groupKey)) cityGroups.set(groupKey, []);
-    cityGroups.get(groupKey)!.push({ name: String(c.mun_name), totalPrecincts: total, reportedPrecincts: reported, completionRate: cr });
+    cityGroups.get(groupKey)!.push({ name: mun, totalPrecincts, reportedPrecincts, completionRate: completionRate(reportedPrecincts, totalPrecincts) });
   }
 
   const pipeline = redis.pipeline();
@@ -394,14 +427,7 @@ const PARSE_HISTORY_DDL = `
   )
 `;
 
-async function insertParseHistory(version: number) {
-  const pgPool = new Pool({
-    host: process.env.PGHOST || 'localhost',
-    database: process.env.PGDATABASE || 'pprcv_local',
-    user: process.env.PGUSER || process.env.USER || process.env.USERNAME || 'postgres',
-    password: process.env.PGPASSWORD,
-  });
-
+async function insertParseHistory(pgPool: Pool, version: number) {
   try {
     await pgPool.query(PARSE_HISTORY_DDL);
 
@@ -429,8 +455,6 @@ async function insertParseHistory(version: number) {
     console.log(`Parse history recorded: ${filename} (SHA-256: ${sha256}, rows: ${csvRowCount})`);
   } catch (err) {
     console.error('Failed to insert parse history:', err);
-  } finally {
-    await pgPool.end();
   }
 }
 
@@ -440,6 +464,12 @@ async function main() {
   console.log(`Redis URL: ${REDIS_URL}`);
 
   const redis = new Redis(REDIS_URL!, { maxRetriesPerRequest: 3 });
+  const pgPool = new Pool({
+    host: process.env.PGHOST || 'localhost',
+    database: process.env.PGDATABASE || 'pprcv_local',
+    user: process.env.PGUSER || process.env.USER || process.env.USERNAME || 'postgres',
+    password: process.env.PGPASSWORD,
+  });
 
   try {
     const start = Date.now();
@@ -448,7 +478,7 @@ async function main() {
     console.log(`Cleared ${removed} keys from previous datasets before seeding.`);
 
     await seedContestList(redis);
-    await seedGeographyStatus(redis);
+    await seedGeographyStatus(redis, pgPool);
     await seedVoteShare(redis);
     await seedUndervotes(redis);
 
@@ -464,7 +494,7 @@ async function main() {
     // publish below so push-triggered /api/last-updated fetches already see
     // this run's timestamp.
     if (CSV_PATH && fs.existsSync(CSV_PATH)) {
-      await insertParseHistory(newVersion);
+      await insertParseHistory(pgPool, newVersion);
     }
 
     // Notify connected SSE clients (EventsController) that results changed.
@@ -473,6 +503,7 @@ async function main() {
     console.log(`Published results:changed ${newVersion}`);
   } finally {
     await redis.quit();
+    await pgPool.end();
     if (db) {
       db.closeSync();
     }
