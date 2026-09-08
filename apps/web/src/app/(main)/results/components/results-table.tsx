@@ -82,24 +82,14 @@ function ArrowCircle({ direction }: Readonly<{ direction: 'prev' | 'next' }>) {
       aria-hidden="true"
       className="block"
     >
-      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.5" />
-      {direction === 'next' ? (
-        <path
-          d="m9 8 4 4-4 4"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      ) : (
-        <path
-          d="m15 8-4 4 4 4"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      )}
+      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d={direction === 'next' ? 'M10 8l4 4-4 4' : 'M14 8l-4 4 4 4'}
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -195,7 +185,7 @@ function ContestTable({ contest, positions }: Readonly<{ contest: ContestGroup; 
             onClick={() => setPage(Math.max(1, safePage - 1))}
             disabled={safePage <= 1}
             aria-label="Previous page"
-            className="text-primary transition-opacity hover:opacity-70 disabled:opacity-40"
+            className="mx-2 text-primary transition-opacity hover:opacity-70 disabled:opacity-40"
           >
             <ArrowCircle direction="prev" />
           </button>
@@ -232,7 +222,7 @@ function ContestTable({ contest, positions }: Readonly<{ contest: ContestGroup; 
             onClick={() => setPage(Math.min(totalPages, safePage + 1))}
             disabled={safePage >= totalPages}
             aria-label="Next page"
-            className="text-primary transition-opacity hover:opacity-70 disabled:opacity-40"
+            className="mx-2 text-primary transition-opacity hover:opacity-70 disabled:opacity-40"
           >
             <ArrowCircle direction="next" />
           </button>
