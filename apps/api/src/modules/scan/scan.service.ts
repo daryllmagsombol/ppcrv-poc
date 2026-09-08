@@ -1,4 +1,4 @@
-import { Injectable, OnModuleInit, ConflictException, NotFoundException, Optional } from '@nestjs/common';
+import { Injectable, OnModuleInit, NotFoundException, Optional } from '@nestjs/common';
 import { DiscrepancyStatusService } from '../precinct/discrepancy-status.service';
 import { Pool } from 'pg';
 import { execFileSync } from 'node:child_process';
@@ -248,9 +248,6 @@ export class ScanService implements OnModuleInit {
       [dto.precinct_id],
     );
     const existingCount = Number.parseInt(countResult.rows[0].count, 10);
-    if (existingCount >= 2) {
-      throw new ConflictException('Precinct already fully validated (2 scans recorded)');
-    }
 
     // Extract VCM metadata (hashes, turnout stats) from the raw QR codes so
     // every scan record carries the report details regardless of which page
@@ -343,12 +340,15 @@ export class ScanService implements OnModuleInit {
       throw new NotFoundException(`Precinct ${precinctId} not found`);
     }
 
+    // Only the 2 most recent records are surfaced for validation display;
+    // older records stay in the table for auditing (see /api/scan/history).
     const records = await this.pool.query(
       `SELECT id, scanned_by, scanned_at, has_discrepancy, discrepancy_details,
               qr_parsed, report_hash, result_hash, registered_voters, ballots_counted
        FROM scan_records
        WHERE precinct_id = $1
-       ORDER BY scanned_at DESC`,
+       ORDER BY scanned_at DESC, id DESC
+       LIMIT 2`,
       [precinctId],
     );
 

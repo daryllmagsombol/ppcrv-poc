@@ -110,10 +110,10 @@ All results routes are cached in Redis keyed `results:cache:v{version}:...` (ver
 |---|---|---|---|
 | POST | `/api/scan/compare` | `ScanCompareDto`: `precinct_id` (or `'auto-detect'`), `qr_raw_1?..3?` | `ComparisonResult` (`interfaces.ts:40-55`): precinct_id, geography fields, `qr_parsed: ContestResult[]`, `qr_metadata?`, `db_results`, `has_discrepancy`, `discrepancy_details[]`, `warning?` |
 | POST | `/api/scan/parse` | same DTO | `ParseResult` (`interfaces.ts:57-69`) — parsing only, no DB comparison |
-| POST | `/api/scan/upload` | `ScanUploadDto`: precinct_id, geography?, `qr_raw_1..3?`, `qr_parsed?`, `db_results?`, `has_discrepancy?`, `discrepancy_details?`, `scanned_by?` | `{ id, uploaded: true, validation_status: 'Partial'\|'Yes', scan_count }`; **409 Conflict** if precinct already has 2 scans (`scan.service.ts:245-247`) |
+| POST | `/api/scan/upload` | `ScanUploadDto`: precinct_id, geography?, `qr_raw_1..3?`, `qr_parsed?`, `db_results?`, `has_discrepancy?`, `discrepancy_details?`, `scanned_by?` | `{ id, uploaded: true, validation_status: 'Partial'\|'Yes', scan_count }`; accepts any number of scans per precinct (no 409); the 2 most recent records drive validation display |
 | GET | `/api/scan/history?limit=` | — | recent `scan_records[]` (default 50) |
 | GET | `/api/scan/precinct-status/:id` | — | `{ scan_count, validation_status }` (0→'No', 1→'Partial', ≥2→'Yes', `scan.service.ts:15-19`) |
-| GET | `/api/scan/precinct/:id/records` | — | `{ precinct_id, geography…, db_results: ContestResult[] \| null, scan_records: [...] }`; `db_results` is one live parquet (DuckDB) query for the precinct shared by all scan records — `null` when the precinct has no parquet rows or the DuckDB query fails; 404 if precinct not in `ref_precincts` |
+| GET | `/api/scan/precinct/:id/records` | — | `{ precinct_id, geography…, db_results: ContestResult[] \| null, scan_records: [...] }` — `scan_records` limited to the 2 most recent scans per precinct (older records remain in `scan_records` for audit via `/api/scan/history`); `db_results` is one live parquet (DuckDB) query for the precinct shared by all scan records — `null` when the precinct has no parquet rows or the DuckDB query fails; 404 if precinct not in `ref_precincts` |
 
 ### AnalyticsController — `@Controller('api/analytics')`, `@Public()` (`analytics.controller.ts:6-8`)
 
@@ -325,7 +325,7 @@ Documented in `apps/api/.env.example`.
 - Standard Nest exceptions mapped to semantics: 401 `UnauthorizedException` (deliberately generic
   login errors), 403 `ForbiddenException` (RolesGuard), 400 `BadRequestException` (malformed
   queries, DuckDB failures, geo ancestor-chain gaps), 404 `NotFoundException` (unknown user/
-  precinct), 409 `ConflictException` (third scan for a precinct), 400 with friendly messages for
+  precinct), 400 with friendly messages for
   PG unique-violations in `createUser` (`users.service.ts:159-168`).
 - **Graceful degradation over 500s**: Redis unavailable → DuckDB fallback or empty analytics
   results (`analytics.service.ts:172-179,217-222`); cache-write failures logged as warnings
