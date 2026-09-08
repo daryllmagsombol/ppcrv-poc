@@ -404,9 +404,32 @@ module "cloudfront" {
 }
 ```
 
+**Edit 4:** in `infra/terraform/main.tf`, inside `module "etl_storage"` (around line 220), widen
+the S3 upload CORS origins.
+
+The ETL dashboard PUTs the file **straight from the browser to S3** using a presigned URL, and
+`s3-upload.ts` sets a `Content-Type` header, which forces a CORS preflight. That hop never touches
+Cloudflare or CloudFront, so S3 must allow the new origin by name. Without this, uploads from
+`results.ppcrv.org` fail the preflight with *"No 'Access-Control-Allow-Origin' header"* while
+every other page works normally.
+
+```hcl
+  # Presigned-upload CORS origins. The ETL dashboard PUTs the file straight from
+  # the browser to S3, so this must list every origin the app is served from --
+  # that hop never touches Cloudflare or CloudFront. Missing an origin fails the
+  # preflight and the upload dies with "No 'Access-Control-Allow-Origin' header".
+  # The CloudFront domain stays listed so uploads keep working from the AWS URL
+  # until it is locked down.
+  cors_allowed_origins = concat(
+    ["https://${module.cloudfront.distribution_domain_name}"],
+    [for h in var.public_hostnames : "https://${h}"],
+  )
+```
+
 Merge into `master`.
 
-**Gate: PR merged. Proceed to Step 7.**
+**Gate: PR merged. Proceed to Step 7.** Expect `0 to add, 2 to change, 0 to destroy`: the
+distribution and the S3 CORS rule.
 
 ---
 
@@ -473,7 +496,8 @@ Run these yourself against `https://results.ppcrv.org`:
 
 - [ ] Log in as admin. Land on `/user-management`. Hard-refresh: no redirect loop.
 - [ ] Log in as a volunteer. Land on `/validate`.
-- [ ] Upload reference CSVs then `results.csv` at `/etl-dashboard`, trigger a run, watch it
+- [ ] Upload reference CSVs then `results.csv` at `/etl-dashboard` (this is the CORS check: the
+      browser PUTs direct to S3, bypassing Cloudflare), trigger a run, watch it
       complete. Confirm `/api/last-updated` moves and `/results` renders it.
 - [ ] Scan a QR at `/qr-scanner` (camera needs HTTPS, which Cloudflare provides).
 - [ ] Open `/barmm/sectoral-women` and leave it a minute: results show and the live connection
@@ -785,6 +809,7 @@ The error code tells you which side is wrong.
 | Browser certificate warning | Universal SSL still issuing | Wait up to 15 minutes. Free plan covers `ppcrv.org` and one subdomain level, which `results.ppcrv.org` satisfies. |
 | No `cf-cache-status` header | Record is grey cloud | Set the `results` record to Proxied (orange cloud). |
 | Login loops back to the login page | Cache or cookie handling | Confirm no "Cache Everything" rule exists and Rocket Loader is off. |
+| ETL upload fails, everything else works | S3 CORS does not list the new origin | Confirm Edit 4 of Step 6 was applied. Check with `aws s3api get-bucket-cors --bucket ppcrv-etl-023894313831-ap-southeast-1`. |
 | Everything 403s after Phase 2 | Allowlist not matching Cloudflare | Roll back (above), then re-check the IP lists in Step 12. |
 | A different `ppcrv.org` service broke | Wrong record edited | Only `results` and the validation record should have changed. Compare against the original 25 records. |
 
