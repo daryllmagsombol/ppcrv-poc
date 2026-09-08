@@ -1,30 +1,21 @@
-import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
+import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
+import { Pool } from 'pg';
 import { RedisService } from '../redis/redis.service';
 
 // --- Public response types (unchanged) ---
 
-export interface RegionStatus {
+export interface GeoStatus {
   name: string;
   totalPrecincts: number;
   reportedPrecincts: number;
   completionRate: number;
 }
 
-export interface ProvinceStatus {
-  name: string;
-  totalPrecincts: number;
-  reportedPrecincts: number;
-  completionRate: number;
-}
-
-export interface CityStatus {
-  name: string;
-  totalPrecincts: number;
-  reportedPrecincts: number;
-  completionRate: number;
-}
+export type RegionStatus = GeoStatus;
+export type ProvinceStatus = GeoStatus;
+export type CityStatus = GeoStatus;
 
 export interface VoteShareCandidate {
   name: string;
@@ -78,41 +69,65 @@ function duckdbQuery(sql: string): any[] {
   return output.trim() ? JSON.parse(output) : [];
 }
 
-function duckdbGeographyStatus(
+// --- Hybrid geography status: PostgreSQL totals + DuckDB reported ---
+
+function completionRate(reportedPrecincts: number, totalPrecincts: number): number {
+  return totalPrecincts > 0 ? Math.round((reportedPrecincts / totalPrecincts) * 10000) / 100 : 0;
+}
+
+async function hybridGeographyStatus(
+  pool: Pool,
   parquetBase: string,
-  whereClause: string,
+  pgWhere: string,
+  pgParams: any[],
   selectCol: string,
-): { name: string; totalPrecincts: number; reportedPrecincts: number; completionRate: number }[] {
+  duckWhere: string,
+): Promise<GeoStatus[]> {
   const glob = `${parquetBase}/precinct/**/*.parquet`;
-  const sql = `
-    SELECT ${selectCol},
-           COUNT(*) as total_precincts,
-           SUM(CASE WHEN has_votes > 0 THEN 1 ELSE 0 END) as reported_precincts
-    FROM (
-      SELECT ${selectCol}, pollplace, SUM(total_votes) as has_votes
-      FROM '${glob}'
-      ${whereClause}
-      GROUP BY ${selectCol}, pollplace
-    ) sub
+
+  const pgSql = `
+    SELECT ${selectCol} as name, COUNT(*) as total_precincts
+    FROM ref_precincts
+    ${pgWhere}
     GROUP BY ${selectCol}
     ORDER BY ${selectCol}
-  `.trim().replaceAll(/\s+/g, ' ');
+  `.trim().replace(/\s+/g, ' ');
 
-  let rows: any[];
+  const duckSql = `
+    SELECT ${selectCol} as name, COUNT(DISTINCT precinct_code) as reported_precincts
+    FROM read_parquet('${glob}')
+    ${duckWhere}
+    GROUP BY ${selectCol}
+    ORDER BY ${selectCol}
+  `.trim().replace(/\s+/g, ' ');
+
+  let pgRows: any[] = [];
+  let duckRows: any[] = [];
   try {
-    rows = duckdbQuery(sql);
-  } catch {
-    rows = [];
+    const result = await pool.query(pgSql, pgParams);
+    pgRows = result.rows;
+  } catch (err) {
+    console.warn('hybridGeographyStatus: PG query failed, falling back to empty totals:', err);
+    pgRows = [];
+  }
+  try {
+    duckRows = duckdbQuery(duckSql);
+  } catch (err) {
+    console.warn('hybridGeographyStatus: DuckDB query failed, falling back to empty reported:', err);
+    duckRows = [];
   }
 
-  return rows.map((r: any) => ({
-    name: r[selectCol],
-    totalPrecincts: Number(r.total_precincts),
-    reportedPrecincts: Number(r.reported_precincts),
-    completionRate: Number(r.total_precincts) > 0
-      ? Math.round((Number(r.reported_precincts) / Number(r.total_precincts)) * 100)
-      : 0,
-  }));
+  const reportedMap = new Map<string, number>();
+  for (const r of duckRows) {
+    reportedMap.set(String(r.name), Number(r.reported_precincts || 0));
+  }
+
+  return pgRows.map((r: any) => {
+    const name = String(r.name);
+    const totalPrecincts = Number(r.total_precincts);
+    const reportedPrecincts = reportedMap.get(name) || 0;
+    return { name, totalPrecincts, reportedPrecincts, completionRate: completionRate(reportedPrecincts, totalPrecincts) };
+  });
 }
 
 function duckdbVoteShare(
@@ -140,7 +155,8 @@ function duckdbVoteShare(
   let rows: any[];
   try {
     rows = duckdbQuery(sql);
-  } catch {
+  } catch (err) {
+    console.warn('duckdbVoteShare: DuckDB query failed, returning empty:', err);
     rows = [];
   }
 
@@ -158,15 +174,22 @@ function duckdbVoteShare(
 // --- Main Service ---
 
 @Injectable()
-export class AnalyticsService implements OnModuleInit {
+export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AnalyticsService.name);
   private readonly parquetBase: string;
+  private readonly pool: Pool;
   private redisReady = false;
 
   constructor(private readonly redis: RedisService) {
     this.parquetBase =
       process.env.PARQUET_BASE_PATH ||
       path.resolve(__dirname, '..', '..', '..', '..', '..', 'apps', 'etl', 'output');
+    this.pool = new Pool({
+      host: process.env.PGHOST || 'localhost',
+      database: process.env.PGDATABASE || 'pprcv_local',
+      user: process.env.PGUSER || process.env.USER || 'postgres',
+      password: process.env.PGPASSWORD,
+    });
   }
 
   async onModuleInit(): Promise<void> {
@@ -174,8 +197,12 @@ export class AnalyticsService implements OnModuleInit {
     if (this.redisReady) {
       this.logger.log('Redis available — serving analytics from Redis');
     } else {
-      this.logger.warn('Redis unavailable — using DuckDB fallback');
+      this.logger.warn('Redis unavailable — using hybrid PG+DuckDB fallback');
     }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.pool.end();
   }
 
   // --- Geography Status ---
@@ -185,7 +212,7 @@ export class AnalyticsService implements OnModuleInit {
       const data = await this.redis.hgetallGeoStatus('analytics:geo:regions');
       return Object.entries(data).map(([name, d]) => ({ ...d, name }));
     }
-    return duckdbGeographyStatus(this.parquetBase, '', 'reg_name');
+    return hybridGeographyStatus(this.pool, this.parquetBase, '', [], 'reg_name', '');
   }
 
   async getProvinceStatus(region: string): Promise<ProvinceStatus[]> {
@@ -193,8 +220,12 @@ export class AnalyticsService implements OnModuleInit {
       const data = await this.redis.hgetallGeoStatus(`analytics:geo:province:${region}`);
       return Object.entries(data).map(([name, d]) => ({ ...d, name }));
     }
-    const where = `WHERE reg_name = '${region.replaceAll("'", "''")}'`;
-    return duckdbGeographyStatus(this.parquetBase, where, 'prv_name');
+    const escRegion = region.replaceAll("'", "''");
+    return hybridGeographyStatus(
+      this.pool, this.parquetBase,
+      'WHERE reg_name = $1', [region], 'prv_name',
+      `WHERE reg_name = '${escRegion}'`,
+    );
   }
 
   async getCityStatus(region: string, province: string): Promise<CityStatus[]> {
@@ -202,8 +233,13 @@ export class AnalyticsService implements OnModuleInit {
       const data = await this.redis.hgetallGeoStatus(`analytics:geo:city:${region}:${province}`);
       return Object.entries(data).map(([name, d]) => ({ ...d, name }));
     }
-    const where = `WHERE reg_name = '${region.replaceAll("'", "''")}' AND prv_name = '${province.replaceAll("'", "''")}'`;
-    return duckdbGeographyStatus(this.parquetBase, where, 'mun_name');
+    const escRegion = region.replaceAll("'", "''");
+    const escProvince = province.replaceAll("'", "''");
+    return hybridGeographyStatus(
+      this.pool, this.parquetBase,
+      'WHERE reg_name = $1 AND prv_name = $2', [region, province], 'mun_name',
+      `WHERE reg_name = '${escRegion}' AND prv_name = '${escProvince}'`,
+    );
   }
 
   // --- Vote Share ---

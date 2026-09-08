@@ -1,12 +1,24 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { AnalyticsService } from '../analytics.service';
 import { RedisService } from '../../redis/redis.service';
+import { Pool } from 'pg';
 
 const execFileSyncMock = jest.fn();
 
 jest.mock('child_process', () => ({
   execFileSync: (...args: any[]) => execFileSyncMock(...args),
 }));
+
+jest.mock('pg', () => {
+  const mockQuery = jest.fn();
+  return {
+    Pool: jest.fn().mockImplementation(() => ({
+      query: mockQuery,
+      end: jest.fn(),
+    })),
+    __mockQuery: mockQuery,
+  };
+});
 
 type RedisMock = Pick<
   RedisService,
@@ -152,10 +164,22 @@ describe('AnalyticsService', () => {
     });
   });
 
-  describe('with Redis unavailable (DuckDB fallback)', () => {
-    it('getGeographyStatus queries DuckDB and returns mapped results', async () => {
+  describe('with Redis unavailable (hybrid PG+DuckDB fallback)', () => {
+    let mockQuery: jest.Mock;
+
+    beforeEach(() => {
+      const pg = require('pg');
+      mockQuery = pg.__mockQuery;
+      mockQuery.mockReset();
+      execFileSyncMock.mockReset();
+    });
+
+    it('getGeographyStatus queries PG for totals and DuckDB for reported', async () => {
+      mockQuery.mockResolvedValue({
+        rows: [{ name: 'NCR', total_precincts: '100' }],
+      });
       execFileSyncMock.mockReturnValue(
-        JSON.stringify([{ reg_name: 'NCR', total_precincts: '100', reported_precincts: '80' }]),
+        JSON.stringify([{ name: 'NCR', reported_precincts: '80' }]),
       );
 
       const result = await service.getGeographyStatus();
@@ -163,10 +187,12 @@ describe('AnalyticsService', () => {
       expect(result).toEqual([
         { name: 'NCR', totalPrecincts: 100, reportedPrecincts: 80, completionRate: 80 },
       ]);
+      expect(mockQuery).toHaveBeenCalled();
       expect(execFileSyncMock).toHaveBeenCalled();
     });
 
-    it('getGeographyStatus handles empty DuckDB result', async () => {
+    it('getGeographyStatus handles empty results', async () => {
+      mockQuery.mockResolvedValue({ rows: [] });
       execFileSyncMock.mockReturnValue(JSON.stringify([]));
 
       const result = await service.getGeographyStatus();
@@ -174,19 +200,66 @@ describe('AnalyticsService', () => {
       expect(result).toEqual([]);
     });
 
-    it('getGeographyStatus handles DuckDB error', async () => {
-      execFileSyncMock.mockImplementation(() => {
-        throw new Error('DuckDB unavailable');
+    it('getGeographyStatus returns reported=0 when DuckDB has no data for a region', async () => {
+      mockQuery.mockResolvedValue({
+        rows: [{ name: 'NCR', total_precincts: '100' }],
       });
+      execFileSyncMock.mockReturnValue(JSON.stringify([]));
+
+      const result = await service.getGeographyStatus();
+
+      expect(result).toEqual([
+        { name: 'NCR', totalPrecincts: 100, reportedPrecincts: 0, completionRate: 0 },
+      ]);
+    });
+
+    it('getGeographyStatus excludes PG regions not present in DuckDB results', async () => {
+      mockQuery.mockResolvedValue({
+        rows: [
+          { name: 'NCR', total_precincts: '100' },
+          { name: 'BARMM', total_precincts: '200' },
+        ],
+      });
+      execFileSyncMock.mockReturnValue(
+        JSON.stringify([{ name: 'NCR', reported_precincts: '80' }]),
+      );
+
+      const result = await service.getGeographyStatus();
+
+      expect(result).toHaveLength(2);
+      expect(result.find(r => r.name === 'NCR')?.reportedPrecincts).toBe(80);
+      expect(result.find(r => r.name === 'BARMM')?.reportedPrecincts).toBe(0);
+    });
+
+    // Guards the 2-decimal rounding: 533/534 = 99.81% must NOT round to 100.
+    it('getGeographyStatus keeps 2 decimals for non-whole ratios', async () => {
+      mockQuery.mockResolvedValue({
+        rows: [{ name: 'BASILAN', total_precincts: '534' }],
+      });
+      execFileSyncMock.mockReturnValue(
+        JSON.stringify([{ name: 'BASILAN', reported_precincts: '533' }]),
+      );
+
+      const result = await service.getGeographyStatus();
+
+      expect(result[0].completionRate).toBe(99.81);
+    });
+
+    it('getGeographyStatus handles PG error gracefully', async () => {
+      mockQuery.mockRejectedValue(new Error('PG unavailable'));
+      execFileSyncMock.mockReturnValue(JSON.stringify([{ name: 'NCR', reported_precincts: '80' }]));
 
       const result = await service.getGeographyStatus();
 
       expect(result).toEqual([]);
     });
 
-    it('getProvinceStatus queries DuckDB with region filter', async () => {
+    it('getProvinceStatus queries with region filter', async () => {
+      mockQuery.mockResolvedValue({
+        rows: [{ name: 'METRO MANILA', total_precincts: '50' }],
+      });
       execFileSyncMock.mockReturnValue(
-        JSON.stringify([{ prv_name: 'METRO MANILA', total_precincts: '50', reported_precincts: '40' }]),
+        JSON.stringify([{ name: 'METRO MANILA', reported_precincts: '40' }]),
       );
 
       const result = await service.getProvinceStatus('NCR');
@@ -196,15 +269,19 @@ describe('AnalyticsService', () => {
       expect(result[0].reportedPrecincts).toBe(40);
     });
 
-    it('getCityStatus queries DuckDB with region + province filter', async () => {
+    it('getCityStatus queries with region + province filter', async () => {
+      mockQuery.mockResolvedValue({
+        rows: [{ name: 'MANILA', total_precincts: '20' }],
+      });
       execFileSyncMock.mockReturnValue(
-        JSON.stringify([{ mun_name: 'MANILA', total_precincts: '20', reported_precincts: '15' }]),
+        JSON.stringify([{ name: 'MANILA', reported_precincts: '15' }]),
       );
 
       const result = await service.getCityStatus('NCR', 'METRO MANILA');
 
       expect(result[0].name).toBe('MANILA');
       expect(result[0].totalPrecincts).toBe(20);
+      expect(result[0].reportedPrecincts).toBe(15);
     });
 
     it('getVoteShare queries DuckDB with contest filter', async () => {
