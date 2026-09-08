@@ -81,3 +81,9 @@ variable "github_repo_full_name" {
   type        = string
   default     = "novare-technologies/sqe-ppcrv-revamp"
 }
+
+variable "public_hostnames" {
+  description = "Public hostnames served via Cloudflare. The first becomes the ACM certificate's primary domain, the rest become SANs; all are attached to CloudFront as alternate domain names. Empty keeps the default *.cloudfront.net certificate. NOTE: this default is what CI applies, because terraform.tfvars is gitignored; setting it there only would make the next master deploy destroy the certificate."
+  type        = list(string)
+  default     = ["results.ppcrv.org"]
+}
