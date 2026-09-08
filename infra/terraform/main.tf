@@ -154,6 +154,9 @@ module "cloudfront" {
 
   origin_verify_secret = module.secrets.origin_verify_secret
 
+  aliases             = var.public_hostnames
+  acm_certificate_arn = try(aws_acm_certificate.public[0].arn, "")
+
   depends_on = [module.alb]
 
   tags = local.common_tags

@@ -44,6 +44,7 @@ resource "aws_cloudfront_distribution" "this" {
   is_ipv6_enabled  = true
   price_class      = "PriceClass_200"
   comment          = "${local.name_prefix} web (Path B)"
+  aliases          = var.aliases
   retain_on_delete = false
 
   origin {
@@ -98,7 +99,10 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   viewer_certificate {
-    cloudfront_default_certificate = true
+    cloudfront_default_certificate = var.acm_certificate_arn == "" ? true : null
+    acm_certificate_arn            = var.acm_certificate_arn == "" ? null : var.acm_certificate_arn
+    ssl_support_method             = var.acm_certificate_arn == "" ? null : "sni-only"
+    minimum_protocol_version       = var.acm_certificate_arn == "" ? null : "TLSv1.2_2021"
   }
 
   restrictions {
