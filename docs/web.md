@@ -40,7 +40,7 @@ Source: `apps/web/package.json`, `apps/web/next.config.ts`, `apps/web/tsconfig.j
 | Runtime UI | React 19 — everything client-rendered (see §5) |
 | Styling | Tailwind CSS ^3.4 + PostCSS + autoprefixer; design tokens from `src/design-tokens/index.ts` |
 | Charts | recharts ^3.9 (only `analytics/components/vote-share-chart.tsx`) |
-| QR decoding | jsqr ^1.4 + a `BarcodeDetector` wrapper (`compare/components/qr-scanner/decoders/`) |
+| QR decoding | jsqr ^1.4 + a `BarcodeDetector` wrapper (`compare/components/qr-scanner/decoders/`); physical HID keyboard-wedge scanners captured by use-keyboard-wedge.ts (document-level keydown buffer, flush after 100ms keystroke silence; embedded newlines are typed as Enter keys and rebuilt into the multi-line text) |
 | Data fetching / state | **None** — plain `fetch` + `useState`/`useEffect` (no axios, SWR, react-query, zustand, redux, react-hook-form, next-auth) |
 | Font | Open Sans via `next/font` (`src/app/layout.tsx`) |
 | Lint | ESLint 9 flat config; all `next/*` rules off except a hex-color ban (`eslint.config.mjs:33-39`) |
@@ -110,7 +110,8 @@ src/app/
 │   │   └── [precinctId]/page.tsx    # /validate/:id    scan records detail (protected)
 │   ├── compare/page.tsx             # /compare         scan & compare vs DB (protected)
 │   │   └── components/qr-scanner/   # Full QR module: state-machine.ts, use-camera.ts,
-│   │                                #   use-qr-decoder.ts, decoders/{jsqr-decoder,barcode-detector}
+│   │                                #   use-qr-decoder.ts, decoders/{jsqr-decoder,barcode-detector},
+│   │                                #   use-keyboard-wedge.ts, wedge-buffer.ts, haptics.ts
 │   ├── qr-scanner/page.tsx          # /qr-scanner      scan & upload (protected; reuses compare's
 │   │                                #   QRScanner component)
 │   ├── results/components/          # selection-panel, results-table, cascading-dropdown, breadcrumb-nav
@@ -286,7 +287,7 @@ node scripts/prepare-geo.mjs        # re-downloads PH boundaries → public/anal
    (the Dockerfile copies it only for pnpm workspace resolution). TODO: confirm — the package's
    intended consumer could not be determined from source.
 8. Camera-based QR scanning is abstracted behind `compare/components/qr-scanner/` with two decoder
-   backends (jsqr and `BarcodeDetector`) and its own state machine.
+   backends (jsqr and `BarcodeDetector`) and its own state machine. Physical keyboard-wedge scanners are an additional input source: the hook feeds flushed text into the same onScan → pendingText → Confirm flow as the camera; input is ignored while a scan is pending confirmation. A wedge types an embedded newline in a multi-line QR payload as an Enter key, so the buffer flushes on a 100ms keystroke silence (not on Enter) and strips the scanner's terminating CR — flushed text is byte-identical to a camera decode. The physical scanner must be programmed with an Enter (CR) suffix.
 
 ## Related Modules
 
