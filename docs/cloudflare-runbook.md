@@ -15,6 +15,7 @@ the AWS entry point but accepts traffic only from Cloudflare.
 - [Why an AWS change is unavoidable](#why-an-aws-change-is-unavoidable)
 - [Phase 1: put Cloudflare in front (Steps 1 to 11)](#phase-1-put-cloudflare-in-front)
 - [Phase 2: lock CloudFront to Cloudflare (Steps 12 to 15)](#phase-2-lock-cloudfront-to-cloudflare)
+- [Open follow-ups](#open-follow-ups)
 - [Rollback](#rollback)
 - [Troubleshooting](#troubleshooting)
 - [Appendix A: Cloudflare settings reference](#appendix-a-cloudflare-settings-reference)
@@ -760,6 +761,54 @@ a stale allowlist blocks real traffic and looks like an outage with no deploy be
 
 ---
 
+## Open follow-ups
+
+Deliberately deferred. Neither blocks anything; both are worth closing when there is time.
+
+### 1. Switch SSL/TLS mode to Full (strict)
+
+**Status:** deferred 2026-09-09. Left on **Full**.
+
+Observed during Step 4 verification: `results.ppcrv.org` returned `403` from CloudFront rather
+than `526`, which indicates the zone is on **Full**, not **Full (strict)**.
+
+Nothing is broken. Visitor to Cloudflare is fully encrypted and validated via Universal SSL, and
+Cloudflare to CloudFront is encrypted. The gap is only that Cloudflare does not *verify* the
+origin certificate on that middle hop, so a party able to intercept traffic between Cloudflare's
+edge and AWS could in principle present a substitute certificate. Low likelihood between two major
+networks, and Phase 2's WAF narrows it further, but strict is the correct end state.
+
+It should pass now that the ACM certificate is attached: the certificate is publicly trusted,
+unexpired (to 2027-03-26), and matches the hostname. This works regardless of whether Cloudflare
+sends the SNI as `results.ppcrv.org` or as the CNAME target, because CloudFront presents a
+certificate matching the SNI in both cases.
+
+**To close it,** ask the Cloudflare Admin to set **SSL/TLS, Overview, Encryption mode** to
+**Full (strict)**, then immediately:
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" https://results.ppcrv.org/
+```
+
+`200` means done. `526` means Cloudflare rejected the origin certificate: revert to **Full** from
+the same dropdown and investigate. No deploy or pipeline run is involved, the change takes effect
+at the edge within seconds, and it is reversible just as fast.
+
+This setting lives only in Cloudflare. No Terraform manages it, so no apply can change or revert
+it.
+
+### 2. Make the ETL Lambda zip reproducible
+
+**Status:** open. See [Appendix B](#appendix-b-expected-terraform-drift) for the detail.
+
+`data.archive_file` has no `excludes` and `requirements.txt` pins `redis>=5.0` unpinned, so the
+zip hash differs on every build. This is why the plan reports ~26 drift changes instead of a
+handful: the Lambda changing forces dependent IAM policy data sources to be re-read, and each
+shows as an update. Harmless (`0 to destroy` every time) but it makes real changes harder to spot
+in a plan. Worth its own PR.
+
+---
+
 ## Rollback
 
 ### Phase 2: restore direct AWS access
@@ -827,7 +876,7 @@ Consolidated view of the final Cloudflare state, for audit.
 |---|---|---|
 | DNS | `_<hash>.results.ppcrv.org` | CNAME to `..acm-validations.aws.`, **grey cloud**, permanent |
 | DNS | `results` | CNAME to `dw0jiye9e8sr0.cloudfront.net`, **orange cloud** |
-| SSL/TLS | Encryption mode | Full (strict) |
+| SSL/TLS | Encryption mode | Full (strict) *(target; currently **Full**, see [Open follow-ups](#open-follow-ups))* |
 | SSL/TLS | Always Use HTTPS | On |
 | Speed | Rocket Loader | Off |
 | Speed | Auto Minify / Mirage / Polish | Off |
