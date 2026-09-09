@@ -110,10 +110,10 @@ All results routes are cached in Redis keyed `results:cache:v{version}:...` (ver
 |---|---|---|---|
 | POST | `/api/scan/compare` | `ScanCompareDto`: `precinct_id` (or `'auto-detect'`), `qr_raw_1?..3?` | `ComparisonResult` (`interfaces.ts:40-55`): precinct_id, geography fields, `qr_parsed: ContestResult[]`, `qr_metadata?`, `db_results`, `has_discrepancy`, `discrepancy_details[]`, `warning?` |
 | POST | `/api/scan/parse` | same DTO | `ParseResult` (`interfaces.ts:57-69`) — parsing only, no DB comparison |
-| POST | `/api/scan/upload` | `ScanUploadDto`: precinct_id, geography?, `qr_raw_1..3?`, `qr_parsed?`, `db_results?`, `has_discrepancy?`, `discrepancy_details?`, `scanned_by?` | `{ id, uploaded: true, validation_status: 'Partial'\|'Yes', scan_count }`; **409 Conflict** if precinct already has 2 scans (`scan.service.ts:245-247`) |
+| POST | `/api/scan/upload` | `ScanUploadDto`: precinct_id, geography?, `qr_raw_1..3?`, `qr_parsed?`, `db_results?`, `has_discrepancy?`, `discrepancy_details?`, `scanned_by?` | `{ id, uploaded: true, validation_status: 'Partial'\|'Yes', scan_count }`; accepts any number of scans per precinct (no 409); the 2 most recent records drive validation display |
 | GET | `/api/scan/history?limit=` | — | recent `scan_records[]` (default 50) |
 | GET | `/api/scan/precinct-status/:id` | — | `{ scan_count, validation_status }` (0→'No', 1→'Partial', ≥2→'Yes', `scan.service.ts:15-19`) |
-| GET | `/api/scan/precinct/:id/records` | — | `{ precinct_id, geography…, scan_records: [...] }`; 404 if precinct not in `ref_precincts` |
+| GET | `/api/scan/precinct/:id/records` | — | `{ precinct_id, geography…, db_results: ContestResult[] \| null, scan_records: [...] }` — `scan_records` limited to the 2 most recent scans per precinct (older records remain in `scan_records` for audit via `/api/scan/history`); `db_results` is one live parquet (DuckDB) query for the precinct shared by all scan records — `null` when the precinct has no parquet rows or the DuckDB query fails; 404 if precinct not in `ref_precincts` |
 
 ### AnalyticsController — `@Controller('api/analytics')`, `@Public()` (`analytics.controller.ts:6-8`)
 
@@ -128,7 +128,39 @@ All results routes are cached in Redis keyed `results:cache:v{version}:...` (ver
 
 | Method | Path | Request | Response |
 |---|---|---|---|
-| GET | `/api/precincts` | `reg?`, `prv?`, `mun?`, `brgy?`, `search?` (ILIKE on acm_id), `validation_status?` ('No'\|'Partial'\|'Yes'), `page?`, `limit?` | `{ rows, total, page, limit, totalPages }`; validation status derived by LEFT JOIN on scan counts |
+| GET | `/api/precincts` | `reg?`, `prv?`, `mun?`, `brgy?`, `search?` (ILIKE on acm_id), `validation_status?` (comma-separated multi-select — see below), `discrepancy?` (`YES`\|`NO` — see below), `page?`, `limit?` | `{ rows, total, page, limit, totalPages }`; scan status derived by LEFT JOIN on scan counts, electronic status from `precinct_parquet_status`, discrepancy from `precinct_discrepancy_status` (see below) |
+
+`GET /api/precincts` status contract (`precinct.controller.ts`, `precinct.service.ts`):
+
+- `validation_status?` — comma-separated multi-select filter. Valid values:
+  `NONE` (scan_count = 0), `PARTIAL` (scan_count = 1), `COMPLETE`
+  (scan_count ≥ 2), `WITH_ELECTRONIC` (has Parquet data), `NO_ELECTRONIC`
+  (no Parquet data), `NO_DATA` (no scans and no Parquet data). Values are
+  OR'd within their group — scan-count statuses (NONE/PARTIAL/COMPLETE,
+  with NO_DATA treated as part of the scan group) and electronic statuses
+  (WITH/NO_ELECTRONIC) — and the groups are AND-composed (intersection).
+  Example: `?validation_status=PARTIAL,WITH_ELECTRONIC` = 1 scan AND has
+  Parquet data; `?validation_status=PARTIAL,COMPLETE` = 1 or ≥2 scans.
+- `discrepancy?` — optional filter (`YES`\|`NO`), AND-composed with the other
+  filters: `YES → d.has_discrepancy = true`, `NO → d.has_discrepancy = false`
+  on the persisted table.
+- Each row additionally carries `scan_count`, `has_electronic`,
+  `transmission_status` (`Complete` when the precinct has Parquet data, else
+  `No Data`), and `discrepancy` (`Yes` when any scan record disagrees with
+  the current Parquet results, `No` when scanned + electronic and fully
+  agreeing, `No Data` otherwise). Both the `discrepancy` display value and
+  the `discrepancy?` filter read from the persisted table
+  `precinct_discrepancy_status (precinct_id, has_discrepancy, computed_at)`;
+  absence of a row means `No Data`. Values are refreshed on scan upload
+  (immediate upsert using the compare step's Parquet results) and by a
+  background chunked sweep triggered when the Parquet signature changes;
+  unswept rows keep their last-known value. `PageEnrichmentService`-style
+  per-page live DuckDB computation no longer runs on this endpoint — the
+  display values are SQL CASEs joined from the status tables.
+- Backing table `precinct_parquet_status (precinct_id, has_electronic)` is
+  created at API boot and lazily refreshed (one DuckDB `DISTINCT` query)
+  whenever the Parquet directory mtime changes; a failed refresh keeps the
+  previous contents and retries on the next request.
 
 ### EtlController — `@Controller('api/etl')` — all `@Roles(ADMIN)` (`etl.controller.ts:14-17`)
 
@@ -293,7 +325,7 @@ Documented in `apps/api/.env.example`.
 - Standard Nest exceptions mapped to semantics: 401 `UnauthorizedException` (deliberately generic
   login errors), 403 `ForbiddenException` (RolesGuard), 400 `BadRequestException` (malformed
   queries, DuckDB failures, geo ancestor-chain gaps), 404 `NotFoundException` (unknown user/
-  precinct), 409 `ConflictException` (third scan for a precinct), 400 with friendly messages for
+  precinct), 400 with friendly messages for
   PG unique-violations in `createUser` (`users.service.ts:159-168`).
 - **Graceful degradation over 500s**: Redis unavailable → DuckDB fallback or empty analytics
   results (`analytics.service.ts:172-179,217-222`); cache-write failures logged as warnings

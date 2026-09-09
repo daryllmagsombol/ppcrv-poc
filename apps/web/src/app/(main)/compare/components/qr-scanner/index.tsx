@@ -7,6 +7,7 @@ import { useCamera } from './use-camera';
 import { useQrDecoder } from './use-qr-decoder';
 import { useOverlayStateMachine } from './state-machine';
 import type { Size } from './geometry';
+import { hapticPulse } from './haptics';
 
 export interface QRScannerProps {
   onScan: (decodedText: string) => void;
@@ -27,16 +28,6 @@ export interface QRScannerProps {
 }
 
 const LOST_TIMEOUT_MS = 500;
-
-function hapticPulse() {
-  try {
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(50);
-    }
-  } catch {
-    // ignore
-  }
-}
 
 export function QRScanner({
   onScan,

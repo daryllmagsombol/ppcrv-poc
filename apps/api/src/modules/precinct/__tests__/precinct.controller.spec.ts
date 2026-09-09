@@ -1,6 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { ValidationPipe } from '@nestjs/common';
+import { PIPES_METADATA } from '@nestjs/common/constants';
 import { PrecinctController } from '../precinct.controller';
 import { PrecinctService } from '../precinct.service';
+import { PrecinctQueryDto } from '../dto/precinct-query.dto';
 
 describe('PrecinctController', () => {
   let controller: PrecinctController;
@@ -48,5 +51,15 @@ describe('PrecinctController', () => {
 
     expect(service.queryPrecincts).toHaveBeenCalledWith({});
     expect(result).toEqual(mockResponse);
+  });
+
+  it('passes the transformed multi-value validation_status to the service', async () => {
+    const pipes = Reflect.getMetadata(PIPES_METADATA, PrecinctController) as ValidationPipe[];
+    const pipe = pipes.find(p => p instanceof ValidationPipe) as ValidationPipe;
+    expect(pipe).toBeDefined();
+    const dto = await pipe.transform({ validation_status: 'NONE,PARTIAL' }, { type: 'query', metatype: PrecinctQueryDto });
+    expect(dto).toBeInstanceOf(PrecinctQueryDto);
+    await controller.getPrecincts(dto);
+    expect(service.queryPrecincts).toHaveBeenCalledWith(expect.objectContaining({ validation_status: ['NONE', 'PARTIAL'] }));
   });
 });

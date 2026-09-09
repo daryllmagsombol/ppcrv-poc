@@ -10,6 +10,7 @@ import {
   isScanComplete,
   KNOWN_CATEGORIES,
 } from './components/qr-scanner/classify';
+import { useKeyboardWedgeScanner } from './components/qr-scanner/use-keyboard-wedge';
 
 function getApiUrl(): string {
   return (process.env.NEXT_PUBLIC_API_URL || '') + '/api';
@@ -82,6 +83,12 @@ function ComparePageInner() {
     },
     [],
   );
+
+  // Physical HID keyboard-wedge scanner — feeds the same flow as the camera.
+  useKeyboardWedgeScanner({
+    enabled: stage === 'scanning' && !pendingText,
+    onScan: handleScanResult,
+  });
 
   const handleConfirmAndNext = useCallback(() => {
     if (!pendingText) return;
