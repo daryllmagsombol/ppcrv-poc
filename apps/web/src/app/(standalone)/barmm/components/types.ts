@@ -22,7 +22,8 @@ export interface ResultsData {
 
 export interface DedicatedContestPageProps {
   contestCode: string;
-  displayTitle: string;
+  titleLine1: string;
+  titleLine2: string;
 }
 
 export interface PageItem {
