@@ -28,3 +28,15 @@ variable "tags" {
   type    = map(string)
   default = {}
 }
+
+variable "aliases" {
+  type        = list(string)
+  default     = []
+  description = "Alternate domain names on the distribution. acm_certificate_arn must cover every entry."
+}
+
+variable "acm_certificate_arn" {
+  type        = string
+  default     = ""
+  description = "ACM certificate ARN (us-east-1) covering the aliases. Empty = default *.cloudfront.net certificate."
+}

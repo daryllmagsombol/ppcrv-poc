@@ -15,6 +15,7 @@ the AWS entry point but accepts traffic only from Cloudflare.
 - [Why an AWS change is unavoidable](#why-an-aws-change-is-unavoidable)
 - [Phase 1: put Cloudflare in front (Steps 1 to 11)](#phase-1-put-cloudflare-in-front)
 - [Phase 2: lock CloudFront to Cloudflare (Steps 12 to 15)](#phase-2-lock-cloudfront-to-cloudflare)
+- [Open follow-ups](#open-follow-ups)
 - [Rollback](#rollback)
 - [Troubleshooting](#troubleshooting)
 - [Appendix A: Cloudflare settings reference](#appendix-a-cloudflare-settings-reference)
@@ -89,10 +90,14 @@ one less moving part, lower latency.
 Two Terraform merges, because CloudFront rejects an alias whose certificate is not yet issued. A
 single merge carrying both would fail the deploy.
 
-> **How deploys work here.** The `deploy` job in `.github/workflows/build-and-push-etl.yml` runs
-> `terraform apply -auto-approve` on every push to `master`, gated by the protected `prod`
-> environment. That workflow is the one that watches `infra/terraform/**` (the web and api
-> workflows do not), so a Terraform-only change triggers exactly that pipeline.
+> **How deploys work here.** All three `build-and-push-*` workflows run
+> `terraform apply -auto-approve` in their `deploy` job on every push to `master`, gated by the
+> protected `prod` environment. So a web-only or api-only change also applies Terraform, not just
+> an infra change.
+>
+> They differ only in what *triggers* them: `build-and-push-etl` is the one watching
+> `infra/terraform/**`, so a Terraform-only change runs that pipeline. `web` watches `apps/web/**`
+> and `api` watches `apps/api/**`, plus the shared root files.
 >
 > Set values as the committed `default` in `variables.tf`, **never** in `terraform.tfvars`.
 > `.gitignore` excludes tfvars and CI runs without it, so a tfvars-only value reads as empty in CI
@@ -404,9 +409,32 @@ module "cloudfront" {
 }
 ```
 
+**Edit 4:** in `infra/terraform/main.tf`, inside `module "etl_storage"` (around line 220), widen
+the S3 upload CORS origins.
+
+The ETL dashboard PUTs the file **straight from the browser to S3** using a presigned URL, and
+`s3-upload.ts` sets a `Content-Type` header, which forces a CORS preflight. That hop never touches
+Cloudflare or CloudFront, so S3 must allow the new origin by name. Without this, uploads from
+`results.ppcrv.org` fail the preflight with *"No 'Access-Control-Allow-Origin' header"* while
+every other page works normally.
+
+```hcl
+  # Presigned-upload CORS origins. The ETL dashboard PUTs the file straight from
+  # the browser to S3, so this must list every origin the app is served from --
+  # that hop never touches Cloudflare or CloudFront. Missing an origin fails the
+  # preflight and the upload dies with "No 'Access-Control-Allow-Origin' header".
+  # The CloudFront domain stays listed so uploads keep working from the AWS URL
+  # until it is locked down.
+  cors_allowed_origins = concat(
+    ["https://${module.cloudfront.distribution_domain_name}"],
+    [for h in var.public_hostnames : "https://${h}"],
+  )
+```
+
 Merge into `master`.
 
-**Gate: PR merged. Proceed to Step 7.**
+**Gate: PR merged. Proceed to Step 7.** Expect `0 to add, 2 to change, 0 to destroy`: the
+distribution and the S3 CORS rule.
 
 ---
 
@@ -473,7 +501,8 @@ Run these yourself against `https://results.ppcrv.org`:
 
 - [ ] Log in as admin. Land on `/user-management`. Hard-refresh: no redirect loop.
 - [ ] Log in as a volunteer. Land on `/validate`.
-- [ ] Upload reference CSVs then `results.csv` at `/etl-dashboard`, trigger a run, watch it
+- [ ] Upload reference CSVs then `results.csv` at `/etl-dashboard` (this is the CORS check: the
+      browser PUTs direct to S3, bypassing Cloudflare), trigger a run, watch it
       complete. Confirm `/api/last-updated` moves and `/results` renders it.
 - [ ] Scan a QR at `/qr-scanner` (camera needs HTTPS, which Cloudflare provides).
 - [ ] Open `/barmm/sectoral-women` and leave it a minute: results show and the live connection
@@ -732,6 +761,54 @@ a stale allowlist blocks real traffic and looks like an outage with no deploy be
 
 ---
 
+## Open follow-ups
+
+Deliberately deferred. Neither blocks anything; both are worth closing when there is time.
+
+### 1. Switch SSL/TLS mode to Full (strict)
+
+**Status:** deferred 2026-09-09. Left on **Full**.
+
+Observed during Step 4 verification: `results.ppcrv.org` returned `403` from CloudFront rather
+than `526`, which indicates the zone is on **Full**, not **Full (strict)**.
+
+Nothing is broken. Visitor to Cloudflare is fully encrypted and validated via Universal SSL, and
+Cloudflare to CloudFront is encrypted. The gap is only that Cloudflare does not *verify* the
+origin certificate on that middle hop, so a party able to intercept traffic between Cloudflare's
+edge and AWS could in principle present a substitute certificate. Low likelihood between two major
+networks, and Phase 2's WAF narrows it further, but strict is the correct end state.
+
+It should pass now that the ACM certificate is attached: the certificate is publicly trusted,
+unexpired (to 2027-03-26), and matches the hostname. This works regardless of whether Cloudflare
+sends the SNI as `results.ppcrv.org` or as the CNAME target, because CloudFront presents a
+certificate matching the SNI in both cases.
+
+**To close it,** ask the Cloudflare Admin to set **SSL/TLS, Overview, Encryption mode** to
+**Full (strict)**, then immediately:
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" https://results.ppcrv.org/
+```
+
+`200` means done. `526` means Cloudflare rejected the origin certificate: revert to **Full** from
+the same dropdown and investigate. No deploy or pipeline run is involved, the change takes effect
+at the edge within seconds, and it is reversible just as fast.
+
+This setting lives only in Cloudflare. No Terraform manages it, so no apply can change or revert
+it.
+
+### 2. Make the ETL Lambda zip reproducible
+
+**Status:** open. See [Appendix B](#appendix-b-expected-terraform-drift) for the detail.
+
+`data.archive_file` has no `excludes` and `requirements.txt` pins `redis>=5.0` unpinned, so the
+zip hash differs on every build. This is why the plan reports ~26 drift changes instead of a
+handful: the Lambda changing forces dependent IAM policy data sources to be re-read, and each
+shows as an update. Harmless (`0 to destroy` every time) but it makes real changes harder to spot
+in a plan. Worth its own PR.
+
+---
+
 ## Rollback
 
 ### Phase 2: restore direct AWS access
@@ -785,6 +862,7 @@ The error code tells you which side is wrong.
 | Browser certificate warning | Universal SSL still issuing | Wait up to 15 minutes. Free plan covers `ppcrv.org` and one subdomain level, which `results.ppcrv.org` satisfies. |
 | No `cf-cache-status` header | Record is grey cloud | Set the `results` record to Proxied (orange cloud). |
 | Login loops back to the login page | Cache or cookie handling | Confirm no "Cache Everything" rule exists and Rocket Loader is off. |
+| ETL upload fails, everything else works | S3 CORS does not list the new origin | Confirm Edit 4 of Step 6 was applied. Check with `aws s3api get-bucket-cors --bucket ppcrv-etl-023894313831-ap-southeast-1`. |
 | Everything 403s after Phase 2 | Allowlist not matching Cloudflare | Roll back (above), then re-check the IP lists in Step 12. |
 | A different `ppcrv.org` service broke | Wrong record edited | Only `results` and the validation record should have changed. Compare against the original 25 records. |
 
@@ -798,7 +876,7 @@ Consolidated view of the final Cloudflare state, for audit.
 |---|---|---|
 | DNS | `_<hash>.results.ppcrv.org` | CNAME to `..acm-validations.aws.`, **grey cloud**, permanent |
 | DNS | `results` | CNAME to `dw0jiye9e8sr0.cloudfront.net`, **orange cloud** |
-| SSL/TLS | Encryption mode | Full (strict) |
+| SSL/TLS | Encryption mode | Full (strict) *(target; currently **Full**, see [Open follow-ups](#open-follow-ups))* |
 | SSL/TLS | Always Use HTTPS | On |
 | Speed | Rocket Loader | Off |
 | Speed | Auto Minify / Mirage / Polish | Off |

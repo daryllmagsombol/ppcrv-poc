@@ -154,6 +154,9 @@ module "cloudfront" {
 
   origin_verify_secret = module.secrets.origin_verify_secret
 
+  aliases             = var.public_hostnames
+  acm_certificate_arn = try(aws_acm_certificate.public[0].arn, "")
+
   depends_on = [module.alb]
 
   tags = local.common_tags
@@ -214,9 +217,16 @@ module "etl_storage" {
   environment = var.environment
   kms_key_id  = module.secrets.kms_key_arn
 
-  # Presigned-upload CORS origin — pinned to the app's CloudFront domain
-  # (append the custom domain here when Slice 2 adds it).
-  cors_allowed_origins = ["https://${module.cloudfront.distribution_domain_name}"]
+  # Presigned-upload CORS origins. The ETL dashboard PUTs the file straight from
+  # the browser to S3, so this must list every origin the app is served from --
+  # that hop never touches Cloudflare or CloudFront. Missing an origin fails the
+  # preflight and the upload dies with "No 'Access-Control-Allow-Origin' header".
+  # The CloudFront domain stays listed so uploads keep working from the AWS URL
+  # until it is locked down.
+  cors_allowed_origins = concat(
+    ["https://${module.cloudfront.distribution_domain_name}"],
+    [for h in var.public_hostnames : "https://${h}"],
+  )
 
   depends_on = [module.secrets]
 
