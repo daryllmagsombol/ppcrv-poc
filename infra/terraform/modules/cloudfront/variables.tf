@@ -40,3 +40,9 @@ variable "acm_certificate_arn" {
   default     = ""
   description = "ACM certificate ARN (us-east-1) covering the aliases. Empty = default *.cloudfront.net certificate."
 }
+
+variable "web_acl_id" {
+  type        = string
+  default     = ""
+  description = "WAFv2 Web ACL ARN (scope CLOUDFRONT) attached to the distribution. Empty = no WAF."
+}

@@ -14,7 +14,8 @@ the AWS entry point but accepts traffic only from Cloudflare.
 - [Who does what](#who-does-what)
 - [Why an AWS change is unavoidable](#why-an-aws-change-is-unavoidable)
 - [Phase 1: put Cloudflare in front (Steps 1 to 11)](#phase-1-put-cloudflare-in-front)
-- [Phase 2: lock CloudFront to Cloudflare (Steps 12 to 15)](#phase-2-lock-cloudfront-to-cloudflare)
+- [Before election day (2026-09-14)](#before-election-day-2026-09-14)
+- [Phase 2: lock CloudFront to Cloudflare (Steps 12 to 15)](#phase-2-lock-cloudfront-to-cloudflare) *(deferred)*
 - [Open follow-ups](#open-follow-ups)
 - [Rollback](#rollback)
 - [Troubleshooting](#troubleshooting)
@@ -528,10 +529,83 @@ scripts or documentation that currently hit `dw0jiye9e8sr0.cloudfront.net`. **Ph
 
 ## Step 11: Soak
 
-Let it run **24 to 48 hours** on the Cloudflare URL. Ask the Admin to check Cloudflare analytics
-for an abnormal error rate.
+Let it run on the Cloudflare URL and check Cloudflare analytics for an abnormal error rate.
 
-**Gate: stable for 24 to 48 hours, no incidents. Phase 1 complete.**
+> **What happened here, 2026-09-10.** The soak as originally written was not possible: the public
+> is only permitted to access the site on election day (2026-09-14), so no organic traffic exists
+> beforehand. Waiting 24 to 48 hours would only have idled the URL.
+>
+> A synthetic check was run instead, from the Manila PoP (`cf-ray ...-MNL`):
+>
+> | Check | Result |
+> |---|---|
+> | 120 requests, 12 parallel, `/` and `/api/last-updated` | 100 percent `200`, avg 122ms, max 271ms |
+> | Challenges or rate limiting triggered | none |
+> | Latency via Cloudflare vs direct CloudFront | 187ms vs 135ms (about 52ms for the extra hop) |
+> | Static asset edge caching | working, though `MISS`/`HIT` varies by edge server on a cold cache |
+> | SSE held open, both paths | 150s with 5 heartbeats, identical through Cloudflare and direct |
+>
+> The SSE test is the one worth noting: an earlier single run dropped at 50s and did not
+> reproduce. Both paths then behaved identically, so Cloudflare is not the differentiator, and the
+> app has EventSource auto-reconnect plus a 30s polling fallback. Treat it as unexplained rather
+> than resolved.
+>
+> This is a correctness check under mild concurrency from one machine. It is **not** a capacity
+> test, and the election-day load of roughly 50M requests over two days has never been exercised
+> end to end through Cloudflare.
+
+**Gate: Phase 1 complete.**
+
+---
+
+# Before election day (2026-09-14)
+
+Change as little as possible in the final days. Everything below except the first item is
+deliberately deferred until after the election.
+
+## Required: confirm Cloudflare is not challenging visitors
+
+This is the one setting that can actively break a voter's access, and it needs the Cloudflare
+Admin. Ask them to confirm:
+
+| Where | Setting | Must be |
+|---|---|---|
+| Security, Bots | Bot Fight Mode | **Off** |
+| Security, Settings | Security Level | **Essentially Off** or **Low** |
+
+Bot Fight Mode issues JavaScript challenges. If it is on, some visitors get an interstitial
+instead of results, and it can break the SSE connection outright. Security Level defaults to
+**Medium**, which challenges addresses it considers suspicious; a large share of Philippine mobile
+traffic can trip that.
+
+Verify afterwards that a normal request still returns `200` and carries no challenge:
+
+```bash
+curl -s -D - -o /dev/null https://results.ppcrv.org/ | grep -iE "^(HTTP|cf-mitigated|server):"
+```
+
+## Deliberately NOT done before the election
+
+| Item | Why it waits |
+|---|---|
+| Phase 2 WAF lockdown | Removes the ability to isolate Cloudflare from AWS while debugging. See the deferral note below. |
+| SSL/TLS to Full (strict) | Working fine on Full. No functional gain, and it is a change during a freeze. |
+| Security headers, especially HSTS | Browsers cache HSTS for its full max-age. If anything goes wrong with HTTPS on the day, you are locked in with no way back. |
+
+## Freeze
+
+No ingress changes from **2026-09-12**. That covers DNS records, Cloudflare proxy status, SSL
+mode, cache rules, and any Terraform touching CloudFront. Application deploys are unaffected: they
+go to ECR, ECS and the ALB, and never traverse CloudFront.
+
+## If something breaks on the day
+
+The fastest lever is Cloudflare-side and takes seconds: set the `results` DNS record to **DNS only
+(grey cloud)**, which bypasses Cloudflare's proxy and sends visitors straight to CloudFront. That
+works only while Phase 2 is unapplied, which is one more reason it is deferred.
+
+The AWS URL `https://dw0jiye9e8sr0.cloudfront.net` also remains available to the team throughout
+for isolating whether a problem is Cloudflare's or AWS's.
 
 ---
 
@@ -550,7 +624,26 @@ Cloudflare's edge.
 > million requests. At ~50M election-window requests, budget roughly $30 for the event plus $6
 > per month baseline.
 >
-> Apply during a low-traffic window with the Cloudflare Admin reachable.
+> Apply during a low-traffic window with the Cloudflare Admin reachable. Phase 2 needs **no
+> Cloudflare Admin involvement at all** -- it is entirely Terraform and AWS, and is invisible from
+> the Cloudflare dashboard.
+
+> ## DEFERRED until after 2026-09-14
+>
+> **Decision taken 2026-09-10. Do not merge PR 3 before election day.**
+>
+> The original case for applying Phase 2 first assumed `dw0jiye9e8sr0.cloudfront.net` was a
+> discoverable bypass around Cloudflare's protections. It is not: the URL was never broadcast
+> beyond the small team, and Cloudflare's proxying now hides it from DNS entirely (a lookup of
+> `results.ppcrv.org` returns Cloudflare IPs, never the CNAME target). Response headers were
+> checked too and leak no distribution hostname.
+>
+> That removes most of the benefit while the cost stays. Phase 2 takes away the only way to answer
+> "is this Cloudflare or AWS?" during a one-shot, two-day event that cannot be reproduced
+> afterwards. Debugging capability on election day is worth more than hardening that can be
+> applied at any time.
+>
+> Phase 2 is hygiene, not protection needed on the day. Apply it once the election is over.
 
 ---
 
@@ -581,7 +674,8 @@ Create `infra/terraform/cloudfront_waf.tf`:
 # The distribution has is_ipv6_enabled = true, so Cloudflare may reach it over either
 # protocol; allowing only IPv4 would block IPv6 traffic and take the site down.
 #
-# Both lists MUST be kept in sync with cloudflare.com/ips-v4 and /ips-v6.
+# Both lists MUST be kept in sync with cloudflare.com/ips-v4 and /ips-v6. A stale
+# list blocks live traffic and looks like an outage with no deploy behind it.
 # Scope CLOUDFRONT resources must live in us-east-1.
 
 resource "aws_wafv2_ip_set" "cloudflare_v4" {
@@ -590,7 +684,7 @@ resource "aws_wafv2_ip_set" "cloudflare_v4" {
   scope              = "CLOUDFRONT"
   ip_address_version = "IPV4"
 
-  # Verified 2026-09-08 against https://www.cloudflare.com/ips-v4
+  # Fetched from https://www.cloudflare.com/ips-v4 on 2026-09-10 (15 prefixes).
   addresses = [
     "173.245.48.0/20",
     "103.21.244.0/22",
@@ -618,7 +712,7 @@ resource "aws_wafv2_ip_set" "cloudflare_v6" {
   scope              = "CLOUDFRONT"
   ip_address_version = "IPV6"
 
-  # Verified 2026-09-08 against https://www.cloudflare.com/ips-v6
+  # Fetched from https://www.cloudflare.com/ips-v6 on 2026-09-10 (7 prefixes).
   addresses = [
     "2400:cb00::/32",
     "2606:4700::/32",

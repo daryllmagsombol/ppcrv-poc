@@ -45,6 +45,7 @@ resource "aws_cloudfront_distribution" "this" {
   price_class      = "PriceClass_200"
   comment          = "${local.name_prefix} web (Path B)"
   aliases          = var.aliases
+  web_acl_id       = var.web_acl_id
   retain_on_delete = false
 
   origin {

@@ -156,6 +156,7 @@ module "cloudfront" {
 
   aliases             = var.public_hostnames
   acm_certificate_arn = try(aws_acm_certificate.public[0].arn, "")
+  web_acl_id          = aws_wafv2_web_acl.cloudflare_only.arn
 
   depends_on = [module.alb]
 
