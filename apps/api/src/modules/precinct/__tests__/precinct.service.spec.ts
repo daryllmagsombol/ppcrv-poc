@@ -213,7 +213,7 @@ describe('PrecinctService', () => {
       expect(dataSql).toContain("WHEN d.has_discrepancy = true THEN 'Yes'");
       expect(dataSql).toContain("WHEN d.has_discrepancy = false THEN 'No'");
       expect(dataSql).toContain("ELSE 'No Data' END AS discrepancy");
-      expect(dataSql).toContain("THEN 'Complete' ELSE 'No Data' END AS transmission_status");
+      expect(dataSql).toContain("THEN 'Received' ELSE 'No Data' END AS transmission_status");
     });
 
     it('applies the discrepancy filter in SQL', async () => {
