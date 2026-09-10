@@ -7,6 +7,6 @@ import { DiscrepancyStatusService } from './discrepancy-status.service';
 @Module({
   controllers: [PrecinctController],
   providers: [PrecinctService, ParquetStatusService, DiscrepancyStatusService],
-  exports: [DiscrepancyStatusService],
+  exports: [DiscrepancyStatusService, ParquetStatusService],
 })
 export class PrecinctModule {}

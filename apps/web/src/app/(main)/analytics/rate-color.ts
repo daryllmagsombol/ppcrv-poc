@@ -10,11 +10,20 @@ export interface RateColor {
   tinted: string;
 }
 
+/** Band palette shared by the analytics scale and stricter ER Dashboard scale. */
+export const RATE_COLORS = {
+  green: 'rgb(34 197 94)', // green-500
+  lime: 'rgb(132 204 22)', // lime-500
+  yellow: 'rgb(234 179 8)', // yellow-500
+  orange: 'rgb(249 115 22)', // orange-500
+  red: 'rgb(239 68 68)', // red-500
+} as const;
+
 const SCALE: { min: number; color: RateColor }[] = [
-  { min: 81, color: { solid: 'rgb(34 197 94)', tinted: 'rgb(34 197 94 / 0.13)' } }, // green-500
-  { min: 61, color: { solid: 'rgb(132 204 22)', tinted: 'rgb(132 204 22 / 0.13)' } }, // lime-500
-  { min: 41, color: { solid: 'rgb(234 179 8)', tinted: 'rgb(234 179 8 / 0.13)' } }, // yellow-500
-  { min: 21, color: { solid: 'rgb(249 115 22)', tinted: 'rgb(249 115 22 / 0.13)' } }, // orange-500
+  { min: 81, color: { solid: RATE_COLORS.green, tinted: 'rgb(34 197 94 / 0.13)' } },
+  { min: 61, color: { solid: RATE_COLORS.lime, tinted: 'rgb(132 204 22 / 0.13)' } },
+  { min: 41, color: { solid: RATE_COLORS.yellow, tinted: 'rgb(234 179 8 / 0.13)' } },
+  { min: 21, color: { solid: RATE_COLORS.orange, tinted: 'rgb(249 115 22 / 0.13)' } },
 ];
 
 /** Gray for geographies with no reported data (analytics design spec). */
@@ -24,5 +33,5 @@ export function getRateColor(rate: number): RateColor {
   for (const step of SCALE) {
     if (rate >= step.min) return step.color;
   }
-  return { solid: 'rgb(239 68 68)', tinted: 'rgb(239 68 68 / 0.13)' }; // red-500
+  return { solid: RATE_COLORS.red, tinted: 'rgb(239 68 68 / 0.13)' };
 }
