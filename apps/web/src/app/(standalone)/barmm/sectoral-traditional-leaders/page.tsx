@@ -7,7 +7,8 @@ export default function Page() {
   return (
     <DedicatedContestPage
       contestCode={config.contestCode}
-      displayTitle={config.displayTitle}
+      titleLine1={config.titleLine1}
+      titleLine2={config.titleLine2}
     />
   );
 }

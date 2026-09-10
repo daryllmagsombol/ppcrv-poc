@@ -14,7 +14,8 @@ const API = getApiUrl();
 
 export default function DedicatedContestPage({
   contestCode,
-  displayTitle,
+  titleLine1,
+  titleLine2,
 }: Readonly<DedicatedContestPageProps>) {
   const [contest, setContest] = useState<ContestGroup | null>(null);
   const [loading, setLoading] = useState(true);
@@ -24,6 +25,10 @@ export default function DedicatedContestPage({
   const [timerKey, setTimerKey] = useState(0);
   const [countdown, setCountdown] = useState(10);
   const [bp, setBp] = useState({ sm: false, md: false, lg: false });
+  const [shouldStack, setShouldStack] = useState(true);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const titleMeasureRef = useRef<HTMLDivElement>(null);
+  const dataUpdateMeasureRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastVersionRef = useRef<number | null>(null);
@@ -62,6 +67,28 @@ export default function DedicatedContestPage({
       lgQ.removeEventListener('change', update);
     };
   }, []);
+
+  // Dynamic width-based layout: measure container vs subtitle + data-update natural widths
+  useEffect(() => {
+    const container = containerRef.current;
+    const titleEl = titleMeasureRef.current;
+    const dataEl = dataUpdateMeasureRef.current;
+    if (!container || !titleEl || !dataEl) return;
+
+    const measure = () => {
+      const containerW = container.getBoundingClientRect().width;
+      const titleW = titleEl.getBoundingClientRect().width;
+      const dataW = dataEl.getBoundingClientRect().width;
+      const gap = 16;
+      setShouldStack((titleW + dataW + gap) > containerW);
+    };
+
+    measure();
+
+    const ro = new ResizeObserver(measure);
+    ro.observe(container);
+    return () => ro.disconnect();
+  }, [titleLine2, lastUpdated, bp]);
 
   function goToPage(page: number) {
     setCurrentPage(page);
@@ -188,7 +215,7 @@ export default function DedicatedContestPage({
       <Logo />
 
       <div className="mx-auto w-full max-w-[1600px] px-4 pt-[92px] pb-5 md:px-8">
-        <MainHeader title={displayTitle} lastUpdated={lastUpdated} />
+        <MainHeader title={titleLine1} />
 
         {loading && !contest && (
           <div className="flex items-center justify-center py-20">
@@ -219,7 +246,52 @@ export default function DedicatedContestPage({
 
         {contest && (
           <div className="w-full">
-            <div className="rounded-xl bg-surface p-4 shadow-sm md:p-6">
+            <div ref={containerRef} className="relative rounded-xl bg-surface p-4 shadow-sm md:p-6">
+              {/* Hidden measuring elements — same font, natural width */}
+              <div className="pointer-events-none invisible absolute h-0 overflow-hidden" aria-hidden="true">
+                <div
+                  ref={titleMeasureRef}
+                  className="inline-block whitespace-nowrap text-[22px] md:text-[30px] font-bold tracking-tight"
+                >
+                  {titleLine2}
+                </div>
+                {lastUpdated && (
+                  <div
+                    ref={dataUpdateMeasureRef}
+                    className="inline-block whitespace-nowrap text-xs md:text-sm font-medium"
+                  >
+                    <span>Data last updated: </span>
+                    <span className="font-semibold">{lastUpdated}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Visible layout — driven by dynamic width measurement */}
+              {shouldStack ? (
+                <div className="flex flex-col gap-1 border-b border-body pb-4 mb-6">
+                  <h2 className="text-[22px] md:text-[30px] font-bold text-title tracking-tight">
+                    {titleLine2}
+                  </h2>
+                  {lastUpdated && (
+                    <div className={`whitespace-nowrap text-xs md:text-sm font-medium text-body ${bp.md ? 'self-end text-right' : 'text-left'}`}>
+                      <span>Data last updated: </span>
+                      <span className="font-semibold text-title">{lastUpdated}</span>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-4 border-b border-body pb-4 mb-6">
+                  <h2 className="min-w-0 flex-1 text-[22px] md:text-[30px] font-bold text-title tracking-tight">
+                    {titleLine2}
+                  </h2>
+                  {lastUpdated && (
+                    <div className="whitespace-nowrap text-xs md:text-sm font-medium text-body text-right">
+                      <span>Data last updated: </span>
+                      <span className="font-semibold text-title">{lastUpdated}</span>
+                    </div>
+                  )}
+                </div>
+              )}
               <CandidateGrid
                 candidates={pageCandidates}
                 contestCode={contest.code}
