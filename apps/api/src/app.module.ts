@@ -10,6 +10,7 @@ import { UsersModule } from './modules/users/users.module';
 import { ParseHistoryModule } from './modules/parse-history/parse-history.module';
 import { HealthModule } from './modules/health/health.module';
 import { EtlModule } from './modules/etl/etl.module';
+import { ErDashboardModule } from './modules/er-dashboard/er-dashboard.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { EtlModule } from './modules/etl/etl.module';
     PrecinctModule,
     ParseHistoryModule,
     EtlModule,
+    ErDashboardModule,
     HealthModule,
   ],
 })

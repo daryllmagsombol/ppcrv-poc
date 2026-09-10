@@ -111,7 +111,11 @@ interface TreeNodeProps {
   loadingLabel: string;
   onToggle: () => void;
   onSelect: () => void;
+  /** breadcrumbs-style collapsed-path node — chevron shown but not clickable. */
+  disableToggle?: boolean;
   children?: React.ReactNode;
+  /** Children to show when collapsed — the active path remains visible. */
+  collapsedChildren?: React.ReactNode;
 }
 
 /**
@@ -132,7 +136,9 @@ function TreeNode({
   loadingLabel,
   onToggle,
   onSelect,
+  disableToggle,
   children,
+  collapsedChildren,
 }: Readonly<TreeNodeProps>) {
   return (
     <li>
@@ -146,10 +152,10 @@ function TreeNode({
           <button
             type="button"
             onClick={onToggle}
-            disabled={loadingChildren}
+            disabled={loadingChildren || disableToggle}
             aria-expanded={expanded}
             aria-label={`${expanded ? 'Collapse' : 'Expand'} ${name}`}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-title hover:bg-zebra disabled:opacity-50"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-title hover:bg-zebra disabled:opacity-50 disabled:hover:bg-transparent"
           >
             {loadingChildren ? <BranchSpinner /> : <Chevron open={expanded} />}
           </button>
@@ -185,6 +191,11 @@ function TreeNode({
           ) : (
             <ul>{children}</ul>
           )}
+        </div>
+      )}
+      {hasChildren && !expanded && collapsedChildren && (
+        <div className="border-l border-divider" style={{ marginLeft: 13 }}>
+          <ul>{collapsedChildren}</ul>
         </div>
       )}
     </li>
@@ -275,6 +286,58 @@ export default function GeoTree({
           const provincesUnavailable =
             !provincesLoading &&
             (!Array.isArray(provinces) || provinces.length === 0);
+
+          // Collapsed path: show active province + city when region is collapsed
+          const isActiveRegion = geoSelection.region === r.name;
+          const activeProvince = isActiveRegion && geoSelection.province
+            ? (provinces ?? []).find(p => p.name === geoSelection.province)
+            : undefined;
+
+          let regionCollapsedChildren: React.ReactNode;
+          if (activeProvince) {
+            const pCacheKey = cityCacheKey(r.name, activeProvince.name);
+            const cities = citiesByParent[pCacheKey];
+            const activeCity = geoSelection.city && cities
+              ? cities.find(c => c.name === geoSelection.city)
+              : undefined;
+
+            regionCollapsedChildren = (
+              <TreeNode
+                key={activeProvince.name}
+                name={activeProvince.name}
+                rate={activeProvince.completionRate}
+                depth={1}
+                active
+                expanded={false}
+                loadingChildren={false}
+                hasChildren={!!geoSelection.city}
+                showEmptyBranch={false}
+                emptyLabel=""
+                loadingLabel=""
+                onToggle={() => {}}
+                onSelect={() => onSelectProvince(r.name, activeProvince.name)}
+                disableToggle
+                collapsedChildren={activeCity ? (
+                  <TreeNode
+                    key={activeCity.name}
+                    name={activeCity.name}
+                    rate={activeCity.completionRate}
+                    depth={2}
+                    active
+                    expanded={false}
+                    loadingChildren={false}
+                    hasChildren={false}
+                    showEmptyBranch={false}
+                    emptyLabel=""
+                    loadingLabel=""
+                    onToggle={() => {}}
+                    onSelect={() => onSelectCity(r.name, activeProvince.name, activeCity.name)}
+                  />
+                ) : undefined}
+              />
+            );
+          }
+
           return (
             <TreeNode
               key={r.name}
@@ -290,6 +353,7 @@ export default function GeoTree({
               loadingLabel="Loading provinces…"
               onToggle={() => handleToggleRegion(r.name)}
               onSelect={() => handleSelectRegion(r.name)}
+              collapsedChildren={regionCollapsedChildren}
             >
               {(provinces ?? []).map(p => {
                 // Data caches are keyed by the plain `region/province` key —
@@ -305,6 +369,12 @@ export default function GeoTree({
                   (geoSelection.level === 'province' || geoSelection.level === 'city') &&
                   geoSelection.region === r.name &&
                   geoSelection.province === p.name;
+
+                // Collapsed path: show active city when province is collapsed
+                const activeCity = provinceActive && geoSelection.city && cities
+                  ? cities.find(c => c.name === geoSelection.city)
+                  : undefined;
+
                 return (
                   <TreeNode
                     key={p.name}
@@ -320,6 +390,23 @@ export default function GeoTree({
                     loadingLabel="Loading cities & municipalities…"
                     onToggle={() => handleToggleProvince(r.name, p.name)}
                     onSelect={() => handleSelectProvince(r.name, p.name)}
+                    collapsedChildren={activeCity ? (
+                      <TreeNode
+                        key={activeCity.name}
+                        name={activeCity.name}
+                        rate={activeCity.completionRate}
+                        depth={2}
+                        active
+                        expanded={false}
+                        loadingChildren={false}
+                        hasChildren={false}
+                        showEmptyBranch={false}
+                        emptyLabel=""
+                        loadingLabel=""
+                        onToggle={() => {}}
+                        onSelect={() => onSelectCity(r.name, p.name, activeCity.name)}
+                      />
+                    ) : undefined}
                   >
                     {(cities ?? []).map(c => (
                       <TreeNode
