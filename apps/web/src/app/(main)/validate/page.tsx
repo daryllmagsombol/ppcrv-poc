@@ -719,17 +719,17 @@ export default function ValidatePage() {
               <div className="overflow-hidden rounded-card border-[0.5px] border-border bg-surface shadow-card">
                 <table className="w-full min-w-[1120px] xl:min-w-0">
                   <thead>
-                    <tr className="bg-primary text-left text-base font-medium text-surface">
+                    <tr className="bg-primary text-center text-base font-medium text-surface">
                       <th className="px-4 py-4">Precinct ID</th>
                       <th className="px-4 py-4">Region</th>
                       <th className="px-4 py-4">Province</th>
                       <th className="px-4 py-4">Municipality</th>
                       <th className="px-4 py-4">Barangay</th>
                       <th className="px-4 py-4">Clustered Precinct</th>
-                      <th className="px-4 py-4 text-right">Registered Voters</th>
-                      <th className="px-4 py-4 text-right">Scan Status</th>
-                      <th className="px-4 py-4 text-right">Transmission Status</th>
-                      <th className="px-4 py-4 text-right">Discrepancy</th>
+                      <th className="px-4 py-4">Registered Voters</th>
+                      <th className="px-4 py-4">Scan Status</th>
+                      <th className="px-4 py-4">Transmission Status</th>
+                      <th className="px-4 py-4">Discrepancy</th>
                     </tr>
                   </thead>
                   <tbody>
