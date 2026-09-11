@@ -80,6 +80,10 @@ export class ResultsService implements OnModuleInit {
   async queryResults(dto: ResultQueryDto): Promise<ResultsResponse> {
     const { sql, level } = this.buildQuery(dto);
 
+    if (!this.hasParquet(level)) {
+      return { level, filters: { level }, contests: [] };
+    }
+
     let rows: any[];
     try {
       const { stdout } = await execFileAsync('duckdb', ['-json', '-c', sql], {
@@ -139,8 +143,16 @@ export class ResultsService implements OnModuleInit {
     return { level, filters, contests };
   }
 
+  /** Return true if the parquet directory for the given level has files. */
+  private hasParquet(level: string): boolean {
+    const dir = path.resolve(this.parquetBase, level);
+    return fs.existsSync(dir);
+  }
+
   async getContestsByGeography(params: ContestQueryParams): Promise<ContestInfo[]> {
-    const { sql } = this.buildContestQuery(params);
+    const { sql, level } = this.buildContestQuery(params);
+    if (!this.hasParquet(level)) return [];
+
     let rows: { contest_code: string | number }[];
     try {
       const { stdout } = await execFileAsync('duckdb', ['-json', '-c', sql], {
@@ -212,6 +224,8 @@ export class ResultsService implements OnModuleInit {
     if (!VALID_LEVELS.has(level)) {
       throw new BadRequestException(`Invalid level: ${level}`);
     }
+
+    if (!this.hasParquet(level)) return [];
 
     const validParents = parents
       ? Object.fromEntries(Object.entries(parents).filter(([_, v]) => v != null))

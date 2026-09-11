@@ -19,8 +19,9 @@ async function fetchJson<T>(url: string): Promise<T> {
 }
 
 export function useAnalytics() {
-  // Root regions (national level)
-  const [regionsLoading, setRegionsLoading] = useState(false);
+  // Root regions (national level) — start in loading state so the initial
+  // render never flashes an empty "no data" UI before the first fetch begins.
+  const [regionsLoading, setRegionsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [geoSelection, setGeoSelection] = useState<GeoSelection>({ level: 'national' });
   const [regionStatuses, setRegionStatuses] = useState<RegionStatus[]>([]);

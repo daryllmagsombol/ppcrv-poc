@@ -98,6 +98,13 @@ async function seedGeographyStatus(redis: Redis, pgPool: Pool): Promise<number> 
   ): GeoStatus[] {
     const reportedMap = new Map<string, number>();
     for (const r of duckRows) {
+      // Zero-report guard (purpose of `reported_votes`): presence alone
+      // (COUNT DISTINCT precinct_code) cannot distinguish a placeholder/
+      // zero-vote dataset from real transmission; SUM(total_votes) = 0 is
+      // the discriminator. Report 0% rather than a misleading 100% before
+      // any votes are counted. Mirrors the guard in analytics.service.ts
+      // DuckDB fallback; see docs/DEV-SETUP.md section 0.
+      if (Number(r.reported_votes || 0) <= 0) continue;
       reportedMap.set(String(r[nameCol]), Number(r.reported_precincts || 0));
     }
     return pgRows.map((r) => {
@@ -118,7 +125,8 @@ async function seedGeographyStatus(redis: Redis, pgPool: Pool): Promise<number> 
   `.trim().replace(/\s+/g, ' '))).rows;
 
   const reportedRegions = await query(`
-    SELECT reg_name, COUNT(DISTINCT precinct_code) as reported_precincts
+    SELECT reg_name, COUNT(DISTINCT precinct_code) as reported_precincts,
+           COALESCE(SUM(total_votes), 0) as reported_votes
     FROM read_parquet('${esc(levelGlob('precinct'))}', union_by_name=true)
     GROUP BY reg_name
     ORDER BY reg_name
@@ -149,7 +157,8 @@ async function seedGeographyStatus(redis: Redis, pgPool: Pool): Promise<number> 
     `.trim().replace(/\s+/g, ' '), [reg.name])).rows;
 
     const reportedProvinces = await query(`
-      SELECT prv_name, COUNT(DISTINCT precinct_code) as reported_precincts
+      SELECT prv_name, COUNT(DISTINCT precinct_code) as reported_precincts,
+             COALESCE(SUM(total_votes), 0) as reported_votes
       FROM read_parquet('${esc(levelGlob('precinct'))}', union_by_name=true)
       WHERE reg_name = '${esc(reg.name)}'
       GROUP BY prv_name
@@ -183,15 +192,18 @@ async function seedGeographyStatus(redis: Redis, pgPool: Pool): Promise<number> 
   `.trim().replace(/\s+/g, ' '))).rows;
 
   const reportedCities = await query(`
-    SELECT reg_name, prv_name, mun_name, COUNT(DISTINCT precinct_code) as reported_precincts
+    SELECT reg_name, prv_name, mun_name, COUNT(DISTINCT precinct_code) as reported_precincts,
+           COALESCE(SUM(total_votes), 0) as reported_votes
     FROM read_parquet('${esc(levelGlob('precinct'))}', union_by_name=true)
     GROUP BY reg_name, prv_name, mun_name
     ORDER BY reg_name, prv_name, mun_name
   `.trim().replace(/\s+/g, ' '));
 
-  // Merge by composite key: reg/prv/mun
+  // Merge by composite key: reg/prv/mun (applies the same zero-vote guard as
+  // mergeGeoStatus above — zero-vote groups are excluded from reporting)
   const reportedCityMap = new Map<string, number>();
   for (const r of reportedCities) {
+    if (Number(r.reported_votes || 0) <= 0) continue;
     reportedCityMap.set(`${r.reg_name}|${r.prv_name}|${r.mun_name}`, Number(r.reported_precincts || 0));
   }
 

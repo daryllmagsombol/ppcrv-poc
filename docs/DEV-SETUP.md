@@ -155,6 +155,115 @@ Open http://localhost:3000/results in your browser.
 
 ---
 
+## 0. Data States (Initial / Prepared / Live)
+
+The webapp runs in one of three data states depending on what has been loaded:
+
+| State | Reference data (`ref_*`) | Results (Parquet + Redis) | What the UI/API does |
+|---|---|---|---|
+| **1. Initial (clean slate)** | ✗ none | ✗ none | App boots, pages render but return empty (`contests: []`, no regions). For verifying empty-state handling or starting a new dataset. |
+| **2. Prepared (scaffolded)** | ✓ loaded | ✗ none | Scans / validate / precinct lookups work off `ref_*` tables, but results page & analytics are empty. For QA-ing scan flows before vote data arrives. |
+| **3. Live (fully loaded)** | ✓ loaded | ✓ aggregated + cached | Full dashboard: regions, contests, results, analytics from Parquet/Redis. |
+
+**How to reach each state:**
+
+| To reach | Commands |
+|---|---|
+| Initial | No-data reset steps 1–5 in §0b below |
+| Prepared | Initial + `load_ref_data.py --fresh` + `node apps/etl/scripts/generate-contest-names.mjs` |
+| Live | Prepared + `run_aggregation.py` (see "Populate data later" below) |
+
+**Transmission percentages don't lie:** a zero-vote guard (in `analytics.service.ts` and
+`seed-redis.ts`) treats Parquet nodes with `SUM(votes) = 0` as *not reported*, so the
+analytics geo-tree/map never show a misleading 100% before any votes are counted.
+- Why `reported_votes` exists in geo-status queries: `reported_precincts` only measures
+  row *presence* in Parquet (rows count the same whether or not votes exist);
+  `reported_votes` (`SUM(total_votes)` per geo node) is the discriminator that
+  distinguishes placeholder data from real transmission — 0 tallies ⇒ report 0%,
+  regardless of row count.
+
+---
+
+## 0b. Initial State / No-Data Mode
+
+**Goal:** reach the **Initial (clean slate)** state — no results CSV loaded, empty results, empty scan/parse history. The API and frontend degrade gracefully and just show empty data (no ETL run needed).
+
+> All commands run from the **repo root**. On Windows use `python` (not `python3`).
+> Database name comes from `apps/etl/.env` / `apps/api/.env` (`PGDATABASE`, default `pprcv_local`).
+
+1. **Stop the API and web** (`Ctrl+C` on `pnpm dev`) so nothing re-creates state mid-reset.
+
+2. **Flush Redis** (if running) — clears the analytics cache:
+
+   ```bash
+   redis-cli FLUSHDB
+   ```
+
+3. **Truncate transactional tables in Postgres** — clears scans, parquet-status cache and parse history (keeps auth users + ref data):
+
+   ```bash
+   psql -h localhost -U postgres -d pprcv_local -c "TRUNCATE scan_records, precinct_parquet_status, parse_history;"
+   ```
+
+4. **Remove generated Parquet output** — this is what `/api/results` reads; no files = empty results:
+
+   ```powershell
+   # Windows (PowerShell)
+   Remove-Item -Recurse -Force apps\etl\output
+   Remove-Item -Force apps\api\.parquet_status -ErrorAction SilentlyContinue
+   ```
+
+   ```bash
+   # macOS/Linux
+   rm -rf apps/etl/output
+   rm -f apps/api/.parquet_status
+   ```
+
+5. **(Optional) Reload reference data** — parties / contests / precincts / candidates. Not a results CSV; only needed if ref tables are empty or you swapped datasets:
+
+   ```bash
+   python apps\etl\scripts\load_ref_data.py --fresh        # Windows
+   python3 apps/etl/scripts/load_ref_data.py --fresh       # macOS/Linux
+   ```
+
+6. **Restart:**
+
+   ```bash
+   pnpm dev
+   ```
+
+### What you should see
+
+- Results page: empty contest results (API returns `{ contests: [] }` when Parquet is missing).
+- ETL dashboard: "Local mode — uploads and runs are disabled".
+- API startup: `Redis unavailable — using DuckDB fallback` (or available, but empty).
+
+> Reference tables (`ref_*`) and the `users` table are intentionally **kept** — resetting them requires re-loading ref CSVs / re-seeding the admin.
+
+### What each piece of state is
+
+| State | Where | Cleared by |
+|---|---|---|
+| Aggregated results (Parquet) | `apps/etl/output/` | Step 4 |
+| Analytics cache | Redis `analytics:*` keys | Step 2 (FLUSHDB) |
+| Scan records | Postgres `scan_records` | Step 3 |
+| Parquet-status cache | Postgres `precinct_parquet_status` + `apps/api/.parquet_status` | Steps 3–4 |
+| Parse history | Postgres `parse_history` | Step 3 |
+| Reference data | Postgres `ref_parties`, `ref_contests`, `ref_precincts`, `ref_candidates` | Step 5 (`--fresh`) only |
+| Auth users | Postgres `users`, `user_audit_log` | never (by design) |
+
+### Quick reset cheatsheet
+
+| Want to… | Command |
+|---|---|
+| Clear results only | Delete `apps\etl\output` |
+| Clear scans + history | `TRUNCATE scan_records, parse_history;` |
+| Full no-data reset | Follow the 6 steps above |
+| Wipe ref data too | `load_ref_data.py --fresh` |
+| Wipe prod-like everything | See [infra/RESET-RUNBOOK.md](../infra/RESET-RUNBOOK.md) |
+
+---
+
 ## 1. Database Scaffold (PostgreSQL)
 
 Sets up a local Postgres database with reference data (parties, contests, precincts, candidates).
