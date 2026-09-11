@@ -94,7 +94,9 @@ async function hybridGeographyStatus(
   `.trim().replace(/\s+/g, ' ');
 
   const duckSql = `
-    SELECT ${selectCol} as name, COUNT(DISTINCT precinct_code) as reported_precincts
+    SELECT ${selectCol} as name,
+           COUNT(DISTINCT precinct_code) as reported_precincts,
+            COALESCE(SUM(total_votes), 0) as reported_votes
     FROM read_parquet('${glob}')
     ${duckWhere}
     GROUP BY ${selectCol}
@@ -119,6 +121,16 @@ async function hybridGeographyStatus(
 
   const reportedMap = new Map<string, number>();
   for (const r of duckRows) {
+    // Zero-report guard: `reported_precincts` (COUNT DISTINCT) measures only
+    // "row presence" in Parquet, which cannot distinguish a placeholder/zero-vote
+    // dataset from real transmission. `reported_votes` (SUM(total_votes) = 0)
+    // is the discriminator: no tallies anywhere in the node => treat as not
+    // reported (0%), so the analytics geo-tree/map never shows a misleading
+    // 100% before any votes are counted. Trade-off: a node that truly
+    // transmitted but has zero total votes across ALL contests also reads 0%
+    // (realistically unobservable, since unreported precincts are absent from
+    // the CSV rather than zero-vote). See docs/DEV-SETUP.md section 0.
+    if (Number(r.reported_votes || 0) <= 0) continue;
     reportedMap.set(String(r.name), Number(r.reported_precincts || 0));
   }
 

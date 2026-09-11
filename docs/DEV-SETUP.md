@@ -155,6 +155,162 @@ Open http://localhost:3000/results in your browser.
 
 ---
 
+## 0. Data States (Initial / Prepared / Live)
+
+The webapp runs in one of three data states depending on what has been loaded:
+
+| State | Reference data (`ref_*`) | Results (Parquet + Redis) | What the UI/API does |
+|---|---|---|---|
+| **1. Initial (clean slate)** | ✗ none | ✗ none | App boots, pages render but return empty (`contests: []`, no regions). For verifying empty-state handling or starting a new dataset. |
+| **2. Prepared (scaffolded)** | ✓ loaded | ✗ none | Scans / validate / precinct lookups work off `ref_*` tables, but results page & analytics are empty. For QA-ing scan flows before vote data arrives. |
+| **2b. Prepared + zero-vote geography** | ✓ loaded | ✓ aggregated, **all votes = 0** | Regions / provinces / contests / candidates all load, but every vote count is zero. For UI work against real-looking data when no results CSV is available. |
+| **3. Live (fully loaded)** | ✓ loaded | ✓ aggregated + cached | Full dashboard: regions, contests, results, analytics from Parquet/Redis. |
+
+**How to reach each state:**
+
+**One-shot script (recommended):**
+
+```bash
+# Prepared + zero-vote geography (reset + ref load + zero-vote build)
+python apps\etl\scripts\load_zero_vote_state.py                  # Windows
+python3 apps/etl/scripts/load_zero_vote_state.py                 # macOS/Linux
+
+# Live state — reset + aggregate a real partial-transmission snapshot
+python apps\etl\scripts\load_zero_vote_state.py --live sample-csv\barmm-50-results.csv
+
+# Fast dev iteration on either
+python apps\etl\scripts\load_zero_vote_state.py --sample 100000
+```
+
+`load_zero_vote_state.py` is a shortcut for the manual steps below (Redis FLUSHDB →
+TRUNCATE `scan_records`/`precinct_parquet_status`/`parse_history` → delete
+`apps/etl/output` + `apps/api/.parquet_status` → ref load → contest names →
+aggregation). Stop `pnpm dev` first — a running API can re-create state mid-reset.
+If Redis is running but `redis-cli` is not in PATH, `pip install redis` so the
+script can flush it via redis-py. After a `--live` aggregation it also auto-seeds
+Redis (`npx ts-node apps/api/scripts/seed-redis.ts`) when `REDIS_URL` is
+configured, so the cached analytics path matches the DuckDB fallback — skip with
+`--no-seed`. Flags: `--no-clean` (build only), `--no-redis`, `--no-geo`
+(reset only, keep `apps/etl/output`).
+
+**Manual commands:**
+
+| To reach | Commands |
+|---|---|
+| Initial | No-data reset steps 1–4 in §0b (skip step 5) |
+| Prepared | Initial + `load_ref_data.py --fresh` + `node apps/etl/scripts/generate-contest-names.mjs` |
+| Prepared + zero-vote geography | Prepared + two commands below (zero-vote results.csv) |
+| Live | Prepared + `run_aggregation.py` (see "Populate data later" below) |
+
+### Zero-vote results (visible regions before real vote data)
+
+`sample-csv/results.csv` is 2 GB and gitignored — you may not have it. A synthetic
+**zero-vote results file** makes regions / contests / candidates render while keeping
+every count at 0:
+
+```bash
+# 1. Generate sample-csv/results-zero.csv (real precincts x real candidates, votes=0)
+python apps\etl\scripts\generate_zero_vote_results.py          # Windows
+python3 apps/etl/scripts/generate_zero_vote_results.py         # macOS/Linux
+
+# 2. Aggregate it — same command as a normal run, but on results-zero.csv
+python apps\etl\scripts\run_aggregation.py sample-csv\results-zero.csv sample-csv\precincts.csv apps\etl\output --candidates sample-csv\candidates.csv --refresh   # Windows
+python3 apps/etl/scripts/run_aggregation.py sample-csv/results-zero.csv sample-csv/precincts.csv apps/etl/output --candidates sample-csv/candidates.csv --refresh   # macOS/Linux
+
+# Optional: shrink the file for fast iteration (first N precincts only)
+#   add --limit-precincts 200 to step 1
+```
+
+Notes:
+- `results-zero.csv` is generated (~90 MB) and gitignored — regenerate any time.
+- Takes ~15 s to aggregate; produces `Total votes (national): 0`.
+- Keep `ref_*` tables loaded from the **real** CSVs (the zero file must not be used with `load_ref_data.py` — candidate positions should come from the real `results.csv`).
+- **No Redis here on purpose**: Redis only serves the analytics layer, and zero-vote analytics would be all zeros anyway. Results pages read Parquet directly and work without Redis (DuckDB fallback). Seed Redis (`bash scripts/seed-redis.sh`) only when you reach the Live state with real vote data.
+- **Analytics show 0% transmission on purpose**: a zero-vote guard (in `analytics.service.ts` and `seed-redis.ts`) treats Parquet nodes with `SUM(votes) = 0` as *not reported*, so the geo-tree/map never show a misleading 100%. Transmission % becomes real once a dataset with actual votes is aggregated.
+  - Why `reported_votes` exists in geo-status queries: `reported_precincts` only measures row *presence* in Parquet (a zero-vote build rows-counts like full transmission); `reported_votes` (`SUM(total_votes)` per geo node) is the discriminator that distinguishes placeholder data from real transmission — 0 tallies ⇒ report 0%, regardless of row count.
+
+---
+
+## 0b. Initial State / No-Data Mode
+
+**Goal:** reach the **Initial (clean slate)** state — no results CSV loaded, empty results, empty scan/parse history. The API and frontend degrade gracefully and just show empty data (no ETL run needed).
+
+> All commands run from the **repo root**. On Windows use `python` (not `python3`).
+> Database name comes from `apps/etl/.env` / `apps/api/.env` (`PGDATABASE`, default `pprcv_local`).
+
+1. **Stop the API and web** (`Ctrl+C` on `pnpm dev`) so nothing re-creates state mid-reset.
+
+2. **Flush Redis** (if running) — clears the analytics cache:
+
+   ```bash
+   redis-cli FLUSHDB
+   ```
+
+3. **Truncate transactional tables in Postgres** — clears scans, parquet-status cache and parse history (keeps auth users + ref data):
+
+   ```bash
+   psql -h localhost -U postgres -d pprcv_local -c "TRUNCATE scan_records, precinct_parquet_status, parse_history;"
+   ```
+
+4. **Remove generated Parquet output** — this is what `/api/results` reads; no files = empty results:
+
+   ```powershell
+   # Windows (PowerShell)
+   Remove-Item -Recurse -Force apps\etl\output
+   Remove-Item -Force apps\api\.parquet_status -ErrorAction SilentlyContinue
+   ```
+
+   ```bash
+   # macOS/Linux
+   rm -rf apps/etl/output
+   rm -f apps/api/.parquet_status
+   ```
+
+5. **(Optional) Reload reference data** — parties / contests / precincts / candidates. Not a results CSV; only needed if ref tables are empty or you swapped datasets:
+
+   ```bash
+   python apps\etl\scripts\load_ref_data.py --fresh        # Windows
+   python3 apps/etl/scripts/load_ref_data.py --fresh       # macOS/Linux
+   ```
+
+6. **Restart:**
+
+   ```bash
+   pnpm dev
+   ```
+
+### What you should see
+
+- Results page: empty contest results (API returns `{ contests: [] }` when Parquet is missing).
+- ETL dashboard: "Local mode — uploads and runs are disabled".
+- API startup: `Redis unavailable — using DuckDB fallback` (or available, but empty).
+
+> Reference tables (`ref_*`) and the `users` table are intentionally **kept** — resetting them requires re-loading ref CSVs / re-seeding the admin.
+
+### What each piece of state is
+
+| State | Where | Cleared by |
+|---|---|---|
+| Aggregated results (Parquet) | `apps/etl/output/` | Step 4 |
+| Analytics cache | Redis `analytics:*` keys | Step 2 (FLUSHDB) |
+| Scan records | Postgres `scan_records` | Step 3 |
+| Parquet-status cache | Postgres `precinct_parquet_status` + `apps/api/.parquet_status` | Steps 3–4 |
+| Parse history | Postgres `parse_history` | Step 3 |
+| Reference data | Postgres `ref_parties`, `ref_contests`, `ref_precincts`, `ref_candidates` | Step 5 (`--fresh`) only |
+| Auth users | Postgres `users`, `user_audit_log` | never (by design) |
+
+### Quick reset cheatsheet
+
+| Want to… | Command |
+|---|---|
+| Clear results only | Delete `apps\etl\output` |
+| Clear scans + history | `TRUNCATE scan_records, parse_history;` |
+| Full no-data reset | Follow the 6 steps above |
+| Wipe ref data too | `load_ref_data.py --fresh` |
+| Wipe prod-like everything | See [infra/RESET-RUNBOOK.md](../infra/RESET-RUNBOOK.md) |
+
+---
+
 ## 1. Database Scaffold (PostgreSQL)
 
 Sets up a local Postgres database with reference data (parties, contests, precincts, candidates).

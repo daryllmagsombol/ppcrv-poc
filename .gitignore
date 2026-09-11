@@ -13,6 +13,7 @@ __pycache__/
 apps/etl/.env
 apps/api/.env
 sample-csv/results.csv
+sample-csv/results-zero.csv
 output.txt
 
 # Web local env profiles (never commit — machine-specific overrides)
