@@ -429,6 +429,15 @@ export default function ChoroplethMap({
   if (loadError) {
     return <p className="py-8 text-center text-sm text-legend">Map boundaries unavailable ({loadError}).</p>;
   }
+  // Region statuses decide BARMM vs national mode — without them the extent is
+  // unknown, so never render a map (instead of defaulting to whole-country).
+  if (!loading && regionStatuses.length === 0) {
+    return (
+      <p className="py-8 text-center text-sm text-legend">
+        No region data published yet — the map appears once results are loaded.
+      </p>
+    );
+  }
   if (!regionPaths || !barmmPaths || !transform || loading) {
     return <p className="py-8 text-center text-sm text-legend">Loading map…</p>;
   }

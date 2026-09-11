@@ -179,7 +179,7 @@ describe('AnalyticsService', () => {
         rows: [{ name: 'NCR', total_precincts: '100' }],
       });
       execFileSyncMock.mockReturnValue(
-        JSON.stringify([{ name: 'NCR', reported_precincts: '80' }]),
+        JSON.stringify([{ name: 'NCR', reported_precincts: '80', reported_votes: '400' }]),
       );
 
       const result = await service.getGeographyStatus();
@@ -221,7 +221,7 @@ describe('AnalyticsService', () => {
         ],
       });
       execFileSyncMock.mockReturnValue(
-        JSON.stringify([{ name: 'NCR', reported_precincts: '80' }]),
+        JSON.stringify([{ name: 'NCR', reported_precincts: '80', reported_votes: '400' }]),
       );
 
       const result = await service.getGeographyStatus();
@@ -231,13 +231,48 @@ describe('AnalyticsService', () => {
       expect(result.find(r => r.name === 'BARMM')?.reportedPrecincts).toBe(0);
     });
 
+    // Zero-vote guard: placeholder builds produce Parquet rows for every
+    // precinct with votes=0. Transmission must show 0%, not 100%.
+    it('getGeographyStatus reports zero precincts when Parquet rows carry zero votes', async () => {
+      mockQuery.mockResolvedValue({
+        rows: [{ name: 'BARMM', total_precincts: '5212' }],
+      });
+      execFileSyncMock.mockReturnValue(
+        JSON.stringify([{ name: 'BARMM', reported_precincts: '5212', reported_votes: '0' }]),
+      );
+
+      const result = await service.getGeographyStatus();
+
+      expect(result).toEqual([
+        { name: 'BARMM', totalPrecincts: 5212, reportedPrecincts: 0, completionRate: 0 },
+      ]);
+    });
+
+    it('getGeographyStatus reports 0 only for zero-vote nodes, keeps reported nodes', async () => {
+      mockQuery.mockResolvedValue({
+        rows: [
+          { name: 'NCR', total_precincts: '100' },
+          { name: 'BARMM', total_precincts: '200' },
+        ],
+      });
+      execFileSyncMock.mockReturnValue(JSON.stringify([
+        { name: 'NCR', reported_precincts: '80', reported_votes: '999' },
+        { name: 'BARMM', reported_precincts: '200', reported_votes: '0' },
+      ]));
+
+      const result = await service.getGeographyStatus();
+
+      expect(result.find(r => r.name === 'NCR')?.completionRate).toBe(80);
+      expect(result.find(r => r.name === 'BARMM')?.completionRate).toBe(0);
+    });
+
     // Guards the 2-decimal rounding: 533/534 = 99.81% must NOT round to 100.
     it('getGeographyStatus keeps 2 decimals for non-whole ratios', async () => {
       mockQuery.mockResolvedValue({
         rows: [{ name: 'BASILAN', total_precincts: '534' }],
       });
       execFileSyncMock.mockReturnValue(
-        JSON.stringify([{ name: 'BASILAN', reported_precincts: '533' }]),
+        JSON.stringify([{ name: 'BASILAN', reported_precincts: '533', reported_votes: '42' }]),
       );
 
       const result = await service.getGeographyStatus();
@@ -247,7 +282,7 @@ describe('AnalyticsService', () => {
 
     it('getGeographyStatus handles PG error gracefully', async () => {
       mockQuery.mockRejectedValue(new Error('PG unavailable'));
-      execFileSyncMock.mockReturnValue(JSON.stringify([{ name: 'NCR', reported_precincts: '80' }]));
+      execFileSyncMock.mockReturnValue(JSON.stringify([{ name: 'NCR', reported_precincts: '80', reported_votes: '400' }]));
 
       const result = await service.getGeographyStatus();
 
@@ -259,7 +294,7 @@ describe('AnalyticsService', () => {
         rows: [{ name: 'METRO MANILA', total_precincts: '50' }],
       });
       execFileSyncMock.mockReturnValue(
-        JSON.stringify([{ name: 'METRO MANILA', reported_precincts: '40' }]),
+        JSON.stringify([{ name: 'METRO MANILA', reported_precincts: '40', reported_votes: '200' }]),
       );
 
       const result = await service.getProvinceStatus('NCR');
@@ -274,7 +309,7 @@ describe('AnalyticsService', () => {
         rows: [{ name: 'MANILA', total_precincts: '20' }],
       });
       execFileSyncMock.mockReturnValue(
-        JSON.stringify([{ name: 'MANILA', reported_precincts: '15' }]),
+        JSON.stringify([{ name: 'MANILA', reported_precincts: '15', reported_votes: '75' }]),
       );
 
       const result = await service.getCityStatus('NCR', 'METRO MANILA');
