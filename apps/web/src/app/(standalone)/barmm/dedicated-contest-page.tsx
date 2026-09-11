@@ -105,7 +105,14 @@ export default function DedicatedContestPage({
         signal: controller.signal,
         cache: opts?.force ? 'reload' : 'default',
       });
-      if (!res.ok) throw new Error(`API error: ${res.status}`);
+      if (!res.ok) {
+        // API returned error (e.g., no Parquet data) — treat as empty state
+        if (!controller.signal.aborted) {
+          setContest(null);
+          setError(null);
+        }
+        return;
+      }
       const data: ResultsData = await res.json();
       if (!controller.signal.aborted) {
         const found = data.contests.find((c) => c.code === contestCode);
@@ -214,7 +221,7 @@ export default function DedicatedContestPage({
     <main className="relative min-h-screen bg-[#f1f5f9]">
       <Logo />
 
-      <div className="mx-auto w-full max-w-[1600px] px-4 pt-[92px] pb-5 md:px-8">
+      <div className="px-4 pt-[92px] pb-5 md:px-8">
         <MainHeader title={titleLine1} />
 
         {loading && !contest && (
@@ -223,24 +230,38 @@ export default function DedicatedContestPage({
           </div>
         )}
 
-        {error && (
-          <div className="py-20 text-center">
-            <p className="text-lg font-semibold text-title">{error}</p>
-            <button
-              type="button"
-              onClick={() => void fetchData()}
-              className="mt-4 rounded-card border-2 border-primary bg-primary px-6 py-2 text-sm font-semibold text-white hover:opacity-90"
-            >
-              Retry
-            </button>
-          </div>
-        )}
-
-        {!loading && !error && !contest && (
-          <div className="py-20 text-center">
-            <p className="text-lg font-semibold text-title">
-              No results available for this contest.
-            </p>
+        {!loading && !contest && (
+          <div className="rounded-xl bg-surface p-4 shadow-sm md:p-6">
+            <div className="border-b border-body pb-4 mb-6">
+              <h2 className="text-[22px] md:text-[30px] font-bold text-title tracking-tight">
+                {titleLine2}
+              </h2>
+            </div>
+            <div className="flex min-h-[460px] flex-col items-center justify-center text-center">
+              <div className="relative mb-6">
+                <div className="absolute -inset-3 rounded-full bg-sky-100/50 blur-sm" />
+                <div className="relative flex h-20 w-20 items-center justify-center rounded-2xl bg-surface shadow-sm">
+                  <svg className="h-10 w-10 text-primary opacity-85" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M5 22h14" /><path d="M5 2h14" />
+                    <path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22" />
+                    <path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2" />
+                    <circle cx="12" cy="12" r="1" fill="currentColor" />
+                  </svg>
+                </div>
+              </div>
+              <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-sky-200/80 bg-[#E0F2FE] px-3.5 py-1.5 text-xs font-semibold tracking-wide text-[#0369A1] shadow-[0_1px_2px_rgba(2,132,199,0.06)]">
+                <span className="h-2 w-2 rounded-full bg-primary pulse-dot" />
+                System Active • Awaiting Data Input
+              </div>
+              <h3 className="mb-2.5 text-xl font-bold tracking-tight text-title sm:text-[22px]">
+                Waiting for Initial Election Transmission
+              </h3>
+              <p className="mb-8 max-w-[520px] text-sm leading-relaxed text-body">
+                Data for this contest has not yet been received. The dashboard will update
+                automatically as verified precinct records arrive from certified field
+                transmissions.
+              </p>
+            </div>
           </div>
         )}
 
