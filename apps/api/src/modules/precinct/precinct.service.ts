@@ -40,7 +40,7 @@ export class PrecinctService {
     SELECT r.*,
       COALESCE(s.scan_count, 0) AS scan_count,
       COALESCE(p.has_electronic, false) AS has_electronic,
-      CASE WHEN COALESCE(p.has_electronic, false) = true THEN 'Complete' ELSE 'No Data' END AS transmission_status,
+      CASE WHEN COALESCE(p.has_electronic, false) = true THEN 'Received' ELSE 'No Data' END AS transmission_status,
       CASE
         WHEN (COALESCE(s.scan_count, 0) > 0 AND COALESCE(p.has_electronic, false) = true) THEN
           CASE WHEN d.has_discrepancy = true THEN 'Yes'

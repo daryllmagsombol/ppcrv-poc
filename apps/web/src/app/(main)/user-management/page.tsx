@@ -14,6 +14,7 @@ import {
   WebUserRole,
 } from '@/lib/api';
 import PasswordField from '@/components/password-field';
+import { CustomStringUtils } from '@/lib/custom-string-utils';
 
 const EMPTY_FORM: CreateUserPayload = {
   username: '',
@@ -480,7 +481,7 @@ export default function UserManagementPage() {
 // §5.4 rows: alternating surface/zebra with a divider bottom.
 
 function formatRole(role: WebUserRole): string {
-  return role.charAt(0) + role.slice(1).toLowerCase();
+  return CustomStringUtils.capitalize(role);
 }
 
 // Frame 16 pagination: all pages when few, else 1 … (c-1) c (c+1) … N.
