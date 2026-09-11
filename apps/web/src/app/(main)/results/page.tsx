@@ -3,6 +3,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { SelectionPanel } from './components/selection-panel';
 import { ResultsTable } from './components/results-table';
+import { CustomStringUtils } from '@/lib/custom-string-utils';
 
 function getApiUrl(): string {
   return (process.env.NEXT_PUBLIC_API_URL || '') + '/api';
@@ -29,15 +30,6 @@ const POSITIONS = 12;
 
 /** Title-case an ALL-CAPS string: "SENATOR OF PHILIPPINES" → "Senator of the Philippines"
  *  Lowercases articles/prepositions (of, the, and, for, etc.) unless they start the string. */
-function titleCase(s: string): string {
-  const small = new Set(['of', 'the', 'and', 'for', 'in', 'on', 'to', 'a', 'an']);
-  return s
-    .toLowerCase()
-    .split(' ')
-    .map((w, i) => (i > 0 && small.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)))
-    .join(' ');
-}
-
 export default function ResultsPage() {
   const [results, setResults] = useState<ResultsData | null>(null);
   const [loading, setLoading] = useState(false);

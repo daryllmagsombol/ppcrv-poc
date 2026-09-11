@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { CustomStringUtils } from '@/lib/custom-string-utils';
 
 interface Candidate {
   rank: number;
@@ -26,20 +27,6 @@ interface ResultsTableProps {
 }
 
 const ROWS_PER_PAGE = 10;
-
-/** Title-case an ALL-CAPS string: "SENATOR OF PHILIPPINES" → "Senator of the Philippines"
- *  Lowercases articles/prepositions (of, the, and, etc.) unless they start the
- *  string, and inserts "the" before "Philippines" (design copy). */
-function titleCase(s: string): string {
-  const small = new Set(['of', 'the', 'and', 'for', 'in', 'on', 'to', 'a', 'an']);
-  const words = s
-    .toLowerCase()
-    .split(' ')
-    .map((w, i) => (i > 0 && small.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)));
-  return words
-    .map((w) => (w === 'Philippines' ? 'the Philippines' : w))
-    .join(' ');
-}
 
 interface PageItem {
   key: string;
@@ -115,8 +102,8 @@ function ContestTable({ contest, positions }: Readonly<{ contest: ContestGroup; 
            contest (Senator); other contests keep the header without it. */}
       <h2 className="text-[32px] font-bold text-primary mb-4 text-center md:text-left">
         {contest.category === 'Senator'
-          ? `National - ${titleCase(contest.name)}`
-          : titleCase(contest.name)}
+          ? `National - ${CustomStringUtils.toTitleCase(contest.name)}`
+          : CustomStringUtils.toTitleCase(contest.name)}
       </h2>
 
       <div className="mb-4 md:flex md:items-center md:justify-between">
