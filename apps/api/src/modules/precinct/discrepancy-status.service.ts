@@ -116,26 +116,13 @@ export class DiscrepancyStatusService implements OnModuleInit {
   }
 
   /**
-   * Persist the any-record discrepancy for one precinct using the parquet
-   * results captured by the caller (the upload path's compare step). Empty
-   * results clear the row (No Data). Never rejects.
+   * Recompute the persisted discrepancy for one precinct entirely server-side
+   * from the scan records and the current parquet data. Empty parquet results
+   * clear the row (No Data). Never rejects.
    */
-  async updateForPrecinct(precinctId: string, dbResults: ContestResult[] | null): Promise<void> {
+  async refreshForPrecinct(precinctId: string): Promise<void> {
     try {
-      if (!dbResults || dbResults.length === 0) {
-        await this.pool.query('DELETE FROM precinct_discrepancy_status WHERE precinct_id = $1', [precinctId]);
-        return;
-      }
-      const qrByPrecinct = await this.fetchQrResults([precinctId]);
-      const records = qrByPrecinct.get(precinctId) || [];
-      let hasDiscrepancy = false;
-      for (const qr of records) {
-        if (findDiscrepancies(qr, dbResults).length > 0) {
-          hasDiscrepancy = true;
-          break;
-        }
-      }
-      await this.upsert(precinctId, hasDiscrepancy);
+      await this.recomputeChunk([precinctId]);
     } catch (err) {
       console.warn('precinct_discrepancy_status update failed:', (err as any)?.message || err);
     }

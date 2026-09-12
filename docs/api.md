@@ -110,7 +110,7 @@ All results routes are cached in Redis keyed `results:cache:v{version}:...` (ver
 |---|---|---|---|
 | POST | `/api/scan/compare` | `ScanCompareDto`: `precinct_id` (or `'auto-detect'`), `qr_raw_1?..3?` | `ComparisonResult` (`interfaces.ts:40-55`): precinct_id, geography fields, `qr_parsed: ContestResult[]`, `qr_metadata?`, `db_results`, `has_discrepancy`, `discrepancy_details[]`, `warning?` |
 | POST | `/api/scan/parse` | same DTO | `ParseResult` (`interfaces.ts:57-69`) — parsing only, no DB comparison |
-| POST | `/api/scan/upload` | `ScanUploadDto`: precinct_id, geography?, `qr_raw_1..3?`, `qr_parsed?`, `db_results?`, `has_discrepancy?`, `discrepancy_details?`, `scanned_by?` (ignored — see below) | `{ id, uploaded: true, validation_status: 'Partial'\|'Yes', scan_count }`; any number of scans per precinct is allowed, but the 2 most recent records must be scanned by 2 different volunteers: `scanned_by` is stamped server-side from the JWT session (`req.user.username`), and a 409 `ConflictException` ("This precinct was already scanned by you. Pass the QR codes to another volunteer for the second scan.") is returned when the requesting user already appears in the precinct's latest 2 records. The check runs inside a transaction guarded by `pg_advisory_xact_lock(hashtext(precinct_id))` so concurrent uploads cannot race past it; legacy rows with `scanned_by` = `'Volunteer'`/`NULL` are treated as no owner |
+| POST | `/api/scan/upload` | `ScanUploadDto`: precinct_id, geography?, `qr_raw_1..3?`, `qr_parsed?`, `db_results?`, `has_discrepancy?`, `discrepancy_details?`, `scanned_by?` (ignored — see below) | `{ id, uploaded: true, validation_status: 'Partial'\|'Yes', scan_count }`; any number of scans per precinct is allowed, but the 2 most recent records must be scanned by 2 different volunteers: `scanned_by` is stamped server-side from the JWT session (`req.user.username`), and a 409 `ConflictException` ("This precinct was already scanned by you. Pass the QR codes to another volunteer for the second scan.") is returned when the requesting user already appears in the precinct's latest 2 records. The check runs inside a transaction guarded by `pg_advisory_xact_lock(hashtext(precinct_id))` so concurrent uploads cannot race past it; legacy rows with `scanned_by` = `'Volunteer'`/`NULL` are treated as no owner. After commit, the persisted discrepancy is refreshed server-side (`DiscrepancyStatusService.refreshForPrecinct`) from the stored scan records and the current Parquet results — the client's `db_results` payload is stored with the record but does not drive the persisted flag |
 | GET | `/api/scan/history?limit=` | — | recent `scan_records[]` (default 50) |
 | GET | `/api/scan/precinct-status/:id` | — | `{ scan_count, validation_status }` (0→'No', 1→'Partial', ≥2→'Yes', `scan.service.ts:15-19`) |
 | GET | `/api/scan/precinct/:id/records` | — | `{ precinct_id, geography…, db_results: ContestResult[] \| null, scan_records: [...] }` — `scan_records` limited to the 2 most recent scans per precinct (older records remain in `scan_records` for audit via `/api/scan/history`); `db_results` is one live parquet (DuckDB) query for the precinct shared by all scan records — `null` when the precinct has no parquet rows or the DuckDB query fails; 404 if precinct not in `ref_precincts` |
@@ -152,9 +152,10 @@ All results routes are cached in Redis keyed `results:cache:v{version}:...` (ver
   the `discrepancy?` filter read from the persisted table
   `precinct_discrepancy_status (precinct_id, has_discrepancy, computed_at)`;
   absence of a row means `No Data`. Values are refreshed on scan upload
-  (immediate upsert using the compare step's Parquet results) and by a
-  background chunked sweep triggered when the Parquet signature changes;
-  unswept rows keep their last-known value. `PageEnrichmentService`-style
+  (immediate server-side recompute for that precinct from the stored scan
+  records and the current Parquet results — client-supplied `db_results`
+  are not trusted) and by a background chunked sweep triggered when the
+  Parquet signature changes; unswept rows keep their last-known value. `PageEnrichmentService`-style
   per-page live DuckDB computation no longer runs on this endpoint — the
   display values are SQL CASEs joined from the status tables.
 - Backing table `precinct_parquet_status (precinct_id, has_electronic)` is

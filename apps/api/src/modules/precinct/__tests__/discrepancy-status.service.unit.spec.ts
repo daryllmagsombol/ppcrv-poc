@@ -105,17 +105,7 @@ describe('DiscrepancyStatusService', () => {
     expect((execFileSync as jest.Mock).mock.calls.length).toBe(1);
   });
 
-  it('updateForPrecinct deletes the row when parquet results are absent', async () => {
-    await service.updateForPrecinct('01010001', null);
-    expect(poolQuery).toHaveBeenCalledWith('DELETE FROM precinct_discrepancy_status WHERE precinct_id = $1', ['01010001']);
-
-    poolQuery.mockClear();
-    await service.updateForPrecinct('01010001', []);
-    expect(poolQuery).toHaveBeenCalledWith('DELETE FROM precinct_discrepancy_status WHERE precinct_id = $1', ['01010001']);
-    expect(execFileSync).not.toHaveBeenCalled();
-  });
-
-  it('updateForPrecinct upserts the latest-2 value vs the given parquet results', async () => {
+  it('refreshForPrecinct recomputes server-side from parquet and upserts the latest-2 value', async () => {
     poolQuery.mockResolvedValueOnce(
       mockQueryResult([
         { precinct_id: '01010001', qr_parsed: qrContest({ 'Candidate A': 5 }) },
@@ -125,13 +115,31 @@ describe('DiscrepancyStatusService', () => {
       JSON.stringify([duckdbRow('01010001', 'Candidate A', 7)]),
     );
 
-    await service.updateForPrecinct('01010001', [
-      { contest_code: '00000001', contest_name: 'T', category: 'C', candidates: [{ candidate: 'Candidate A', party: '', votes: 7 }] },
-    ]);
+    await service.refreshForPrecinct('01010001');
 
+    expect(execFileSync).toHaveBeenCalledTimes(1);
+    expect((execFileSync as jest.Mock).mock.calls[0][2].input).toContain("'01010001'");
     expect(client.query).toHaveBeenCalledWith(
       expect.stringContaining('ON CONFLICT (precinct_id)'),
       expect.arrayContaining(['01010001', true]),
+    );
+  });
+
+  it('refreshForPrecinct upserts false when scan records agree with parquet', async () => {
+    poolQuery.mockResolvedValueOnce(
+      mockQueryResult([
+        { precinct_id: '01010001', qr_parsed: qrContest({ 'Candidate A': 7 }) },
+      ]),
+    );
+    (execFileSync as jest.Mock).mockReturnValue(
+      JSON.stringify([duckdbRow('01010001', 'Candidate A', 7)]),
+    );
+
+    await service.refreshForPrecinct('01010001');
+
+    expect(client.query).toHaveBeenCalledWith(
+      expect.stringContaining('ON CONFLICT (precinct_id)'),
+      expect.arrayContaining(['01010001', false]),
     );
   });
 
@@ -141,9 +149,10 @@ describe('DiscrepancyStatusService', () => {
         { precinct_id: '01010001', qr_parsed: qrContest({ 'Candidate A': 5 }) },
       ]),
     );
-    await service.updateForPrecinct('01010001', [
-      { contest_code: '00000001', contest_name: 'T', category: 'C', candidates: [{ candidate: 'Candidate A', party: '', votes: 7 }] },
-    ]);
+    (execFileSync as jest.Mock).mockReturnValue(
+      JSON.stringify([duckdbRow('01010001', 'Candidate A', 7)]),
+    );
+    await service.refreshForPrecinct('01010001');
 
     const sql = poolQuery.mock.calls[0][0] as string;
     expect(sql).toContain('ROW_NUMBER() OVER (PARTITION BY precinct_id ORDER BY scanned_at DESC, id DESC)');
@@ -154,8 +163,7 @@ describe('DiscrepancyStatusService', () => {
     (execFileSync as jest.Mock).mockImplementation(() => {
       throw new Error('boom');
     });
-    await expect(service.updateForPrecinct('01010001', [
-      { contest_code: '00000001', contest_name: 'T', category: 'C', candidates: [] },
-    ])).resolves.toBeUndefined();
+    await expect(service.refreshForPrecinct('01010001')).resolves.toBeUndefined();
+    expect(client.query).not.toHaveBeenCalled();
   });
 });
