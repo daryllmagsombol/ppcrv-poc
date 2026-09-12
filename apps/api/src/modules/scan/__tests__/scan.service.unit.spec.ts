@@ -1167,7 +1167,7 @@ describe('ScanService (unit — mocks)', () => {
   });
 
   describe('upload discrepancy persistence', () => {
-    it('calls updateForPrecinct with the compare results after commit', async () => {
+    it('calls refreshForPrecinct after commit without trusting client db_results', async () => {
       mockClientQuery
         .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // BEGIN
         .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // advisory lock
@@ -1176,8 +1176,8 @@ describe('ScanService (unit — mocks)', () => {
         .mockResolvedValueOnce({ rows: [{ id: 42 }], rowCount: 1 }) // INSERT
         .mockResolvedValueOnce({ rows: [], rowCount: 0 }); // COMMIT
 
-      const updateForPrecinct = jest.fn().mockResolvedValue(undefined);
-      const svc = new ScanService({ updateForPrecinct } as any);
+      const refreshForPrecinct = jest.fn().mockResolvedValue(undefined);
+      const svc = new ScanService({ refreshForPrecinct } as any);
       await svc.upload(
         {
           precinct_id: '01010001',
@@ -1188,12 +1188,11 @@ describe('ScanService (unit — mocks)', () => {
         'volunteer1',
       );
 
-      expect(updateForPrecinct).toHaveBeenCalledWith('01010001', [
-        { contest_code: '00000001', contest_name: 'T', category: 'C', candidates: [] },
-      ]);
+      expect(refreshForPrecinct).toHaveBeenCalledTimes(1);
+      expect(refreshForPrecinct).toHaveBeenCalledWith('01010001');
     });
 
-    it('resolves with the committed result when updateForPrecinct rejects after commit', async () => {
+    it('resolves with the committed result when refreshForPrecinct rejects after commit', async () => {
       mockClientQuery
         .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // BEGIN
         .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // advisory lock
@@ -1202,14 +1201,14 @@ describe('ScanService (unit — mocks)', () => {
         .mockResolvedValueOnce({ rows: [{ id: 77 }], rowCount: 1 }) // INSERT
         .mockResolvedValueOnce({ rows: [], rowCount: 0 }); // COMMIT
 
-      const updateForPrecinct = jest.fn().mockRejectedValue(new Error('status refresh down'));
-      const svc = new ScanService({ updateForPrecinct } as any);
+      const refreshForPrecinct = jest.fn().mockRejectedValue(new Error('status refresh down'));
+      const svc = new ScanService({ refreshForPrecinct } as any);
 
       await expect(
         svc.upload({ precinct_id: '01010001', db_results: null } as any, 'volunteer1'),
       ).resolves.toEqual({ id: 77, uploaded: true, validation_status: 'Partial', scan_count: 1 });
 
-      expect(updateForPrecinct).toHaveBeenCalledWith('01010001', null);
+      expect(refreshForPrecinct).toHaveBeenCalledWith('01010001');
     });
 
     it('logs a warning (not an error) when the post-commit status refresh fails', async () => {
@@ -1221,8 +1220,8 @@ describe('ScanService (unit — mocks)', () => {
         .mockResolvedValueOnce({ rows: [{ id: 78 }], rowCount: 1 }) // INSERT
         .mockResolvedValueOnce({ rows: [], rowCount: 0 }); // COMMIT
 
-      const updateForPrecinct = jest.fn().mockRejectedValue(new Error('pg unavailable'));
-      const svc = new ScanService({ updateForPrecinct } as any);
+      const refreshForPrecinct = jest.fn().mockRejectedValue(new Error('pg unavailable'));
+      const svc = new ScanService({ refreshForPrecinct } as any);
       const warnSpy = jest.spyOn((svc as any).logger, 'warn');
       const errorSpy = jest.spyOn((svc as any).logger, 'error');
 

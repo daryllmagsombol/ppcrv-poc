@@ -320,7 +320,7 @@ export class ScanService implements OnModuleInit {
       // (a retry would then hit the duplicate-volunteer guard).
       if (this.discrepancyStatus) {
         try {
-          await this.discrepancyStatus.updateForPrecinct(dto.precinct_id, dto.db_results ?? null);
+          await this.discrepancyStatus.refreshForPrecinct(dto.precinct_id);
         } catch (e: any) {
           this.logger.warn(
             `scan upload committed but status update failed for precinct ${dto.precinct_id}: ${e?.message || e}`,
