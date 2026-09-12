@@ -5,6 +5,8 @@ import { ScanCompareDto } from './dto/scan-compare.dto';
 import { ScanParseDto } from './dto/scan-parse.dto';
 import { ScanUploadDto } from './dto/scan-upload.dto';
 import { SafeUser } from '../auth/auth.types';
+import { Roles } from '../auth/roles.decorator';
+import { UserRole } from '../auth/auth.types';
 
 interface AuthedRequest extends Request {
   user?: SafeUser;
@@ -19,11 +21,13 @@ export class ScanController {
     return this.scanService.compare(dto);
   }
 
+  @Roles(UserRole.VOLUNTEER)
   @Post('parse')
   async parse(@Body() dto: ScanParseDto) {
     return this.scanService.parse(dto);
   }
 
+  @Roles(UserRole.VOLUNTEER)
   @Post('upload')
   async upload(@Body() dto: ScanUploadDto, @Req() req: AuthedRequest) {
     return this.scanService.upload(dto, req.user?.username ?? '');

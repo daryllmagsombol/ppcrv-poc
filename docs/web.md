@@ -14,13 +14,17 @@ against `apps/api`.
 
 ## 1. Purpose & Responsibility
 
-`apps/web` is the single web UI for the system, serving three audiences:
+`apps/web` is the single web UI for the system, serving four audiences:
 
 - **Public visitors** — explore election results per geographic level (`/results`) and BARMM
   standalone contest pages (`/barmm/*`), plus a reporting-rate choropleth + vote-share dashboard
   (`/analytics`).
 - **Volunteers** — log in, browse precincts needing validation (`/validate`), scan QR receipts and
-  upload them (`/qr-scanner`) or compare them against official results (`/compare`).
+  upload them (`/qr-scanner`) or compare them against official results (`/compare`), and monitor
+  electronic-results status on the ER Dashboard (`/er-dashboard`).
+- **QA reviewers** — log in, browse precincts needing validation (`/validate`), compare scans
+  against official results (`/compare`), and monitor the ER Dashboard (`/er-dashboard`) — plus the
+  public `/results` + `/analytics` pages (no QR upload access).
 - **Admins** — manage user accounts (`/user-management`); upload reference/aggregate CSVs and
   trigger & monitor ETL runs (`/etl-dashboard`).
 
@@ -79,7 +83,7 @@ src/app/
 ├── (main)/                          # Header-bearing route group
 │   ├── layout.tsx                   # Renders <AppHeader/> + children
 │   ├── page.tsx                     # "/"              landing (server component)
-│   ├── login/page.tsx               # /login           volunteer/admin login
+│   ├── login/page.tsx               # /login           volunteer/QA/admin login
 │   ├── results/page.tsx             # /results         public results explorer
 │   ├── analytics/                   # /analytics       choropleth + vote-share dashboard
 │   │   ├── page.tsx, types.ts, rate-color.ts, mock-statuses.ts
@@ -112,10 +116,16 @@ src/app/
 │   │   └── components/qr-scanner/   # Full QR module: state-machine.ts, use-camera.ts,
 │   │                                #   use-qr-decoder.ts, decoders/{jsqr-decoder,barcode-detector},
 │   │                                #   use-keyboard-wedge.ts, wedge-buffer.ts, haptics.ts
-│   ├── qr-scanner/page.tsx          # /qr-scanner      scan & upload (protected; reuses compare's
-│   │                                #   QRScanner component)
+│   ├── qr-scanner/page.tsx          # /qr-scanner      scan & upload (volunteer-only; reuses
+│   │                                #   compare's QRScanner component — QA + admins → /validate)
 │   ├── results/components/          # selection-panel, results-table, cascading-dropdown, breadcrumb-nav
-│   ├── user-management/page.tsx     # /user-management admin user CRUD (admin-only)
+│   ├── user-management/page.tsx     # /user-management admin user CRUD (admin-only; role dropdown
+│   │                                #   offers Volunteer, QA, Admin)
+│   ├── er-dashboard/                # /er-dashboard    ER ops dashboard (volunteer + QA; admins
+│   │   ├── page.tsx                 #   → /user-management) — precinct stats (total / electronic /
+│   │   │                            #   complete-scanned) over a geo-tree, with a stricter
+│   │   │                            #   rate scale than /analytics
+│   │   └── hooks/use-er-dashboard.ts#   stats fetching + geo selection state
 │   └── etl-dashboard/               # /etl-dashboard    ETL ops console (admin-only; non-admins
 │       ├── page.tsx                 #   → /validate) — parse-history monitor + error-details
 │       ├── components/              #   modal, ref-data + aggregate upload cards, run status:
@@ -176,6 +186,7 @@ subscribe with the browser `EventSource` API (`dedicated-contest-page.tsx:163`).
 | `GET /api/scan/precinct/:precinctId/records` | `validate/[precinctId]/page.tsx:219` | bare fetch | `PrecinctRecords` (`[precinctId]/page.tsx:8-58`) — includes `db_results` (live parquet, `null` when unavailable). Contest tables always label the scanned column SCANNED VOTES, add a DB VOTES column (header: ELECTRONIC VOTES, from `db_results`) with /compare-style red row highlight on mismatch, and the card badge shows Discrepancies Found / No Discrepancies / No Electronic Data Yet (`RecordStatusBadge`) |
 | `GET /api/analytics/geography-status[/regions/:reg][/provinces/:prv]` | `use-analytics.ts:75-112` | bare fetch | `RegionStatus[]` / `ProvinceStatus[]` / `CityStatus[]` (`analytics/types.ts`) |
 | `GET /api/analytics/vote-share?contest&reg&prv&mun` | `use-analytics.ts:131` | bare fetch | `VoteShareResponse` (`analytics/types.ts:22-34`) |
+| `GET /api/er-dashboard?reg&prv&mun` | `er-dashboard` (`hooks/use-er-dashboard.ts:8,63`) | bare fetch | `ErStats { totalPrecincts, electronicPrecincts, completeScannedPrecincts }` (`use-er-dashboard.ts:10-14`) — same-origin cookies ride along on the bare fetch |
 | `GET /api/etl/capabilities` | `etl-dashboard` (`lib/api.ts:254`) | include | `{ uploadsEnabled, runsEnabled }` (`api.ts:194+`) |
 | `POST /api/etl/upload-url` | `etl-dashboard` (`lib/api.ts:261`) | include | `{ url, key, expiresIn }` — file is then PUT straight to S3 with progress (`lib/s3-upload.ts`) |
 | `POST /api/etl/run` | `etl-dashboard` (`lib/api.ts:268`) | include | `{ jobId, jobType, taskArn }` |
@@ -195,11 +206,14 @@ Cookie-based, implemented jointly with the API:
 - The API sets `pprcv_token` (httpOnly JWT) and `pprcv_session` (JS-readable base64
   `{role, loggedIn}`) on login.
 - `src/middleware.ts` runs **only** on `['/login', '/validate', '/compare', '/user-management',
-  '/qr-scanner', '/etl-dashboard']` (`middleware.ts:90`) and:
+  '/qr-scanner', '/etl-dashboard', '/er-dashboard']` (`middleware.ts:100`) and:
   - authenticated users on `/login` → role home (ADMIN → `/user-management`, else `/validate`);
   - unauthenticated users on protected routes → `/login?next=<path>`;
-  - non-admins on `/user-management` or `/etl-dashboard` → `/validate`;
-  - admins on volunteer tools (`/validate`, `/compare`, `/qr-scanner`) → `/user-management`.
+  - authenticated non-ADMIN roles (VOLUNTEER, QA) on `/user-management` or `/etl-dashboard` →
+    `/validate`;
+  - ADMINs on the non-admin tools (`/validate`, `/compare`, `/qr-scanner`, `/er-dashboard`) →
+    `/user-management`;
+  - QA users on the volunteer-only QR scanner (`/qr-scanner`) → `/validate`.
   - every redirect sets `Cache-Control: no-store, max-age=0` to avoid Next router-cache replay
     (`middleware.ts:30-33`).
 - `hasSessionCookie()` / `clearSessionCookie()` (`api.ts:75-83`) read/clear `pprcv_session` via
@@ -288,6 +302,14 @@ node scripts/prepare-geo.mjs        # re-downloads PH boundaries → public/anal
    intended consumer could not be determined from source.
 8. Camera-based QR scanning is abstracted behind `compare/components/qr-scanner/` with two decoder
    backends (jsqr and `BarcodeDetector`) and its own state machine. Physical keyboard-wedge scanners are an additional input source: the hook feeds flushed text into the same onScan → pendingText → Confirm flow as the camera; input is ignored while a scan is pending confirmation. A wedge types an embedded newline in a multi-line QR payload as an Enter key, so the buffer flushes on a 100ms keystroke silence (not on Enter) and strips the scanner's terminating CR — flushed text is byte-identical to a camera decode. The physical scanner must be programmed with an Enter (CR) suffix.
+9. **Role notes — three roles (`ADMIN`, `VOLUNTEER`, `QA`)**: `WebUserRole` in `lib/api.ts:1-5`
+   mirrors the API's `UserRole` (keep them in sync). The header nav is role-aware
+   (`app-header.tsx:22` `getNavItems`): QA sees Validate/Compare/ER Dashboard, volunteers add the
+   ER Scanner link, admins see User Management/ETL Dashboard. `src/middleware.ts` enforces the
+   same split at the navigation layer (§4.3), login redirects to the role home
+   (`login/page.tsx:11`), and the user-management role dropdown offers Volunteer/QA/Admin
+   (`user-management/page.tsx:217-219`). The API's `@Roles` guard is the real enforcement —
+   see [docs/api.md](api.md) §7.
 
 ## Related Modules
 

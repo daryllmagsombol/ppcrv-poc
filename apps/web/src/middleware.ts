@@ -67,9 +67,8 @@ export function middleware(req: NextRequest) {
     return res;
   }
 
-  // 4) Authenticated ADMIN hitting volunteer-only tools (/validate, /compare, /qr-scanner, /er-dashboard)
-  //    → bounce to /user-management. Admins manage users; they don't validate.
-  const isVolunteerOnly =
+  // 4) Authenticated ADMIN hitting volunteer/QA tools → bounce to /user-management
+  const isStaffTool =
     pathname === '/validate' ||
     pathname.startsWith('/validate/') ||
     pathname === '/compare' ||
@@ -78,8 +77,17 @@ export function middleware(req: NextRequest) {
     pathname.startsWith('/qr-scanner/') ||
     pathname === '/er-dashboard' ||
     pathname.startsWith('/er-dashboard/');
-  if (isVolunteerOnly && authenticated && session?.role === 'ADMIN') {
+  if (isStaffTool && authenticated && session?.role === 'ADMIN') {
     const res = NextResponse.redirect(new URL(ADMIN_PATH, req.url));
+    res.headers.set('Cache-Control', NO_STORE);
+    return res;
+  }
+
+  // 5) QA hitting the volunteer-only QR scanner → bounce to /validate
+  const isQrScanner =
+    pathname === '/qr-scanner' || pathname.startsWith('/qr-scanner/');
+  if (isQrScanner && authenticated && session?.role === 'QA') {
+    const res = NextResponse.redirect(new URL(VOLUNTEER_HOME, req.url));
     res.headers.set('Cache-Control', NO_STORE);
     return res;
   }

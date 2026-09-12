@@ -1,6 +1,7 @@
 export enum UserRole {
   ADMIN = 'ADMIN',
   VOLUNTEER = 'VOLUNTEER',
+  QA = 'QA',
 }
 
 // Full DB row shape (internal use only). Never returned to clients directly.

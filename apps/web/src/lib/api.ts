@@ -1,6 +1,7 @@
 export enum WebUserRole {
   ADMIN = 'ADMIN',
   VOLUNTEER = 'VOLUNTEER',
+  QA = 'QA',
 }
 
 export interface SafeUser {

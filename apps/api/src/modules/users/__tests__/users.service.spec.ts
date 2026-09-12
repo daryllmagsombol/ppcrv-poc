@@ -87,6 +87,19 @@ describe('UsersService (integration, skipped if no DB)', () => {
     expect(raw.rows[0].password_hash).not.toContain('supersecret');
   });
 
+  itDb('createUser persists role QA', async () => {
+    const username = unique('qa');
+    const created = await service.createUser({
+      username,
+      email: `${username}@test.local`,
+      first_name: 'QA',
+      last_name: 'User',
+      password: 'supersecret-123',
+      role: UserRole.QA,
+    });
+    expect(created.role).toBe(UserRole.QA);
+  });
+
   itDb('createUser rejects duplicate username with BadRequestException', async () => {
     const username = unique('dup');
     await service.createUser({

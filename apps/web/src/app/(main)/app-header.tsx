@@ -19,18 +19,18 @@ type NavItem = {
 // Role-gated nav items in §5.1 order (Results / Analytics / Validate / Compare),
 // plus the admin-only User Management link required for the user-management
 // feature (preserved from the pre-Phase-2 NavAuth).
-function getNavItems(isVolunteer: boolean, isAdmin: boolean): NavItem[] {
+function getNavItems(isVolunteer: boolean, isAdmin: boolean, isQA: boolean): NavItem[] {
   return [
     { href: '/results', label: 'Results' },
     { href: '/analytics', label: 'Analytics' },
-    ...(isVolunteer
+    ...((isVolunteer || isQA)
       ? [
           { href: '/validate', label: 'Validate' },
           { href: '/compare', label: 'Compare' },
           { href: '/er-dashboard', label: 'ER Dashboard' },
-          { href: '/qr-scanner', label: 'ER Scanner' },
         ]
       : []),
+    ...(isVolunteer ? [{ href: '/qr-scanner', label: 'ER Scanner' }] : []),
     ...(isAdmin
       ? [
           { href: '/user-management', label: 'User Management' },
@@ -177,6 +177,7 @@ function MobileMenu({
   user,
   isVolunteer,
   isAdmin,
+  isQA,
   onLogout,
 }: Readonly<{
   open: boolean;
@@ -184,10 +185,11 @@ function MobileMenu({
   user: SafeUser | null | undefined;
   isVolunteer: boolean;
   isAdmin: boolean;
+  isQA: boolean;
   onLogout: () => void;
 }>) {
   const pathname = usePathname();
-  const items = getNavItems(isVolunteer, isAdmin);
+  const items = getNavItems(isVolunteer, isAdmin, isQA);
 
   // Close on Escape (§5.7).
   useEffect(() => {
@@ -310,6 +312,7 @@ export default function AppHeader() {
 
   const isAdmin = user?.role === 'ADMIN';
   const isVolunteer = user?.role === 'VOLUNTEER'; // admins do NOT validate/compare
+  const isQA = user?.role === 'QA';
 
   return (
     <>
@@ -350,7 +353,7 @@ export default function AppHeader() {
         {/* Center: nav links — stretch full header height so the active
              underline sits flush on the bottom edge (§5.1) */}
         <nav className="flex h-full items-stretch gap-6" aria-label="Primary">
-          {getNavItems(isVolunteer, isAdmin).map((item) => (
+          {getNavItems(isVolunteer, isAdmin, isQA).map((item) => (
             <Link
               key={item.href}
               href={item.href}
@@ -373,6 +376,7 @@ export default function AppHeader() {
         user={user}
         isVolunteer={isVolunteer}
         isAdmin={isAdmin}
+        isQA={isQA}
         onLogout={onLogout}
       />
     </>

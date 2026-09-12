@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS users (
   last_name          VARCHAR(100) NOT NULL,
   middle_initial     VARCHAR(5),
   password_hash      TEXT         NOT NULL,
-  role               VARCHAR(10)  NOT NULL CHECK (role IN ('ADMIN','VOLUNTEER')),
+  role               VARCHAR(10)  NOT NULL CHECK (role IN ('ADMIN','VOLUNTEER','QA')),
   is_active          BOOLEAN      NOT NULL DEFAULT TRUE,
   token_version      INTEGER      NOT NULL DEFAULT 0,
   failed_login_count INTEGER      NOT NULL DEFAULT 0,
@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS user_audit_log (
   detail          TEXT,
   created_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );`;
+
+// CREATE TABLE IF NOT EXISTS never alters an existing table, so legacy DBs
+// still carry the two-role CHECK constraint. Drop-and-re-add is idempotent:
+// a failed DROP (constraint already replaced) is caught and ignored.
+const ROLE_CHECK_MIGRATION_DDL = `
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users ADD CONSTRAINT users_role_check
+  CHECK (role IN ('ADMIN','VOLUNTEER','QA'));`;
 
 @Injectable()
 export class UsersService implements OnModuleInit {
@@ -69,6 +77,12 @@ export class UsersService implements OnModuleInit {
 
     await this.pool.query(USERS_DDL);
     await this.pool.query(AUDIT_DDL);
+
+    try {
+      await this.pool.query(ROLE_CHECK_MIGRATION_DDL);
+    } catch (err) {
+      this.logger.warn(`Role CHECK constraint migration skipped: ${err}`);
+    }
 
     if (firstRun) {
       await this.seedDefaultAdmin();
