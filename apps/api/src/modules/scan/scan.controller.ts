@@ -1,8 +1,14 @@
-import { Controller, Post, Get, Body, Query, Param } from '@nestjs/common';
+import { Controller, Post, Get, Body, Query, Param, Req } from '@nestjs/common';
+import { Request } from 'express';
 import { ScanService } from './scan.service';
 import { ScanCompareDto } from './dto/scan-compare.dto';
 import { ScanParseDto } from './dto/scan-parse.dto';
 import { ScanUploadDto } from './dto/scan-upload.dto';
+import { SafeUser } from '../auth/auth.types';
+
+interface AuthedRequest extends Request {
+  user?: SafeUser;
+}
 
 @Controller('api/scan')
 export class ScanController {
@@ -19,8 +25,8 @@ export class ScanController {
   }
 
   @Post('upload')
-  async upload(@Body() dto: ScanUploadDto) {
-    return this.scanService.upload(dto);
+  async upload(@Body() dto: ScanUploadDto, @Req() req: AuthedRequest) {
+    return this.scanService.upload(dto, req.user?.username ?? '');
   }
 
   @Get('history')

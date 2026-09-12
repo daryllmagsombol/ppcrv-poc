@@ -153,17 +153,55 @@ describe('ScanService', () => {
   });
 
   describe('upload', () => {
+    /** upload() manages its own transaction via pool.connect(), so it must run
+        on the real pool, not the per-test BEGIN/ROLLBACK tx client. Rows are
+        deleted afterwards to keep the DB clean. */
     itDb('should insert a scan record and return id', async () => {
+      (service as any).pool = originalPool;
       const uniqueId = `TEST_${Date.now() % 100000}`;
-      const result = await service.upload({
-        precinct_id: uniqueId,
-        qr_raw_1: 'test-data',
-        has_discrepancy: false,
-        scanned_by: 'Test',
-      });
+      try {
+        const result = await service.upload(
+          { precinct_id: uniqueId, qr_raw_1: 'test-data', has_discrepancy: false, scanned_by: 'ignored' },
+          'test-volunteer',
+        );
+        expect(result).toHaveProperty('id');
+        expect(result.uploaded).toBe(true);
+        expect(result.validation_status).toBe('Partial');
+      } finally {
+        await originalPool.query('DELETE FROM scan_records WHERE precinct_id = $1', [uniqueId]);
+        (service as any).pool = originalPool;
+      }
+    });
 
-      expect(result).toHaveProperty('id');
-      expect(result.uploaded).toBe(true);
+    itDb('should reject a second upload by the same volunteer with 409', async () => {
+      (service as any).pool = originalPool;
+      const uniqueId = `TEST_${Date.now() % 100000}`;
+      try {
+        await service.upload({ precinct_id: uniqueId, qr_raw_1: 'first' }, 'guard-volunteer');
+        await expect(
+          service.upload({ precinct_id: uniqueId, qr_raw_1: 'second' }, 'guard-volunteer'),
+        ).rejects.toMatchObject({
+          status: 409,
+          message: expect.stringContaining('another volunteer'),
+        });
+      } finally {
+        await originalPool.query('DELETE FROM scan_records WHERE precinct_id = $1', [uniqueId]);
+        (service as any).pool = originalPool;
+      }
+    });
+
+    itDb('should allow a different volunteer as the second scan', async () => {
+      (service as any).pool = originalPool;
+      const uniqueId = `TEST_${Date.now() % 100000}`;
+      try {
+        await service.upload({ precinct_id: uniqueId, qr_raw_1: 'first' }, 'guard-volunteer-a');
+        const result = await service.upload({ precinct_id: uniqueId, qr_raw_1: 'second' }, 'guard-volunteer-b');
+        expect(result.uploaded).toBe(true);
+        expect(result.validation_status).toBe('Yes');
+      } finally {
+        await originalPool.query('DELETE FROM scan_records WHERE precinct_id = $1', [uniqueId]);
+        (service as any).pool = originalPool;
+      }
     });
   });
 

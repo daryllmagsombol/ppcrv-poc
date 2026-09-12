@@ -1,4 +1,4 @@
-import { Injectable, OnModuleInit, NotFoundException, Optional } from '@nestjs/common';
+import { Injectable, OnModuleInit, NotFoundException, Optional, ConflictException, Logger } from '@nestjs/common';
 import { DiscrepancyStatusService } from '../precinct/discrepancy-status.service';
 import { Pool } from 'pg';
 import { execFileSync } from 'node:child_process';
@@ -24,6 +24,7 @@ export function deriveValidationStatus(scanCount: number): string {
 
 @Injectable()
 export class ScanService implements OnModuleInit {
+  private readonly logger = new Logger(ScanService.name);
   private readonly pool: Pool;
   private readonly parquetBase: string;
   private readonly contestNames: Record<string, string> = {};
@@ -242,54 +243,98 @@ export class ScanService implements OnModuleInit {
     };
   }
 
-  async upload(dto: ScanUploadDto): Promise<{ id: number; uploaded: boolean; validation_status: string; scan_count: number }> {
-    const countResult = await this.pool.query(
-      'SELECT COUNT(*) FROM scan_records WHERE precinct_id = $1',
-      [dto.precinct_id],
-    );
-    const existingCount = Number.parseInt(countResult.rows[0].count, 10);
+  async upload(
+    dto: ScanUploadDto,
+    scannedBy: string,
+  ): Promise<{ id: number; uploaded: boolean; validation_status: string; scan_count: number }> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
 
-    // Extract VCM metadata (hashes, turnout stats) from the raw QR codes so
-    // every scan record carries the report details regardless of which page
-    // performed the scan (/compare or /qr-scanner).
-    const metadata =
-      this.parseMetadataQr(dto.qr_raw_1 || '') ??
-      this.parseMetadataQr(dto.qr_raw_2 || '') ??
-      this.parseMetadataQr(dto.qr_raw_3 || '') ??
-      undefined;
+      // Serialize concurrent uploads of the same precinct so two racing
+      // uploads cannot both pass the latest-2 check below.
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [dto.precinct_id]);
 
-    const result = await this.pool.query(
-      `INSERT INTO scan_records 
-       (precinct_id, region, province, municipality, barangay,
-        qr_raw_1, qr_raw_2, qr_raw_3, qr_parsed, db_results,
-        has_discrepancy, discrepancy_details, scanned_by,
-        report_hash, result_hash, registered_voters, ballots_counted)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
-       RETURNING id`,
-      [
-        dto.precinct_id, dto.region || null, dto.province || null,
-        dto.municipality || null, dto.barangay || null,
-        dto.qr_raw_1 || null, dto.qr_raw_2 || null, dto.qr_raw_3 || null,
-        dto.qr_parsed ? JSON.stringify(dto.qr_parsed) : null,
-        dto.db_results ? JSON.stringify(dto.db_results) : null,
-        dto.has_discrepancy || false,
-        dto.discrepancy_details ? JSON.stringify(dto.discrepancy_details) : null,
-        dto.scanned_by || null,
-        metadata?.report_hash ?? null,
-        metadata?.result_hash ?? null,
-        metadata?.registered_voters ?? null,
-        metadata?.cast_ballots ?? null,
-      ],
-    );
+      // Invariant: the 2 most recent records must be scanned by 2 different
+      // volunteers. Legacy rows ('Volunteer'/NULL) never match a real username
+      // and are treated as no owner.
+      const latest = await client.query(
+        `SELECT scanned_by FROM scan_records
+         WHERE precinct_id = $1
+         ORDER BY scanned_at DESC, id DESC
+         LIMIT 2`,
+        [dto.precinct_id],
+      );
+      if (latest.rows.some(r => r.scanned_by === scannedBy)) {
+        throw new ConflictException(
+          'This precinct was already scanned by you. Pass the QR codes to another volunteer for the second scan.',
+        );
+      }
 
-    const newCount = existingCount + 1;
-    const newStatus = newCount === 1 ? 'Partial' : 'Yes';
+      const countResult = await client.query(
+        'SELECT COUNT(*) FROM scan_records WHERE precinct_id = $1',
+        [dto.precinct_id],
+      );
+      const existingCount = Number.parseInt(countResult.rows[0].count, 10);
 
-    if (this.discrepancyStatus) {
-      await this.discrepancyStatus.updateForPrecinct(dto.precinct_id, dto.db_results ?? null);
+      // Extract VCM metadata (hashes, turnout stats) from the raw QR codes so
+      // every scan record carries the report details regardless of which page
+      // performed the scan (/compare or /qr-scanner).
+      const metadata =
+        this.parseMetadataQr(dto.qr_raw_1 || '') ??
+        this.parseMetadataQr(dto.qr_raw_2 || '') ??
+        this.parseMetadataQr(dto.qr_raw_3 || '') ??
+        undefined;
+
+      const result = await client.query(
+        `INSERT INTO scan_records
+         (precinct_id, region, province, municipality, barangay,
+          qr_raw_1, qr_raw_2, qr_raw_3, qr_parsed, db_results,
+          has_discrepancy, discrepancy_details, scanned_by,
+          report_hash, result_hash, registered_voters, ballots_counted)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+         RETURNING id`,
+        [
+          dto.precinct_id, dto.region || null, dto.province || null,
+          dto.municipality || null, dto.barangay || null,
+          dto.qr_raw_1 || null, dto.qr_raw_2 || null, dto.qr_raw_3 || null,
+          dto.qr_parsed ? JSON.stringify(dto.qr_parsed) : null,
+          dto.db_results ? JSON.stringify(dto.db_results) : null,
+          dto.has_discrepancy || false,
+          dto.discrepancy_details ? JSON.stringify(dto.discrepancy_details) : null,
+          scannedBy,
+          metadata?.report_hash ?? null,
+          metadata?.result_hash ?? null,
+          metadata?.registered_voters ?? null,
+          metadata?.cast_ballots ?? null,
+        ],
+      );
+
+      const newCount = existingCount + 1;
+      const newStatus = newCount === 1 ? 'Partial' : 'Yes';
+
+      await client.query('COMMIT');
+
+      // Best-effort derived-status refresh: the scan record is durably committed
+      // at this point, so a failure here must not surface as an upload error
+      // (a retry would then hit the duplicate-volunteer guard).
+      if (this.discrepancyStatus) {
+        try {
+          await this.discrepancyStatus.updateForPrecinct(dto.precinct_id, dto.db_results ?? null);
+        } catch (e: any) {
+          this.logger.warn(
+            `scan upload committed but status update failed for precinct ${dto.precinct_id}: ${e?.message || e}`,
+          );
+        }
+      }
+
+      return { id: result.rows[0].id, uploaded: true, validation_status: newStatus, scan_count: newCount };
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
     }
-
-    return { id: result.rows[0].id, uploaded: true, validation_status: newStatus, scan_count: newCount };
   }
 
   async getHistory(limit: number = 50): Promise<any[]> {

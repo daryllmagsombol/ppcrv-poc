@@ -9,9 +9,17 @@ jest.setTimeout(30_000);
 
 const mockQuery = jest.fn();
 const mockExecFileSync = jest.fn();
+const mockClientQuery = jest.fn();
+const mockRelease = jest.fn();
 
 jest.mock('pg', () => ({
-  Pool: jest.fn(() => ({ query: mockQuery })),
+  Pool: jest.fn(() => ({
+    query: mockQuery,
+    connect: jest.fn(async () => ({
+      query: mockClientQuery,
+      release: mockRelease,
+    })),
+  })),
 }));
 
 jest.mock('child_process', () => ({
@@ -27,6 +35,8 @@ describe('ScanService (unit — mocks)', () => {
     jest.clearAllMocks();
     mockQuery.mockReset();
     mockExecFileSync.mockReset();
+    mockClientQuery.mockReset();
+    mockRelease.mockReset();
   });
 
   describe('categoryFromCode', () => {
@@ -1008,102 +1018,131 @@ describe('ScanService (unit — mocks)', () => {
   });
 
   describe('upload', () => {
-    it('uploads first scan for a precinct', async () => {
-      const svc = makeScanService();
-      mockQuery
+    /** Chain the transaction client's query results in call order:
+        BEGIN, advisory lock, latest-2 SELECT, COUNT, INSERT, COMMIT. */
+    function mockTx(
+      latestRows: { scanned_by: string | null }[],
+      insertId = 1,
+    ): void {
+      mockClientQuery.mockResolvedValue({ rows: [], rowCount: 0 }); // default (ROLLBACK etc.)
+      mockClientQuery
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // BEGIN
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // advisory lock
+        .mockResolvedValueOnce({ rows: latestRows, rowCount: latestRows.length }) // latest 2
         .mockResolvedValueOnce({ rows: [{ count: '0' }] }) // COUNT
-        .mockResolvedValueOnce({ rows: [{ id: 1 }] }); // INSERT
+        .mockResolvedValueOnce({ rows: [{ id: insertId }], rowCount: 1 }) // INSERT
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }); // COMMIT
+    }
 
-      const result = await svc.upload({
-        precinct_id: '01010001',
-        qr_raw_1: 'test-data',
-        has_discrepancy: false,
-        scanned_by: 'Test',
-      });
+    it('inserts the first scan stamped with the authenticated username', async () => {
+      const svc = makeScanService();
+      mockTx([], 1);
+
+      const result = await svc.upload(
+        { precinct_id: '01010001', qr_raw_1: 'test-data', has_discrepancy: false, scanned_by: 'ClientSent' },
+        'volunteer1',
+      );
 
       expect(result).toEqual({ id: 1, uploaded: true, validation_status: 'Partial', scan_count: 1 });
+      const insertArgs = mockClientQuery.mock.calls[4][1];
+      expect(insertArgs[12]).toBe('volunteer1'); // scanned_by = session username
     });
 
-    it('uploads second scan for a precinct', async () => {
+    it('rejects with 409 when the requester already appears in the latest 2 records', async () => {
       const svc = makeScanService();
-      mockQuery
-        .mockResolvedValueOnce({ rows: [{ count: '1' }] })
-        .mockResolvedValueOnce({ rows: [{ id: 2 }] });
+      mockTx([{ scanned_by: 'volunteer1' }]);
 
-      const result = await svc.upload({
-        precinct_id: '01010001',
-        qr_raw_1: 'test-data-2',
-        has_discrepancy: false,
-        scanned_by: 'Test2',
+      await expect(
+        svc.upload({ precinct_id: '01010001', qr_raw_1: 'data' }, 'volunteer1'),
+      ).rejects.toMatchObject({
+        status: 409,
+        message: 'This precinct was already scanned by you. Pass the QR codes to another volunteer for the second scan.',
       });
 
-      expect(result).toEqual({ id: 2, uploaded: true, validation_status: 'Yes', scan_count: 2 });
+      const sqls = mockClientQuery.mock.calls.map(call => String(call[0]));
+      expect(sqls.some(s => s.includes('INSERT INTO scan_records'))).toBe(false);
+      expect(sqls.some(s => s.includes('ROLLBACK'))).toBe(true);
+      expect(mockRelease).toHaveBeenCalled();
     });
 
-    it('does not write validation_status to ref_precincts', async () => {
+    it('rejects when the requester is the second of the latest 2 records', async () => {
       const svc = makeScanService();
-      mockQuery
-        .mockResolvedValueOnce({ rows: [{ count: '0' }] })
-        .mockResolvedValueOnce({ rows: [{ id: 5 }] });
+      mockTx([{ scanned_by: 'volunteer2' }, { scanned_by: 'volunteer1' }]);
 
-      await svc.upload({
-        precinct_id: '01010001',
-        qr_raw_1: 'test-data',
-        has_discrepancy: false,
-        scanned_by: 'Test',
-      });
-
-      const statements = mockQuery.mock.calls.map(call => call[0] as string);
-      expect(statements).toHaveLength(2);
-      expect(statements[0]).toContain('FROM scan_records');
-      expect(statements[1]).toContain('INSERT INTO scan_records');
-      expect(statements.every(sql => !sql.includes('ref_precincts'))).toBe(true);
+      await expect(
+        svc.upload({ precinct_id: '01010001', qr_raw_1: 'data' }, 'volunteer1'),
+      ).rejects.toMatchObject({ status: 409 });
     });
 
-    it('accepts a third scan for a precinct and reports complete status', async () => {
+    it('allows a third volunteer whose name is not in the latest 2', async () => {
       const svc = makeScanService();
-      mockQuery
+      mockClientQuery
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // BEGIN
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // advisory lock
+        .mockResolvedValueOnce({ rows: [{ scanned_by: 'volunteer1' }, { scanned_by: 'volunteer2' }], rowCount: 2 })
         .mockResolvedValueOnce({ rows: [{ count: '2' }] }) // COUNT
-        .mockResolvedValueOnce({ rows: [{ id: 3 }] }); // INSERT
+        .mockResolvedValueOnce({ rows: [{ id: 3 }], rowCount: 1 }) // INSERT
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }); // COMMIT
 
-      const result = await svc.upload({
-        precinct_id: '01010001',
-        qr_raw_1: 'test-data-3',
-        has_discrepancy: false,
-        scanned_by: 'Test3',
-      });
+      const result = await svc.upload({ precinct_id: '01010001', qr_raw_1: 'data-3' }, 'volunteer3');
 
       expect(result).toEqual({ id: 3, uploaded: true, validation_status: 'Yes', scan_count: 3 });
+      const insertArgs = mockClientQuery.mock.calls[4][1];
+      expect(insertArgs[12]).toBe('volunteer3');
     });
 
-    it('handles null optional fields in upload payload', async () => {
+    it('treats legacy Volunteer/NULL rows as no owner (never blocks)', async () => {
       const svc = makeScanService();
-      mockQuery
-        .mockResolvedValueOnce({ rows: [{ count: '0' }] })
-        .mockResolvedValueOnce({ rows: [{ id: 3 }] });
+      mockTx([{ scanned_by: 'Volunteer' }, { scanned_by: null }], 2);
 
-      const result = await svc.upload({
-        precinct_id: '01010001',
-      } as any);
+      const result = await svc.upload({ precinct_id: '01010001', qr_raw_1: 'data' }, 'volunteer1');
 
       expect(result.uploaded).toBe(true);
+      const insertArgs = mockClientQuery.mock.calls[4][1];
+      expect(insertArgs[12]).toBe('volunteer1');
+    });
+
+    it('ignores the client-supplied scanned_by value', async () => {
+      const svc = makeScanService();
+      mockTx([{ scanned_by: 'ClientSent' }], 5);
+
+      const result = await svc.upload({ precinct_id: '01010001', qr_raw_1: 'data', scanned_by: 'ClientSent' }, 'volunteer9');
+
+      expect(result.uploaded).toBe(true);
+      const insertArgs = mockClientQuery.mock.calls[4][1];
+      expect(insertArgs[12]).toBe('volunteer9');
+    });
+
+    it('issues BEGIN, the advisory lock, and COMMIT inside one transaction', async () => {
+      const svc = makeScanService();
+      mockTx([], 1);
+
+      await svc.upload({ precinct_id: '01010001', qr_raw_1: 'data' }, 'volunteer1');
+
+      const sqls = mockClientQuery.mock.calls.map(call => String(call[0]));
+      expect(sqls[0]).toBe('BEGIN');
+      expect(sqls[1]).toContain('pg_advisory_xact_lock');
+      expect(sqls[2]).toContain('ORDER BY scanned_at DESC, id DESC');
+      expect(sqls[2]).toContain('LIMIT 2');
+      expect(sqls[sqls.length - 1]).toBe('COMMIT');
+      expect(mockRelease).toHaveBeenCalledTimes(1);
     });
 
     it('extracts VCM metadata from raw QR into report/result hash and turnout columns', async () => {
       const svc = makeScanService();
-      mockQuery
-        .mockResolvedValueOnce({ rows: [{ count: '0' }] }) // COUNT
-        .mockResolvedValueOnce({ rows: [{ id: 10 }] }); // INSERT
+      mockTx([], 10);
 
-      await svc.upload({
-        precinct_id: '01010001',
-        qr_raw_1: 'NATIONAL\n00399000:1=100',
-        qr_raw_3: '12,10120012,HASH1,HASH2,RV=922|CB=300|RB=5|VT=32.5',
-        has_discrepancy: false,
-        scanned_by: 'Volunteer',
-      });
+      await svc.upload(
+        {
+          precinct_id: '01010001',
+          qr_raw_1: 'NATIONAL\n00399000:1=100',
+          qr_raw_3: '12,10120012,HASH1,HASH2,RV=922|CB=300|RB=5|VT=32.5',
+          has_discrepancy: false,
+        },
+        'volunteer1',
+      );
 
-      const insertArgs = mockQuery.mock.calls[1][1];
+      const insertArgs = mockClientQuery.mock.calls[4][1];
       expect(insertArgs[13]).toBe('HASH1'); // report_hash
       expect(insertArgs[14]).toBe('HASH2'); // result_hash
       expect(insertArgs[15]).toBe(922); // registered_voters
@@ -1112,17 +1151,14 @@ describe('ScanService (unit — mocks)', () => {
 
     it('stores null metadata columns when no metadata QR is present', async () => {
       const svc = makeScanService();
-      mockQuery
-        .mockResolvedValueOnce({ rows: [{ count: '0' }] })
-        .mockResolvedValueOnce({ rows: [{ id: 11 }] });
+      mockTx([], 11);
 
-      await svc.upload({
-        precinct_id: '01010001',
-        qr_raw_1: 'NATIONAL\n00399000:1=100',
-        has_discrepancy: false,
-      });
+      await svc.upload(
+        { precinct_id: '01010001', qr_raw_1: 'NATIONAL\n00399000:1=100', has_discrepancy: false },
+        'volunteer1',
+      );
 
-      const insertArgs = mockQuery.mock.calls[1][1];
+      const insertArgs = mockClientQuery.mock.calls[4][1];
       expect(insertArgs[13]).toBeNull();
       expect(insertArgs[14]).toBeNull();
       expect(insertArgs[15]).toBeNull();
@@ -1131,23 +1167,71 @@ describe('ScanService (unit — mocks)', () => {
   });
 
   describe('upload discrepancy persistence', () => {
-    it('calls updateForPrecinct with the compare results after insert', async () => {
-      mockQuery
-        .mockResolvedValueOnce({ rows: [{ count: '0' }], rowCount: 1, command: '', oid: 0, fields: [] })
-        .mockResolvedValueOnce({ rows: [{ id: 42 }], rowCount: 1, command: '', oid: 0, fields: [] });
+    it('calls updateForPrecinct with the compare results after commit', async () => {
+      mockClientQuery
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // BEGIN
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // advisory lock
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // latest 2
+        .mockResolvedValueOnce({ rows: [{ count: '0' }] }) // COUNT
+        .mockResolvedValueOnce({ rows: [{ id: 42 }], rowCount: 1 }) // INSERT
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }); // COMMIT
 
       const updateForPrecinct = jest.fn().mockResolvedValue(undefined);
       const svc = new ScanService({ updateForPrecinct } as any);
-      await svc.upload({
-        precinct_id: '01010001',
-        qr_parsed: [{ contest_code: '00000001', contest_name: 'T', category: 'C', candidates: [] }],
-        db_results: [{ contest_code: '00000001', contest_name: 'T', category: 'C', candidates: [] }],
-        has_discrepancy: true,
-      } as any);
+      await svc.upload(
+        {
+          precinct_id: '01010001',
+          qr_parsed: [{ contest_code: '00000001', contest_name: 'T', category: 'C', candidates: [] }],
+          db_results: [{ contest_code: '00000001', contest_name: 'T', category: 'C', candidates: [] }],
+          has_discrepancy: true,
+        } as any,
+        'volunteer1',
+      );
 
       expect(updateForPrecinct).toHaveBeenCalledWith('01010001', [
         { contest_code: '00000001', contest_name: 'T', category: 'C', candidates: [] },
       ]);
+    });
+
+    it('resolves with the committed result when updateForPrecinct rejects after commit', async () => {
+      mockClientQuery
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // BEGIN
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // advisory lock
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // latest 2
+        .mockResolvedValueOnce({ rows: [{ count: '0' }] }) // COUNT
+        .mockResolvedValueOnce({ rows: [{ id: 77 }], rowCount: 1 }) // INSERT
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }); // COMMIT
+
+      const updateForPrecinct = jest.fn().mockRejectedValue(new Error('status refresh down'));
+      const svc = new ScanService({ updateForPrecinct } as any);
+
+      await expect(
+        svc.upload({ precinct_id: '01010001', db_results: null } as any, 'volunteer1'),
+      ).resolves.toEqual({ id: 77, uploaded: true, validation_status: 'Partial', scan_count: 1 });
+
+      expect(updateForPrecinct).toHaveBeenCalledWith('01010001', null);
+    });
+
+    it('logs a warning (not an error) when the post-commit status refresh fails', async () => {
+      mockClientQuery
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // BEGIN
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // advisory lock
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // latest 2
+        .mockResolvedValueOnce({ rows: [{ count: '0' }] }) // COUNT
+        .mockResolvedValueOnce({ rows: [{ id: 78 }], rowCount: 1 }) // INSERT
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 }); // COMMIT
+
+      const updateForPrecinct = jest.fn().mockRejectedValue(new Error('pg unavailable'));
+      const svc = new ScanService({ updateForPrecinct } as any);
+      const warnSpy = jest.spyOn((svc as any).logger, 'warn');
+      const errorSpy = jest.spyOn((svc as any).logger, 'error');
+
+      await svc.upload({ precinct_id: '01010001', db_results: null } as any, 'volunteer1');
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(String(warnSpy.mock.calls[0][0])).toContain('01010001');
+      expect(String(warnSpy.mock.calls[0][0])).toContain('pg unavailable');
+      expect(errorSpy).not.toHaveBeenCalled();
     });
   });
 

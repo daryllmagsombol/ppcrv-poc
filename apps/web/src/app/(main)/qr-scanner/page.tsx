@@ -140,7 +140,6 @@ function QrScannerPageInner() {
           db_results: [],
           has_discrepancy: false,
           discrepancy_details: [],
-          scanned_by: 'Volunteer',
         }),
       });
       if (!res.ok) {
