@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ErDashboardController } from '../er-dashboard.controller';
 import { ErDashboardService } from '../er-dashboard.service';
+import 'reflect-metadata';
 
 describe('ErDashboardController', () => {
   let controller: ErDashboardController;
@@ -41,5 +42,10 @@ describe('ErDashboardController', () => {
       completeScannedPrecincts: 60,
     });
     expect(service.getStats).toHaveBeenCalledWith(query);
+  });
+
+  it('class @Roles metadata is QA only (Volunteer excluded from ER Dashboard)', () => {
+    const roles = Reflect.getMetadata('roles', ErDashboardController);
+    expect(roles).toEqual(['QA']);
   });
 });

@@ -126,4 +126,26 @@ describe('JwtAuthGuard & RolesGuard', () => {
     } as unknown as ExecutionContext;
     expect(rolesGuard.canActivate(ctx)).toBe(true);
   });
+
+  it('RolesGuard accepts QA when @Roles includes VOLUNTEER and QA', () => {
+    const handler = function volunteerOrQaHandler() {};
+    Roles(UserRole.VOLUNTEER, UserRole.QA)(handler);
+    const ctx = {
+      switchToHttp: () => ({ getRequest: () => ({ user: { role: UserRole.QA } }) }),
+      getHandler: () => handler,
+      getClass: () => FakeHandler,
+    } as unknown as ExecutionContext;
+    expect(rolesGuard.canActivate(ctx)).toBe(true);
+  });
+
+  it('RolesGuard rejects QA when @Roles is VOLUNTEER only', () => {
+    const handler = function volunteerOnlyHandler() {};
+    Roles(UserRole.VOLUNTEER)(handler);
+    const ctx = {
+      switchToHttp: () => ({ getRequest: () => ({ user: { role: UserRole.QA } }) }),
+      getHandler: () => handler,
+      getClass: () => FakeHandler,
+    } as unknown as ExecutionContext;
+    expect(() => rolesGuard.canActivate(ctx)).toThrow();
+  });
 });

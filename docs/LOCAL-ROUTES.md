@@ -17,8 +17,11 @@ Quick reference for all frontend routes when running `pnpm dev`.
 | `/results` | Election results with geographic filtering | Public |
 | `/analytics` | Analytics dashboard (charts, maps, undervote panel) | Public |
 | `/login` | Login page | Public |
-| `/validate` | Precinct validation (scan QR, submit results) | VOLUNTEER |
-| `/compare` | Compare scanned results with official | VOLUNTEER |
+| `/validate` | Precinct validation (scan QR, submit results) | QA |
+| `/compare` | Compare scanned results with official | QA |
+| `/er-dashboard` | ER ops dashboard (precinct stats) | QA |
+| `/qr-scanner` | ER Scanner — scan QR receipts and upload | VOLUNTEER |
+| `/etl-dashboard` | ETL ops console (uploads, run trigger, status) | ADMIN |
 | `/user-management` | Manage users (add, reset password, activate/deactivate) | ADMIN |
 
 ## BARMM Standalone Routes (no AppHeader — simplified PPCRV logo only)

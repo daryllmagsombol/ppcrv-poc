@@ -7,16 +7,38 @@ import { login, ApiError } from '@/lib/api';
 import { WebUserRole, type SafeUser } from '@/lib/api';
 import PasswordField from '@/components/password-field';
 
+const ROLE_HOME: Record<WebUserRole, string> = {
+  [WebUserRole.ADMIN]: '/user-management',
+  [WebUserRole.QA]: '/validate',
+  [WebUserRole.VOLUNTEER]: '/qr-scanner',
+};
+
+const ADMIN_FORBIDDEN_PREFIXES = ['/validate', '/compare', '/er-dashboard', '/qr-scanner'];
+const QA_FORBIDDEN_PREFIXES = ['/user-management', '/etl-dashboard', '/qr-scanner'];
+const VOLUNTEER_FORBIDDEN_PREFIXES = [
+  '/validate',
+  '/compare',
+  '/er-dashboard',
+  '/user-management',
+  '/etl-dashboard',
+];
+
+function forbiddenPrefixesFor(role: WebUserRole): string[] {
+  if (role === WebUserRole.ADMIN) return ADMIN_FORBIDDEN_PREFIXES;
+  if (role === WebUserRole.QA) return QA_FORBIDDEN_PREFIXES;
+  return VOLUNTEER_FORBIDDEN_PREFIXES;
+}
+
 function roleHome(role: WebUserRole): string {
-  return role === WebUserRole.ADMIN ? '/user-management' : '/validate';
+  return ROLE_HOME[role] ?? '/qr-scanner';
 }
 
 function safeNext(next: string | null, user: SafeUser): string {
   if (!next) return roleHome(user.role);
   // Only allow same-origin absolute-ish paths starting with '/'
   if (next.startsWith('/') && !next.startsWith('//') && next !== '/login') {
-    // Non-admins must not be redirected to /user-management
-    if (next.startsWith('/user-management') && user.role !== WebUserRole.ADMIN) {
+    const forbidden = forbiddenPrefixesFor(user.role);
+    if (forbidden.some((p) => next === p || next.startsWith(p + '/'))) {
       return roleHome(user.role);
     }
     return next;

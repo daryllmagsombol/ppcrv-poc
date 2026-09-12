@@ -215,6 +215,7 @@ export default function UserManagementPage() {
             >
               <option value="" disabled>Select Role</option>
               <option value={WebUserRole.VOLUNTEER}>Volunteer</option>
+              <option value={WebUserRole.QA}>QA</option>
               <option value={WebUserRole.ADMIN}>Admin</option>
             </select>
             {roleError && <p className="mt-1 text-xs text-alert">{roleError}</p>}
