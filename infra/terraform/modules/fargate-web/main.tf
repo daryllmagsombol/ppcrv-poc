@@ -76,9 +76,18 @@ resource "aws_ecs_task_definition" "web" {
         { containerPort = 3000, protocol = "tcp" }
       ]
 
+      # HOSTNAME must be 0.0.0.0. Next.js standalone `server.js` binds to
+      # process.env.HOSTNAME, and Docker/ECS sets HOSTNAME to the container
+      # hostname (e.g. ip-10-0-3-108.ap-southeast-1.compute.internal). Next.js
+      # then binds only to the task ENI IP, so the ALB (which probes that IP)
+      # sees a healthy target while the ECS container health check — which
+      # probes 127.0.0.1:3000 — gets connection refused and ECS kills and
+      # replaces every web task roughly every 3 minutes. Pinning 0.0.0.0 makes
+      # it listen on all interfaces so both probes succeed.
       environment = [
         { name = "NODE_ENV", value = "production" },
         { name = "PORT", value = "3000" },
+        { name = "HOSTNAME", value = "0.0.0.0" },
       ]
 
       logConfiguration = {
@@ -104,15 +113,22 @@ resource "aws_ecs_task_definition" "web" {
 }
 
 resource "aws_ecs_service" "web" {
-  name                               = "${local.name_prefix}-web"
-  cluster                            = var.cluster_name
-  task_definition                    = aws_ecs_task_definition.web.arn
-  desired_count                      = var.desired_count
-  launch_type                        = "FARGATE"
-  health_check_grace_period_seconds  = 120
-  enable_execute_command             = false
-  deployment_maximum_percent         = 200
-  deployment_minimum_healthy_percent = 0
+  name                              = "${local.name_prefix}-web"
+  cluster                           = var.cluster_name
+  task_definition                   = aws_ecs_task_definition.web.arn
+  desired_count                     = var.desired_count
+  launch_type                       = "FARGATE"
+  health_check_grace_period_seconds = 120
+  enable_execute_command            = false
+  deployment_maximum_percent        = 200
+
+  # 100 (not 0) so a rolling web deploy can never reduce serving capacity: with
+  # maximum_percent = 200 ECS starts a full replacement set and only drains the
+  # old tasks once the new ones report healthy. Raised for the 2026-09 election
+  # window. It also makes a bad deploy fail safe — if new tasks never turn
+  # healthy the deployment stalls with the old tasks still serving, instead of
+  # draining the service to zero as minimum_healthy_percent = 0 permitted.
+  deployment_minimum_healthy_percent = 100
 
   network_configuration {
     subnets          = var.private_subnet_ids
@@ -129,4 +145,11 @@ resource "aws_ecs_service" "web" {
   tags = var.tags
 
   depends_on = [aws_ecs_task_definition.web]
+
+  # desired_count is owned by Application Auto Scaling (see ecs_autoscaling.tf at
+  # the root). Without this, every `terraform apply` would reset the task count to
+  # var.*_desired_count and fight the autoscaler mid-event.
+  lifecycle {
+    ignore_changes = [desired_count]
+  }
 }
