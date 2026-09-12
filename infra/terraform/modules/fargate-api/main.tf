@@ -358,6 +358,13 @@ resource "aws_ecs_service" "api" {
   tags = var.tags
 
   depends_on = [aws_ecs_task_definition.api]
+
+  # desired_count is owned by Application Auto Scaling (see ecs_autoscaling.tf at
+  # the root). Without this, every `terraform apply` would reset the task count to
+  # var.*_desired_count and fight the autoscaler mid-event.
+  lifecycle {
+    ignore_changes = [desired_count]
+  }
 }
 
 # ------------------------------------------------------------------
