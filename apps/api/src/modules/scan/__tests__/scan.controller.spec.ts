@@ -104,16 +104,25 @@ describe('ScanController', () => {
   });
 
   describe('POST /api/scan/upload', () => {
-    itDb('should upload and return id', async () => {
+    itDb('should upload with the session username and return id', async () => {
+      (service as any).pool = originalPool; // upload manages its own transaction
       const uniqueId = `TEST_${Date.now() % 100000}`;
-      const result = await controller.upload({
-        precinct_id: uniqueId,
-        qr_raw_1: 'test-data',
-        has_discrepancy: false,
-        scanned_by: 'Test Controller',
-      });
-      expect(result).toHaveProperty('id');
-      expect(result.uploaded).toBe(true);
+      try {
+        const result = await controller.upload(
+          {
+            precinct_id: uniqueId,
+            qr_raw_1: 'test-data',
+            has_discrepancy: false,
+            scanned_by: 'ignored-by-server',
+          },
+          { user: { id: 1, username: 'controller-test-volunteer', role: 'VOLUNTEER' } } as any,
+        );
+        expect(result).toHaveProperty('id');
+        expect(result.uploaded).toBe(true);
+      } finally {
+        await originalPool.query('DELETE FROM scan_records WHERE precinct_id = $1', [uniqueId]);
+        (service as any).pool = originalPool;
+      }
     });
   });
 
