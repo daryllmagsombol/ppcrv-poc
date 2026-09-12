@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useCallback, Suspense } from 'react';
-import { useRouter } from 'next/navigation';
 import { QRScanner } from '@/app/(main)/compare/components/qr-scanner';
 import { CategoryProgress } from '@/app/(main)/compare/components/category-progress';
 import { ScannedQrDataView } from '@/components/scanned-qr-data-view';
@@ -40,7 +39,6 @@ export default function QrScannerPage() {
 }
 
 function QrScannerPageInner() {
-  const router = useRouter();
   const [stage, setStage] = useState<Stage>('idle');
   const [qrData, setQrData] = useState<Map<string, string>>(new Map());
   const [allScanned, setAllScanned] = useState(false);
@@ -320,12 +318,6 @@ function QrScannerPageInner() {
           />
           <div className="mt-8 flex flex-col items-center gap-3">
             <button
-              onClick={() => router.push('/validate')}
-              className="inline-flex min-h-[40px] items-center text-sm font-semibold text-primary underline hover:opacity-70"
-            >
-              ← Back to Precinct Validation
-            </button>
-            <button
               onClick={handleReset}
               className="inline-flex min-h-[40px] items-center text-sm text-body underline hover:text-title"
             >
@@ -357,12 +349,6 @@ function QrScannerPageInner() {
             )}
           </output>
           <div className="mt-8 flex flex-col items-center gap-3">
-            <button
-              onClick={() => router.push('/validate')}
-              className="inline-flex min-h-[40px] items-center text-sm font-semibold text-primary underline hover:opacity-70"
-            >
-              ← Back to Precinct Validation
-            </button>
             <button
               onClick={handleReset}
               className="inline-flex min-h-[40px] items-center text-sm text-body underline hover:text-title"

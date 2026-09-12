@@ -4,6 +4,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ScanController } from '../scan.controller';
 import { ScanService } from '../scan.service';
 import { Pool, PoolClient } from 'pg';
+import 'reflect-metadata';
 
 async function isDbReachable(): Promise<boolean> {
   try {
@@ -156,6 +157,15 @@ describe('ScanController', () => {
       } catch (err: any) {
         expect(err.message).toContain('not found');
       }
+    });
+  });
+
+  describe('role metadata', () => {
+    it('upload and parse are VOLUNTEER-only; compare and reads stay role-agnostic', () => {
+      expect(Reflect.getMetadata('roles', ScanController.prototype.upload)).toEqual(['VOLUNTEER']);
+      expect(Reflect.getMetadata('roles', ScanController.prototype.parse)).toEqual(['VOLUNTEER']);
+      expect(Reflect.getMetadata('roles', ScanController.prototype.compare)).toBeUndefined();
+      expect(Reflect.getMetadata('roles', ScanController.prototype.precinctRecords)).toBeUndefined();
     });
   });
 });

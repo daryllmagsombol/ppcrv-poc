@@ -47,7 +47,7 @@ Source: `apps/api/package.json`, `apps/api/nest-cli.json`, `apps/api/tsconfig.js
 Bootstrap: `src/main.ts` — CORS `origin: true, credentials: true`, `cookieParser()`, global
 `ValidationPipe`, port `process.env.PORT || 3001` bound to `0.0.0.0`.
 
-`src/app.module.ts` wires 10 feature modules (`src/modules/`):
+`src/app.module.ts` wires 11 feature modules (`src/modules/`):
 
 | Module | Responsibility | Key files |
 |---|---|---|
@@ -60,16 +60,19 @@ Bootstrap: `src/main.ts` — CORS `origin: true, credentials: true`, `cookiePars
 | `precinct` | Paginated precinct list from `ref_precincts` with derived validation status | `precinct.service.ts:28-34` |
 | `parse-history` | ETL run history from the `parse_history` Postgres table | `parse-history.service.ts` |
 | `etl` | Admin ETL dashboard: presigned S3 uploads, manual run trigger (Lambda invoke), run status from Redis+ECS | `etl.service.ts`, `etl.types.ts` |
+| `er-dashboard` | ER dashboard stats — precinct totals / electronic / complete-scanned counts (role-gated `QA`); reuses the precinct module's `ParquetStatusService` | `er-dashboard.service.ts`, `er-dashboard.controller.ts:8-9` |
 | `health` | `GET /healthz` | `health.controller.ts:7-10` |
 
 Note: there is **no shared database module** — `AuthService`, `UsersService`, `ScanService`,
-`PrecinctService`, and `ParseHistoryService` each construct their own `pg.Pool` in their
-constructors (e.g. `auth.service.ts:43-48`). No global filters/interceptors are registered.
+`PrecinctService`, `ParseHistoryService`, and `ErDashboardService` each construct their own
+`pg.Pool` in their constructors (e.g. `auth.service.ts:43-48`). No global filters/interceptors are
+registered.
 
 ## 4. Exposed Endpoints
 
 Auth conventions: global `JwtAuthGuard` authenticates every route unless `@Public()`;
-`@Roles(ADMIN)` enforces ADMIN (`UsersController` and `EtlController` use it).
+`@Roles(...)` enforces roles — ADMIN on `UsersController` and `EtlController`, `QA`
+on `ErDashboardController`, `VOLUNTEER` on `ScanController.parse`/`upload`.
 
 ### AuthController — `@Controller('api/auth')` (`auth.controller.ts:23`)
 
@@ -84,7 +87,7 @@ Auth conventions: global `JwtAuthGuard` authenticates every route unless `@Publi
 | Method | Path | Request | Response |
 |---|---|---|---|
 | GET | `/api/users` | query `page`, `limit` | `{ rows: UserRow[], total, page, limit, totalPages }` |
-| POST | `/api/users` | `CreateUserDto`: username, email, first_name, last_name, middle_initial?, password (≥12), role? `ADMIN\|VOLUNTEER` | created user row |
+| POST | `/api/users` | `CreateUserDto`: username, email, first_name, last_name, middle_initial?, password (≥12), role? `ADMIN\|VOLUNTEER\|QA` (defaults to `VOLUNTEER`) | created user row |
 | PATCH | `/api/users/:id/reset-password` | `{ new_password }` ≥12 | `{ reset: true }`; bumps `token_version` (revokes sessions), audits `RESET_PASSWORD` |
 | PATCH | `/api/users/:id/status` | `{ is_active: boolean }` | `{ is_active }`; deactivation bumps `token_version`, audits `ACTIVATE`/`DEACTIVATE` |
 
@@ -104,7 +107,7 @@ All results routes are cached in Redis keyed `results:cache:v{version}:...` (ver
 `results:version`, default 1) with 24h TTL and in-flight request dedup
 (`results-cache.service.ts:49-118`).
 
-### ScanController — `@Controller('api/scan')`, **JWT required** (any authenticated user) (`scan.controller.ts:7`)
+### ScanController — `@Controller('api/scan')`, JWT required (`scan.controller.ts:7`). `parse` and `upload` additionally require the `VOLUNTEER` role (`@Roles(VOLUNTEER)`, `scan.controller.ts:24,30`); `compare`, `history`, `precinct-status`, and `precinct/:id/records` are open to any authenticated user
 
 | Method | Path | Request | Response |
 |---|---|---|---|
@@ -163,6 +166,16 @@ All results routes are cached in Redis keyed `results:cache:v{version}:...` (ver
   whenever the Parquet directory mtime changes; a failed refresh keeps the
   previous contents and retries on the next request.
 
+### ErDashboardController — `@Controller('api/er-dashboard')`, class-level `@Roles(QA)` (`er-dashboard.controller.ts:8-9`)
+
+| Method | Path | Request | Response |
+|---|---|---|---|
+| GET | `/api/er-dashboard` | query `reg?`, `prv?`, `mun?` (exact name matches on `ref_precincts.reg_name`/`prv_name`/`mun_name`, AND-composed) | `{ totalPrecincts, electronicPrecincts, completeScannedPrecincts }` (`er-dashboard.service.ts:6-10`) — total precincts from `ref_precincts`, electronic = joined to `precinct_parquet_status.has_electronic = true` (refreshed via `ensureFresh()` first), complete-scanned = precincts with ≥2 rows in `scan_records` |
+
+> ADMINs and VOLUNTEERs are deliberately excluded by the class-level `@Roles(QA)` — mirroring the
+> web middleware, which bounces admins off `/er-dashboard` to `/user-management` and volunteers
+> back to `/qr-scanner` (see [web.md](web.md) §4.3).
+
 ### EtlController — `@Controller('api/etl')` — all `@Roles(ADMIN)` (`etl.controller.ts:14-17`)
 
 | Method | Path | Request | Response |
@@ -204,6 +217,7 @@ consumers:
 | `/api/scan/precinct/:id/records` | `apps/web/src/app/(main)/validate/[precinctId]/page.tsx` |
 | `/api/results`, geography drill-down, `/api/contests` | `results/page.tsx`, `results/components/selection-panel.tsx`, `validate/page.tsx` |
 | `/api/precincts` | `validate/page.tsx` |
+| `/api/er-dashboard` | `apps/web/src/app/(main)/er-dashboard/hooks/use-er-dashboard.ts:8,63` |
 | `/api/analytics/*` | `analytics/hooks/use-analytics.ts:75-131` |
 | `/api/last-updated` | `results/page.tsx:49` |
 | `/api/events/results` | `dedicated-contest-page.tsx` (EventSource, 30 s polling fallback) |
@@ -241,9 +255,9 @@ Full pipeline detail: [docs/etl.md](etl.md) §3 and §6.
 
 ## 6. Data Layer
 
-- **PostgreSQL** — raw `pg.Pool`, no ORM. Five independent pools (auth, users, scan, precinct,
-  parse-history). Env: `PGHOST` (default localhost), `PGDATABASE` (default `pprcv_local`),
-  `PGUSER` (default `$USER`/`postgres`).
+- **PostgreSQL** — raw `pg.Pool`, no ORM. Six independent pools (auth, users, scan, precinct,
+  parse-history, er-dashboard). Env: `PGHOST` (default localhost), `PGDATABASE` (default
+  `pprcv_local`), `PGUSER` (default `$USER`/`postgres`).
 - **No migrations directory.** Schema is created via **boot-time DDL** in `onModuleInit()`:
   `users` + `user_audit_log` (`users.service.ts:10-104`, incl. one-time default-admin seed),
   `scan_records` + index + `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` migrations
@@ -274,8 +288,18 @@ Cookie-session JWT flow (no passport):
    current `token_version` — so password reset / deactivation revokes existing sessions
    (`jwt-auth.guard.ts:25-45`, `auth.service.ts:141-152`).
 4. **Authorization**: `RolesGuard` (global) reads `@Roles(...)` metadata and throws
-   `ForbiddenException('Insufficient role')` (`jwt-auth.guard.ts:52-69`). `/api/users/*` and
-   `/api/etl/*` are ADMIN-only; scan endpoints are any-authenticated-user.
+   `ForbiddenException('Insufficient role')` (`jwt-auth.guard.ts:52-69`). Three roles:
+   `ADMIN`, `VOLUNTEER`, `QA` (`auth.types.ts:1-5`); the `users.role` CHECK constraint
+   `('ADMIN','VOLUNTEER','QA')` is migrated idempotently at boot for pre-existing databases
+   (`users.service.ts:41-46,82`). Access matrix:
+
+   | Routes | Access |
+   |---|---|
+   | `/api/users/*`, `/api/etl/*`, `/api/parse-history` | `@Roles(ADMIN)` |
+   | `/api/er-dashboard` | `@Roles(QA)` |
+   | `/api/scan/parse`, `/api/scan/upload` | `@Roles(VOLUNTEER)` |
+   | `/api/scan/compare`, `/api/scan/history`, `/api/scan/precinct-status/:id`, `/api/scan/precinct/:id/records`, `/api/auth/logout`, `/api/auth/me` | any authenticated user (JWT) |
+   | `/api/auth/login`, `/api/results`, geography drill-down, `/api/contests`, `/api/analytics/*`, `/api/precincts`, `/api/last-updated`, `/api/events/results`, `/healthz` | `@Public()` |
 5. **Secrets**: `JWT_SECRET` required ≥32 chars in production (SSM/Secrets Manager per the error
    message in `auth.module.ts:10-31`); dev fallback is an ephemeral random secret with a warning.
    Default admin credentials come from `DEFAULT_ADMIN_USERNAME`/`DEFAULT_ADMIN_PASSWORD`

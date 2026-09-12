@@ -5,7 +5,7 @@ import { ErDashboardService } from './er-dashboard.service';
 import { ErDashboardQueryDto } from './dto/er-dashboard-query.dto';
 
 @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
-@Roles(UserRole.VOLUNTEER)
+@Roles(UserRole.QA)
 @Controller('api/er-dashboard')
 export class ErDashboardController {
   constructor(private readonly erDashboardService: ErDashboardService) {}

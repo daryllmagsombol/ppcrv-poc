@@ -26,6 +26,6 @@ export class CreateUserDto {
   password!: string;
 
   @IsOptional()
-  @IsIn(['ADMIN', 'VOLUNTEER'])
-  role?: 'ADMIN' | 'VOLUNTEER';
+  @IsIn(['ADMIN', 'VOLUNTEER', 'QA'])
+  role?: 'ADMIN' | 'VOLUNTEER' | 'QA';
 }
