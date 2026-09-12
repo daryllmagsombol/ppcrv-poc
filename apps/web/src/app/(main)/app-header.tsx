@@ -18,12 +18,14 @@ type NavItem = {
 
 // Role-gated nav items in §5.1 order (Results / Analytics / Validate / Compare),
 // plus the admin-only User Management link required for the user-management
-// feature (preserved from the pre-Phase-2 NavAuth).
+// feature (preserved from the pre-Phase-2 NavAuth). VOLUNTEER sees only the
+// ER Scanner link; the Validate/Compare/ER Dashboard group is QA-only since
+// middleware bounces ADMIN away from those routes.
 function getNavItems(isVolunteer: boolean, isAdmin: boolean, isQA: boolean): NavItem[] {
   return [
     { href: '/results', label: 'Results' },
     { href: '/analytics', label: 'Analytics' },
-    ...((isVolunteer || isQA)
+    ...(isQA
       ? [
           { href: '/validate', label: 'Validate' },
           { href: '/compare', label: 'Compare' },

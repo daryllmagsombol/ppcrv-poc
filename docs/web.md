@@ -19,9 +19,9 @@ against `apps/api`.
 - **Public visitors** — explore election results per geographic level (`/results`) and BARMM
   standalone contest pages (`/barmm/*`), plus a reporting-rate choropleth + vote-share dashboard
   (`/analytics`).
-- **Volunteers** — log in, browse precincts needing validation (`/validate`), scan QR receipts and
-  upload them (`/qr-scanner`) or compare them against official results (`/compare`), and monitor
-  electronic-results status on the ER Dashboard (`/er-dashboard`).
+- **Volunteers** — log in and land on the ER Scanner (`/qr-scanner`), where they scan QR
+  receipts and upload them. They cannot access `/validate`, `/compare`, or `/er-dashboard` —
+  those pages are QA-only (middleware redirects Volunteers to `/qr-scanner`).
 - **QA reviewers** — log in, browse precincts needing validation (`/validate`), compare scans
   against official results (`/compare`), and monitor the ER Dashboard (`/er-dashboard`) — plus the
   public `/results` + `/analytics` pages (no QR upload access).
@@ -117,17 +117,19 @@ src/app/
 │   │                                #   use-qr-decoder.ts, decoders/{jsqr-decoder,barcode-detector},
 │   │                                #   use-keyboard-wedge.ts, wedge-buffer.ts, haptics.ts
 │   ├── qr-scanner/page.tsx          # /qr-scanner      scan & upload (volunteer-only; reuses
-│   │                                #   compare's QRScanner component — QA + admins → /validate)
+│   │                                #   compare's QRScanner component — QA → /validate,
+│   │                                #   admins → /user-management)
 │   ├── results/components/          # selection-panel, results-table, cascading-dropdown, breadcrumb-nav
 │   ├── user-management/page.tsx     # /user-management admin user CRUD (admin-only; role dropdown
 │   │                                #   offers Volunteer, QA, Admin)
-│   ├── er-dashboard/                # /er-dashboard    ER ops dashboard (volunteer + QA; admins
+│   ├── er-dashboard/                # /er-dashboard    ER ops dashboard (QA-only; admins
 │   │   ├── page.tsx                 #   → /user-management) — precinct stats (total / electronic /
 │   │   │                            #   complete-scanned) over a geo-tree, with a stricter
 │   │   │                            #   rate scale than /analytics
 │   │   └── hooks/use-er-dashboard.ts#   stats fetching + geo selection state
-│   └── etl-dashboard/               # /etl-dashboard    ETL ops console (admin-only; non-admins
-│       ├── page.tsx                 #   → /validate) — parse-history monitor + error-details
+│   └── etl-dashboard/               # /etl-dashboard    ETL ops console (admin-only; QA →
+│       ├── page.tsx                 #   /validate, volunteers → /qr-scanner) — parse-history
+│       │                            #   monitor + error-details
 │       ├── components/              #   modal, ref-data + aggregate upload cards, run status:
 │       │                            #   parse-history-card, error-details-modal, status-badge,
 │       │                            #   etl-run-status, upload-section-card
@@ -206,16 +208,20 @@ Cookie-based, implemented jointly with the API:
 - The API sets `pprcv_token` (httpOnly JWT) and `pprcv_session` (JS-readable base64
   `{role, loggedIn}`) on login.
 - `src/middleware.ts` runs **only** on `['/login', '/validate', '/compare', '/user-management',
-  '/qr-scanner', '/etl-dashboard', '/er-dashboard']` (`middleware.ts:100`) and:
-  - authenticated users on `/login` → role home (ADMIN → `/user-management`, else `/validate`);
+  '/qr-scanner', '/etl-dashboard', '/er-dashboard']` (`middleware.ts:85`) and is a declarative
+  role table (`ROLE_HOME` / `ROLE_ALLOWED`, `middleware.ts:7-18`): ADMIN → `/user-management`,
+  `/etl-dashboard`; QA → `/validate`, `/compare`, `/er-dashboard`; VOLUNTEER → `/qr-scanner`.
+  - authenticated users on `/login` → role home (ADMIN → `/user-management`, QA → `/validate`,
+    VOLUNTEER → `/qr-scanner`);
   - unauthenticated users on protected routes → `/login?next=<path>`;
-  - authenticated non-ADMIN roles (VOLUNTEER, QA) on `/user-management` or `/etl-dashboard` →
-    `/validate`;
-  - ADMINs on the non-admin tools (`/validate`, `/compare`, `/qr-scanner`, `/er-dashboard`) →
-    `/user-management`;
-  - QA users on the volunteer-only QR scanner (`/qr-scanner`) → `/validate`.
+  - authenticated roles on a route outside their `ROLE_ALLOWED` set → their role home (e.g. a
+    Volunteer hitting `/validate`, `/compare`, or `/er-dashboard` → `/qr-scanner`; QA or
+    VOLUNTEER hitting `/user-management` or `/etl-dashboard` → their role home; ADMINs on the
+    QA tools (`/validate`, `/compare`, `/er-dashboard`) → `/user-management`);
+  - roles not present in the table (or unknown role strings) fail closed to `/login` (on gated
+    routes; on `/login` they see the login form and can re-authenticate);
   - every redirect sets `Cache-Control: no-store, max-age=0` to avoid Next router-cache replay
-    (`middleware.ts:30-33`).
+    (`middleware.ts:44-48`).
 - `hasSessionCookie()` / `clearSessionCookie()` (`api.ts:75-83`) read/clear `pprcv_session` via
   `document.cookie`; `AppHeader` re-fetches `GET /auth/me` on every pathname change
   (`app-header.tsx:301-324`).
@@ -304,11 +310,11 @@ node scripts/prepare-geo.mjs        # re-downloads PH boundaries → public/anal
    backends (jsqr and `BarcodeDetector`) and its own state machine. Physical keyboard-wedge scanners are an additional input source: the hook feeds flushed text into the same onScan → pendingText → Confirm flow as the camera; input is ignored while a scan is pending confirmation. A wedge types an embedded newline in a multi-line QR payload as an Enter key, so the buffer flushes on a 100ms keystroke silence (not on Enter) and strips the scanner's terminating CR — flushed text is byte-identical to a camera decode. The physical scanner must be programmed with an Enter (CR) suffix.
 9. **Role notes — three roles (`ADMIN`, `VOLUNTEER`, `QA`)**: `WebUserRole` in `lib/api.ts:1-5`
    mirrors the API's `UserRole` (keep them in sync). The header nav is role-aware
-   (`app-header.tsx:22` `getNavItems`): QA sees Validate/Compare/ER Dashboard, volunteers add the
-   ER Scanner link, admins see User Management/ETL Dashboard. `src/middleware.ts` enforces the
-   same split at the navigation layer (§4.3), login redirects to the role home
-   (`login/page.tsx:11`), and the user-management role dropdown offers Volunteer/QA/Admin
-   (`user-management/page.tsx:217-219`). The API's `@Roles` guard is the real enforcement —
+   (`app-header.tsx:24` `getNavItems`): everyone sees Results/Analytics, QA adds
+   Validate/Compare/ER Dashboard, volunteers see only the ER Scanner link, admins see User
+   Management/ETL Dashboard. `src/middleware.ts` enforces the same split at the navigation layer
+   (§4.3), login redirects to the role home (`login/page.tsx`), and the user-management role
+   dropdown offers Volunteer/QA/Admin (`user-management/page.tsx:217-219`). The API's `@Roles` guard is the real enforcement —
    see [docs/api.md](api.md) §7.
 
 ## Related Modules

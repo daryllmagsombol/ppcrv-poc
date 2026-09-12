@@ -60,7 +60,7 @@ Bootstrap: `src/main.ts` — CORS `origin: true, credentials: true`, `cookiePars
 | `precinct` | Paginated precinct list from `ref_precincts` with derived validation status | `precinct.service.ts:28-34` |
 | `parse-history` | ETL run history from the `parse_history` Postgres table | `parse-history.service.ts` |
 | `etl` | Admin ETL dashboard: presigned S3 uploads, manual run trigger (Lambda invoke), run status from Redis+ECS | `etl.service.ts`, `etl.types.ts` |
-| `er-dashboard` | ER dashboard stats — precinct totals / electronic / complete-scanned counts (role-gated `VOLUNTEER`+`QA`); reuses the precinct module's `ParquetStatusService` | `er-dashboard.service.ts`, `er-dashboard.controller.ts:8-9` |
+| `er-dashboard` | ER dashboard stats — precinct totals / electronic / complete-scanned counts (role-gated `QA`); reuses the precinct module's `ParquetStatusService` | `er-dashboard.service.ts`, `er-dashboard.controller.ts:8-9` |
 | `health` | `GET /healthz` | `health.controller.ts:7-10` |
 
 Note: there is **no shared database module** — `AuthService`, `UsersService`, `ScanService`,
@@ -71,7 +71,7 @@ registered.
 ## 4. Exposed Endpoints
 
 Auth conventions: global `JwtAuthGuard` authenticates every route unless `@Public()`;
-`@Roles(...)` enforces roles — ADMIN on `UsersController` and `EtlController`, `VOLUNTEER`+`QA`
+`@Roles(...)` enforces roles — ADMIN on `UsersController` and `EtlController`, `QA`
 on `ErDashboardController`, `VOLUNTEER` on `ScanController.parse`/`upload`.
 
 ### AuthController — `@Controller('api/auth')` (`auth.controller.ts:23`)
@@ -166,15 +166,15 @@ All results routes are cached in Redis keyed `results:cache:v{version}:...` (ver
   whenever the Parquet directory mtime changes; a failed refresh keeps the
   previous contents and retries on the next request.
 
-### ErDashboardController — `@Controller('api/er-dashboard')`, class-level `@Roles(VOLUNTEER, QA)` (`er-dashboard.controller.ts:8-9`)
+### ErDashboardController — `@Controller('api/er-dashboard')`, class-level `@Roles(QA)` (`er-dashboard.controller.ts:8-9`)
 
 | Method | Path | Request | Response |
 |---|---|---|---|
 | GET | `/api/er-dashboard` | query `reg?`, `prv?`, `mun?` (exact name matches on `ref_precincts.reg_name`/`prv_name`/`mun_name`, AND-composed) | `{ totalPrecincts, electronicPrecincts, completeScannedPrecincts }` (`er-dashboard.service.ts:6-10`) — total precincts from `ref_precincts`, electronic = joined to `precinct_parquet_status.has_electronic = true` (refreshed via `ensureFresh()` first), complete-scanned = precincts with ≥2 rows in `scan_records` |
 
-> ADMINs are deliberately excluded by the class-level `@Roles(VOLUNTEER, QA)` — mirroring the web
-> middleware, which bounces admins off `/er-dashboard` to `/user-management` (see [web.md](web.md)
-> §4.3).
+> ADMINs and VOLUNTEERs are deliberately excluded by the class-level `@Roles(QA)` — mirroring the
+> web middleware, which bounces admins off `/er-dashboard` to `/user-management` and volunteers
+> back to `/qr-scanner` (see [web.md](web.md) §4.3).
 
 ### EtlController — `@Controller('api/etl')` — all `@Roles(ADMIN)` (`etl.controller.ts:14-17`)
 
@@ -296,7 +296,7 @@ Cookie-session JWT flow (no passport):
    | Routes | Access |
    |---|---|
    | `/api/users/*`, `/api/etl/*`, `/api/parse-history` | `@Roles(ADMIN)` |
-   | `/api/er-dashboard` | `@Roles(VOLUNTEER, QA)` |
+   | `/api/er-dashboard` | `@Roles(QA)` |
    | `/api/scan/parse`, `/api/scan/upload` | `@Roles(VOLUNTEER)` |
    | `/api/scan/compare`, `/api/scan/history`, `/api/scan/precinct-status/:id`, `/api/scan/precinct/:id/records`, `/api/auth/logout`, `/api/auth/me` | any authenticated user (JWT) |
    | `/api/auth/login`, `/api/results`, geography drill-down, `/api/contests`, `/api/analytics/*`, `/api/precincts`, `/api/last-updated`, `/api/events/results`, `/healthz` | `@Public()` |

@@ -44,8 +44,8 @@ describe('ErDashboardController', () => {
     expect(service.getStats).toHaveBeenCalledWith(query);
   });
 
-  it('class @Roles metadata includes VOLUNTEER and QA but not ADMIN', () => {
+  it('class @Roles metadata is QA only (Volunteer excluded from ER Dashboard)', () => {
     const roles = Reflect.getMetadata('roles', ErDashboardController);
-    expect(roles).toEqual(['VOLUNTEER', 'QA']);
+    expect(roles).toEqual(['QA']);
   });
 });

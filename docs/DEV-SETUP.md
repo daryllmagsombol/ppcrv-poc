@@ -557,7 +557,7 @@ In dev, if `JWT_SECRET` is missing, the `AuthModule` auto-generates a 48-byte ra
 - Login issues two cookies: `pprcv_token` (httpOnly JWT, 7d) and `pprcv_session` (non-httpOnly, read by Next.js `middleware.ts` only for client-side redirects — not trusted by the API).
 - Stateless session revocation via `token_version`: a password reset or deactivation bumps it, invalidating all previously-issued JWTs for that user.
 - Login rate limiting: 5 failed attempts within 15 minutes → 30-minute account lockout.
-- Three roles: `ADMIN`, `VOLUNTEER`, and `QA`. Volunteers access `/validate`, `/compare`, `/qr-scanner`, `/er-dashboard`; QA accesses `/validate`, `/compare`, `/er-dashboard`; Admins additionally access `/user-management` and `/etl-dashboard`.
+- Three roles: `ADMIN`, `VOLUNTEER`, and `QA`. Volunteers access `/qr-scanner` only; QA accesses `/validate`, `/compare`, `/er-dashboard`; Admins additionally access `/user-management` and `/etl-dashboard`.
 - Admin write actions (create user, reset password, activate/deactivate) are recorded in `user_audit_log` with actor + target + timestamp.
 
 ### Verify
