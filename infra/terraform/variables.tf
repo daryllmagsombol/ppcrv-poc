@@ -23,9 +23,9 @@ variable "environment" {
 }
 
 variable "aurora_min_acu" {
-  description = "Aurora Serverless v2 minimum ACU (0.5 keeps the cluster warm; avoids cold-start)"
+  description = "Aurora Serverless v2 minimum ACU. Raised from 0.5 to 2 for the 2026-09 election window to keep the cluster warm under the first traffic spike; revert to 0.5 afterwards to cut idle cost."
   type        = number
-  default     = 0.5
+  default     = 2
 }
 
 variable "aurora_max_acu" {
@@ -41,15 +41,15 @@ variable "redis_node_type" {
 }
 
 variable "api_desired_count" {
-  description = "Desired number of Fargate API tasks (rolling deploy target)"
+  description = "Desired number of Fargate API tasks (rolling deploy target). Raised from 2 to 6 for the 2026-09 election window: /api/* is Cloudflare-bypassed, so all SSE connections and results bursts land on these tasks and there is no autoscaling. Revert to 2 afterwards."
   type        = number
-  default     = 2
+  default     = 6
 }
 
 variable "web_desired_count" {
-  description = "Desired number of web Fargate tasks (1 is fine for MVP; min_healthy=0 allows rolling)"
+  description = "Desired number of web Fargate tasks. Raised from 1 to 3 for the 2026-09 election window (min_healthy=0 still allows rolling). Revert to 1 afterwards."
   type        = number
-  default     = 1
+  default     = 3
 }
 
 variable "allowed_cidr_blocks" {
