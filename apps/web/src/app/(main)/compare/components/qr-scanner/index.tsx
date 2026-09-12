@@ -150,11 +150,6 @@ export function QRScanner({
   });
   setTrackingRef.current = decoderApi.setTracking;
 
-  // Surface camera errors to parent.
-  useEffect(() => {
-    if (camera.error) onError?.(camera.error);
-  }, [camera.error, onError]);
-
   // Start/stop camera with scanning.
   useEffect(() => {
     if (scanning) {
@@ -248,7 +243,7 @@ export function QRScanner({
   function renderStatusMessage(): string | null {
     if (!camera.ready && !camera.error) return 'Starting camera...';
     if (camera.ready) return 'Point camera at QR code on VCM receipt';
-    return null;
+    return 'Camera Unavailable, use Physical QR code scanner';
   }
 
   /** Fixed-height slot below the viewfinder — swaps content without layout jump. */
