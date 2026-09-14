@@ -7,10 +7,10 @@ import type { UploadEntryState, UseEtlUploadsReturn } from '../hooks/use-etl-upl
 
 function uploadButtonTitle(
   actionsEnabled: boolean,
-  allRequiredSelected: boolean,
+  hasAnyFileSelected: boolean,
 ): string {
   if (!actionsEnabled) return 'Disabled in local mode';
-  if (!allRequiredSelected) return 'Select all required files first';
+  if (!hasAnyFileSelected) return 'Select at least one file to upload';
   return '';
 }
 
@@ -108,8 +108,7 @@ export default function UploadSectionCard({
     }
   }
 
-  const runEnabled =
-    actionsEnabled && uploads.uploadsDone && !runBusy && !uploads.uploading;
+  const runEnabled = actionsEnabled && !runBusy && !uploads.uploading;
 
   return (
     <section className="rounded-card bg-surface p-6 shadow-card">
@@ -134,8 +133,8 @@ export default function UploadSectionCard({
       <button
         type="button"
         onClick={uploads.uploadAll}
-        disabled={!actionsEnabled || uploads.uploading || !uploads.allRequiredSelected}
-        title={uploadButtonTitle(actionsEnabled, uploads.allRequiredSelected)}
+        disabled={!actionsEnabled || uploads.uploading || !uploads.hasAnyFileSelected}
+        title={uploadButtonTitle(actionsEnabled, uploads.hasAnyFileSelected)}
         className="rounded-input bg-primary px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
       >
         {uploads.uploading ? 'Uploading…' : 'Upload to S3'}
