@@ -43,6 +43,10 @@ export function useEtlUploads(
     .filter((s) => s.required)
     .every((s) => files[s.file] !== null && files[s.file] !== undefined);
 
+  const hasAnyFileSelected = specs.some(
+    (s) => files[s.file] !== null && files[s.file] !== undefined,
+  );
+
   const setFile = useCallback((field: EtlUploadFile, file: File | null) => {
     setFiles((prev) => ({ ...prev, [field]: file }));
     setUploadsDone(false);
@@ -97,6 +101,7 @@ export function useEtlUploads(
     uploading,
     uploadsDone,
     allRequiredSelected,
+    hasAnyFileSelected,
     uploadAll,
   };
 }
